@@ -1,0 +1,276 @@
+// The app's e2e: the real Electron main process against a stand-in hub, driven by Playwright.
+// Linux runs it under Xvfb with Chromium's OS sandbox off (--no-sandbox: unprivileged user namespaces are closed there);
+// the renderer sandbox of Electron itself is still on and checked. Run: xvfb-run -a node --test e2e/
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { after, afterEach, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright";
+
+import { FakeHub, listen } from "./fakehub.mjs";
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const EXE = path.join(ROOT, "node_modules", "electron", "dist",
+  process.platform === "darwin" ? "Electron.app/Contents/MacOS/Electron" : "electron");
+const OS_SANDBOX_OFF = process.platform === "linux" ? ["--no-sandbox"] : [];
+
+let hub;
+let app;
+
+function env(h) {
+  const e = { ...process.env, HOME: h.home, XDG_CONFIG_HOME: path.join(h.home, ".config") };
+  delete e.ELECTRON_RUN_AS_NODE;
+  return e;
+}
+
+async function launch(h) {
+  const a = await electron.launch({ executablePath: EXE, args: [ROOT, ...OS_SANDBOX_OFF], env: env(h), timeout: 30000 });
+  await a.evaluate(({ shell }) => {
+    globalThis.__opened = [];
+    shell.openExternal = async (u) => { globalThis.__opened.push(u); };
+  });
+  return a;
+}
+
+const opened = () => app.evaluate(() => globalThis.__opened);
+
+async function hubPage() {
+  const win = await app.firstWindow();
+  await win.waitForURL((u) => u.href.startsWith(hub.webUrl), { timeout: 20000 });
+  await win.waitForSelector("#h");
+  return win;
+}
+
+async function until(fn, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) return v;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+before(() => {
+  assert.ok(fs.existsSync(EXE), `no Electron at ${EXE}: npm install in desktop/`);
+});
+
+afterEach(async () => {
+  await app?.close().catch(() => {});
+  app = null;
+  hub?.close();
+});
+
+after(() => {});
+
+test("the window shows the hub's page with no bridge: no Node, no preload, sandboxed, the app's word in the agent", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  const seen = await win.evaluate(() => ({
+    require: typeof require, process: typeof process, module: typeof module, hubApp: typeof window.hubApp,
+    electron: typeof window.electron, ua: navigator.userAgent,
+  }));
+  assert.deepEqual({ ...seen, ua: undefined }, { require: "undefined", process: "undefined", module: "undefined",
+    hubApp: "undefined", electron: "undefined", ua: undefined });
+  assert.match(seen.ua, /\bHubDesktop\/\d/);
+  const prefs = await app.evaluate(({ BrowserWindow }) => {
+    const p = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
+    return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration,
+      webviewTag: p.webviewTag, webSecurity: p.webSecurity, preload: p.preload || null };
+  });
+  assert.deepEqual(prefs, { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
+    webSecurity: true, preload: null });
+  // every request to the hub carried a nonce, and the hub's answers carried the proof (else nothing would show)
+  const toHub = hub.requests.filter((r) => r.path !== "/api/app/hello");
+  assert.ok(toHub.length > 0 && toHub.every((r) => /^[0-9a-f]{32}$/.test(r.nonce)), JSON.stringify(toHub));
+});
+
+test("leaving the hub: the window stays, the address goes to the browser; odd schemes go nowhere", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  await win.evaluate(() => { location.href = "https://example.test/away"; });
+  await until(async () => (await opened()).length === 1);
+  assert.deepEqual(await opened(), ["https://example.test/away"]);
+  assert.ok(win.url().startsWith(hub.webUrl));
+  await win.evaluate(() => { location.href = "file:///etc/passwd"; });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(win.url().startsWith(hub.webUrl));
+  assert.equal((await opened()).length, 1);
+});
+
+test("window.open: the hub's Files in a child window like this one, outside to the browser, javascript: nowhere", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  const childP = app.waitForEvent("window");
+  await win.evaluate((files) => { window.open(files + "/home/x"); }, hub.filesUrl);
+  const child = await childP;
+  await child.waitForSelector("#f");
+  assert.equal(await child.evaluate(() => typeof require), "undefined");
+  const childPrefs = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+    .map((w) => w.webContents.getLastWebPreferences()).map((p) => [p.sandbox, p.contextIsolation, p.nodeIntegration]));
+  assert.ok(childPrefs.every(([s, c, n]) => s === true && c === true && n === false), JSON.stringify(childPrefs));
+  await win.evaluate(() => { window.open("https://example.test/out"); window.open("javascript:alert(1)"); });
+  await until(async () => (await opened()).length === 1);
+  assert.deepEqual(await opened(), ["https://example.test/out"]);
+  // javascript: reaches the handler as an empty address, like the sign-in's trampoline: a hidden window of the hub's
+  // own origin that closes by itself; nothing new is shown
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length), 2);
+});
+
+test("the sign-in trampoline: an empty window whose first address goes to the browser, then it closes", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  await win.evaluate(() => {
+    const w = window.open("", "_blank");
+    w.opener = null;
+    setTimeout(() => { w.location.href = "https://claude.example/oauth?x=1"; }, 300);
+  });
+  await until(async () => (await opened()).length === 1);
+  assert.deepEqual(await opened(), ["https://claude.example/oauth?x=1"]);
+  const count = await until(async () => (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)) === 1);
+  assert.ok(count);
+});
+
+test("permissions: notifications yes, location no", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  assert.equal(await win.evaluate(() => Notification.requestPermission()), "granted");
+  const geo = await win.evaluate(() => new Promise((r) => navigator.geolocation.getCurrentPosition(() => r("yes"), (e) => r(e.code))));
+  assert.equal(geo, 1);   // PERMISSION_DENIED
+});
+
+test("another port of 127.0.0.1 gets nothing from the page: the hub's cookies stay with the hub", async () => {
+  hub = await new FakeHub().start();
+  const got = [];
+  const other = await listen((req, res) => { got.push(req.url); res.end("x"); });
+  try {
+    app = await launch(hub);
+    const win = await hubPage();
+    const port = other.address().port;
+    const r = await win.evaluate(async (p) => {
+      const out = [];
+      for (const u of [`http://127.0.0.1:${p}/a`, `http://localhost:${p}/b`]) {
+        try { await fetch(u, { mode: "no-cors" }); out.push("ok"); } catch { out.push("blocked"); }
+      }
+      return out;
+    }, port);
+    assert.deepEqual(r, ["blocked", "blocked"]);
+    assert.deepEqual(got, []);
+  } finally {
+    other.close();
+  }
+});
+
+test("the port taken after hello: an answer without the proof is dropped and the window says so", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  hub.mode = "noproof";
+  const r = await win.evaluate(async () => { try { await fetch("/api/x"); return "read"; } catch { return "dropped"; } });
+  assert.equal(r, "dropped");
+  await win.waitForURL((u) => u.href.startsWith("hubapp://status"), { timeout: 10000 });
+  assert.equal(await win.locator("main").getAttribute("data-state"), "foreign");
+  // the hub is back: the window opens its page by itself
+  hub.mode = "honest";
+  await win.waitForURL((u) => u.href.startsWith(hub.webUrl), { timeout: 20000 });
+});
+
+test("Files taken by another program while the page is the hub's: its answers do not get through", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  const port = hub.files.address().port;
+  hub.files.close();
+  hub.files.closeAllConnections();
+  const impostor = await listen((req, res) => { res.setHeader("X-Hub-Proof", "0".repeat(64)); res.end("<p id=f>fake</p>"); });
+  await new Promise((r) => impostor.close(r));
+  const taken = await new Promise((resolve) => {
+    const s = impostor;
+    s.listen(port, "127.0.0.1", () => resolve(s));
+  });
+  try {
+    const r = await win.evaluate(async (u) => { try { await fetch(u, { mode: "no-cors" }); return "read"; } catch { return "dropped"; } }, hub.filesUrl + "/x");
+    assert.equal(r, "dropped");
+  } finally {
+    taken.close();
+  }
+});
+
+test("another program on the port from the start: the hub's page is never asked for", async () => {
+  hub = await new FakeHub().start();
+  hub.mode = "foreign";
+  app = await launch(hub);
+  const win = await app.firstWindow();
+  await win.waitForURL((u) => u.href.startsWith("hubapp://status"), { timeout: 15000 });
+  await win.waitForSelector('main[data-state="foreign"]');
+  assert.deepEqual(hub.requests.filter((r) => r.path !== "/api/app/hello"), []);
+  // the status screen runs no script and reaches nothing
+  assert.equal(await win.evaluate(() => typeof require), "undefined");
+});
+
+test("a hub older than the app: the status screen, and its button opens the hub in the browser", async () => {
+  hub = await new FakeHub().start();
+  hub.mode = "old";
+  app = await launch(hub);
+  const win = await app.firstWindow();
+  await win.waitForSelector('main[data-state="old"]', { timeout: 15000 });
+  // a real press (the link's navigation is taken by the app, so Playwright's click would wait for it for ever)
+  const box = await win.locator('a[href="hubapp://action/browser"]').boundingBox();
+  await win.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await until(async () => (await opened()).length === 1);
+  assert.deepEqual(await opened(), [hub.webUrl + "/"]);
+});
+
+test("a second start with a link: the same window goes to the session, and `hub open` gets its ack", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  const ack = "0123456789abcdef0123456789abcdef";
+  const second = spawn(EXE, [ROOT, ...OS_SANDBOX_OFF, `agentshub://open?hub=maps&to=s/alpha/q7&ack=${ack}`],
+    { env: env(hub), stdio: "ignore" });
+  const code = await new Promise((r) => second.on("exit", r));
+  assert.equal(code, 0);
+  await win.waitForURL((u) => u.hash === "#/s/alpha/q7", { timeout: 10000 });
+  const file = path.join(hub.state, "desktop-open.ack");
+  assert.equal(await until(() => fs.existsSync(file) && fs.readFileSync(file, "utf8").trim()), ack);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+});
+
+test("closing the window hides it; the page stays alive behind it", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  await hubPage();
+  const state = await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    w.close();
+    return { destroyed: w.isDestroyed(), visible: w.isVisible(), url: w.webContents.getURL() };
+  });
+  assert.equal(state.destroyed, false);
+  assert.equal(state.visible, false);
+  assert.ok(state.url.startsWith(hub.webUrl));
+});
+
+test("a download from the hub lands in Downloads under a name that replaces nothing; <webview> is never made", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  const dir = await app.evaluate(({ app: a }) => a.getPath("downloads"));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "report.txt"), "mine");
+  await win.click("#dl");
+  const saved = path.join(dir, "report (2).txt");
+  assert.ok(await until(() => fs.existsSync(saved) && fs.readFileSync(saved, "utf8") === "hello"));
+  assert.equal(fs.readFileSync(path.join(dir, "report.txt"), "utf8"), "mine");
+  const before = await app.evaluate(({ webContents }) => webContents.getAllWebContents().length);
+  await win.evaluate((u) => { const w = document.createElement("webview"); w.setAttribute("src", u); document.body.append(w); }, hub.webUrl);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().length), before);
+});

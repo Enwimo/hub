@@ -1,0 +1,277 @@
+// The hub's desktop app (desktop/README.md): a window over each hub's own page on 127.0.0.1. The hub lives without it —
+// its service, sessions and Telegram run with every window closed or the app gone; the app only shows.
+import { app, BrowserWindow, nativeTheme, protocol, shell } from "electron";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import * as hubs from "./hubs.mjs";
+import * as i18n from "./i18n.mjs";
+import * as policy from "./policy.mjs";
+import { Token, hello } from "./proof.mjs";
+import * as screens from "./screens.mjs";
+import * as hubwindow from "./hubwindow.mjs";
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
+const RETRY_MS = 2000;
+const RETRY_MAX_MS = 15000;
+
+// every renderer in the OS sandbox, whatever a window asks (security checklist 4); before "ready"
+app.enableSandbox();
+protocol.registerSchemesAsPrivileged([{ scheme: "hubapp", privileges: { standard: true, secure: true } }]);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  start();
+}
+
+function logFile() {
+  return path.join(app.getPath("logs"), "main.log");
+}
+
+function log(line) {
+  try {
+    fs.mkdirSync(app.getPath("logs"), { recursive: true });
+    const file = logFile();
+    if (fs.existsSync(file) && fs.statSync(file).size > 2 * 1024 * 1024) fs.renameSync(file, file + ".1");
+    fs.appendFileSync(file, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
+  } catch { /* the log is a help, never a reason to fail */ }
+}
+
+// the windows' places, per hub: <userData>/windows.json
+const windows = {
+  file: () => path.join(app.getPath("userData"), "windows.json"),
+  read() {
+    try {
+      return JSON.parse(fs.readFileSync(this.file(), "utf8")) || {};
+    } catch {
+      return {};
+    }
+  },
+  save(name, win) {
+    const all = this.read();
+    all[name] = { bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+    try {
+      fs.mkdirSync(path.dirname(this.file()), { recursive: true });
+      fs.writeFileSync(this.file(), JSON.stringify(all), { mode: 0o600 });
+    } catch (e) {
+      log(`windows.json: ${e.message}`);
+    }
+  },
+};
+
+let quitting = false;
+const open = new Map();   // hub name -> Hub
+
+class Hub {
+  constructor(entry) {
+    this.entry = entry;
+    this.token = new Token(entry.state);
+    this.info = null;
+    this.state = "starting";
+    this.win = null;
+    this.ses = null;
+    this.pending = null;   // a route asked for before the page was there
+    this.timer = null;
+    this.wait = RETRY_MS;
+  }
+
+  title() {
+    return this.info?.name || this.entry.title || app.getName();
+  }
+
+  lang() {
+    return i18n.pick(ROOT, [this.info?.lang, ...app.getPreferredSystemLanguages()]);
+  }
+
+  downloads() {
+    return app.getPath("downloads");
+  }
+
+  // the window: made once, shown once its first paint is there
+  window() {
+    if (this.win && !this.win.isDestroyed()) return this.win;
+    const ses = hubwindow.sessionOf(this.entry.name);
+    if (this.ses !== ses) {   // the guard first: the window takes the session's user agent when it is made
+      this.ses = ses;
+      hubwindow.harden(ses, this, { log, onForeign: () => this.foreign(), version: app.getVersion() });
+      ses.protocol.handle("hubapp", (req) => this.screen(req));
+    }
+    const win = hubwindow.create(this, ses, windows.read()[this.entry.name]);
+    this.win = win;
+    win.webContents.on("did-create-window", (child, details) => hubwindow.adopt(child, details.url));
+    win.webContents.on("page-title-updated", () => win.setTitle(this.title()));
+    win.on("close", (event) => {
+      windows.save(this.entry.name, win);
+      if (quitting || !keepWarm()) return;
+      event.preventDefault();   // closing hides: the page stays alive behind it, the next open is at once
+      win.hide();
+    });
+    win.on("closed", () => { if (this.win === win) this.win = null; });
+    this.connect();
+    return win;
+  }
+
+  reveal() {
+    const win = this.window();
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+
+  // the hub's page when hello proves it is ours; the app's status screen otherwise, tried again after a pause
+  async connect() {
+    clearTimeout(this.timer);
+    const got = await hello(this.entry, this.token);
+    if (got.state === "ok") {
+      this.info = got.info;
+      this.entry = { ...this.entry, files: hubs.filesFrom(got.info, this.entry.files) };
+      this.state = "ok";
+      this.wait = RETRY_MS;
+      const route = this.pending;
+      this.pending = null;
+      const url = route?.files && this.entry.files ? `${this.entry.files}/` : `${this.entry.web}/${route?.hash || ""}`;
+      this.win.loadURL(url).catch((e) => log(`load ${this.entry.name}: ${e.message}`));
+      return;
+    }
+    if (got.state !== this.state || !this.win.webContents.getURL().startsWith("hubapp://status")) {
+      this.state = got.state;
+      this.win.loadURL(hubwindow.statusUrl(got.state)).catch((e) => log(`status ${this.entry.name}: ${e.message}`));
+    }
+    log(`hub ${this.entry.name}: ${got.state}`);
+    if (got.state === "old") return;   // waits for a press: "Try again" or "Open in the browser"
+    this.timer = setTimeout(() => this.connect(), this.wait);
+    this.wait = Math.min(this.wait * 2, RETRY_MAX_MS);
+  }
+
+  // an answer of the hub's port failed its proof: the page goes, the status screen says so and we ask again
+  foreign() {
+    if (this.state !== "ok") return;
+    this.state = "foreign";
+    this.win?.loadURL(hubwindow.statusUrl("foreign")).catch(() => {});
+    this.timer = setTimeout(() => this.connect(), RETRY_MS);
+  }
+
+  screen(req) {
+    const u = new URL(req.url);
+    if (u.host !== "status") return new Response("", { status: 404 });
+    const lang = this.lang();
+    const html = screens.status(u.searchParams.get("state"), (k) => i18n.t(ROOT, lang, k), { lang, dark: nativeTheme.shouldUseDarkColors });
+    return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": screens.CSP } });
+  }
+
+  // a route of a link (policy.deepLink): to the page at once when it is there, else once it comes
+  go(route) {
+    const win = this.window();
+    if (this.state === "ok") {
+      const url = route.files && this.entry.files ? `${this.entry.files}/` : `${this.entry.web}/${route.hash || ""}`;
+      win.loadURL(url).catch((e) => log(`route ${this.entry.name}: ${e.message}`));
+    } else {
+      this.pending = route;
+    }
+    this.reveal();
+    if (route.ack) this.acknowledge(route.ack);
+  }
+
+  // `hub open` waits for this file to know the window came: the link's ack, one line, 0600
+  acknowledge(ack) {
+    try {
+      fs.writeFileSync(path.join(this.entry.state, "desktop-open.ack"), ack + "\n", { mode: 0o600 });
+    } catch (e) {
+      log(`ack ${this.entry.name}: ${e.message}`);
+    }
+  }
+}
+
+function keepWarm() {
+  return process.env.HUB_DESKTOP_KEEP_WARM !== "0";
+}
+
+function hubOf(contents) {
+  for (const hub of open.values()) if (hub.ses && contents.session === hub.ses) return hub;
+  return null;
+}
+
+function hubFor(name) {
+  if (open.has(name)) return open.get(name);
+  const entry = hubs.all().find((e) => e.name === name);
+  if (!entry) return null;
+  const hub = new Hub(entry);
+  open.set(name, hub);
+  return hub;
+}
+
+function onAction(verb, contents) {
+  const hub = hubOf(contents);
+  if (!hub) return;
+  if (verb === "retry") {
+    hub.wait = RETRY_MS;
+    hub.connect();
+  } else if (verb === "browser") {
+    shell.openExternal(`${hub.entry.web}/`);
+  }
+}
+
+function link(url) {
+  const route = policy.deepLink(url);
+  if (!route) {
+    log(`link refused: ${String(url).slice(0, 200)}`);
+    return false;
+  }
+  const hub = hubFor(route.hub);
+  if (!hub) {
+    log(`link to an unknown hub: ${route.hub}`);
+    return false;
+  }
+  hub.go(route);
+  return true;
+}
+
+function linkIn(argv) {
+  return (argv || []).find((a) => typeof a === "string" && a.startsWith("agentshub:"));
+}
+
+// with no link: every hub of the machine gets its window; none at all — the main one's status screen
+function openAll() {
+  const found = hubs.all();
+  if (!found.length) {
+    log("no hub on this machine");
+    return;
+  }
+  for (const entry of found) {
+    const hub = hubFor(entry.name);
+    hub?.window();
+  }
+}
+
+function start() {
+  app.on("web-contents-created", (event, contents) => {
+    hubwindow.guard(contents, { hubOf, onAction, log });
+  });
+  app.on("second-instance", (event, argv) => {
+    const url = linkIn(argv);
+    if (url) link(url);
+    else for (const hub of open.values()) hub.reveal();
+  });
+  app.on("open-url", (event, url) => {   // macOS: agentshub:// links
+    event.preventDefault();
+    if (app.isReady()) link(url);
+    else app.whenReady().then(() => link(url));
+  });
+  app.on("activate", () => {
+    if (open.size) for (const hub of open.values()) hub.reveal();
+    else openAll();
+  });
+  app.on("before-quit", () => { quitting = true; });
+  app.on("window-all-closed", () => {
+    // the windows only hide; this comes with quitting, or with "keep warm" off: the app has nothing to show
+    if (process.platform !== "darwin") app.quit();
+  });
+  app.whenReady().then(() => {
+    nativeTheme.themeSource = "system";
+    log(`start ${app.getVersion()} electron ${process.versions.electron}`);
+    const url = linkIn(process.argv);
+    if (!(url && link(url))) openAll();
+  });
+}

@@ -1,0 +1,87 @@
+// A stand-in hub for the app's e2e: its page and "Files" on two ports of 127.0.0.1, hello and the proof of every
+// answer as the hub gives them (desktop/README.md), and switches that make it lie.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+
+function sign(token, n) {
+  return crypto.createHmac("sha256", Buffer.from(token, "ascii")).update(Buffer.from(n, "ascii")).digest("hex");
+}
+
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Test hub</title></head>
+<body><h1 id="h">hub page</h1><a id="dl" href="/file.txt" download>file</a></body></html>`;
+
+export async function listen(handler) {
+  const server = http.createServer(handler);
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return server;
+}
+
+export class FakeHub {
+  // mode: "honest" (hello and proof right), "foreign" (wrong proof everywhere), "old" (no hello), "noproof" (hello
+  // right, the rest without the proof — the port was taken after hello)
+  constructor() {
+    this.mode = "honest";
+    this.token = crypto.randomBytes(32).toString("hex");
+    this.requests = [];
+    this.home = fs.mkdtempSync(path.join(os.tmpdir(), "hub-desktop-e2e-"));
+    this.state = path.join(this.home, ".hub-maps");
+    fs.mkdirSync(this.state);
+    fs.writeFileSync(path.join(this.state, "page-local"), JSON.stringify({ token: this.token }), { mode: 0o600 });
+  }
+
+  async start() {
+    this.web = await listen((req, res) => this.serve("web", req, res));
+    this.files = await listen((req, res) => this.serve("files", req, res));
+    this.webUrl = `http://127.0.0.1:${this.web.address().port}`;
+    this.filesUrl = `http://127.0.0.1:${this.files.address().port}`;
+    const reg = path.join(this.home, ".config", "agents-hub", "hubs");
+    fs.mkdirSync(reg, { recursive: true });
+    fs.writeFileSync(path.join(reg, "maps.json"), JSON.stringify({
+      name: "maps", title: "Maps", state: this.state,
+      ports: { web: this.web.address().port, files: this.files.address().port },
+    }));
+    return this;
+  }
+
+  proof(n) {
+    if (this.mode === "foreign") return "0".repeat(64);
+    return sign(this.token, n);
+  }
+
+  serve(part, req, res) {
+    const url = new URL(req.url, "http://x");
+    this.requests.push({ part, path: url.pathname, nonce: req.headers["x-hub-nonce"] || null });
+    const n = req.headers["x-hub-nonce"];
+    if (typeof n === "string" && /^[0-9a-f]{32}$/.test(n) && this.mode !== "noproof") res.setHeader("X-Hub-Proof", this.proof(n));
+    if (part === "web" && url.pathname === "/api/app/hello") {
+      if (this.mode === "old") return this.end(res, 404, "text/plain", "no such page");
+      const hn = url.searchParams.get("nonce") || "";
+      if (!/^[0-9a-f]{64}$/.test(hn)) return this.end(res, 400, "application/json", "{}");
+      return this.end(res, 200, "application/json", JSON.stringify({
+        v: 1, hub: "maps", name: "Maps", version: "1.12.0", lang: "en", files: this.filesUrl,
+        desktop_min: null, desktop_ok: null, proof: this.proof(hn),
+      }));
+    }
+    if (url.pathname === "/file.txt") {
+      res.setHeader("Content-Disposition", 'attachment; filename="report.txt"');
+      return this.end(res, 200, "text/plain", "hello");
+    }
+    if (url.pathname === "/api/x") return this.end(res, 200, "application/json", '{"ok":true}');
+    return this.end(res, 200, "text/html; charset=utf-8", part === "web" ? PAGE : "<!doctype html><title>Files</title><p id=f>files</p>");
+  }
+
+  end(res, code, type, body) {
+    res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" });
+    res.end(body);
+  }
+
+  close() {
+    this.web?.close();
+    this.files?.close();
+    this.web?.closeAllConnections?.();
+    this.files?.closeAllConnections?.();
+  }
+}

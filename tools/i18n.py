@@ -375,7 +375,8 @@ def ratchet(root=None):
 _KEY = r"[a-z0-9_]+(?:\.[a-z0-9_]+)+"
 # areas whose two-part keys are certainly catalog strings (for others "a.b" may also be an event type: core.started)
 OWN = ("web.", "files.", "agent_file.")
-NOT_KEYS = {"files.roots", "web.upload_max_mb"}   # settings paths in hub.json, not catalog strings
+# settings paths in hub.json and file names, not catalog strings
+NOT_KEYS = {"files.roots", "web.upload_max_mb", "app.json.part"}
 # a key is a whole string literal of the form "area.thing" (t("…"), tr(lang, "…"), self.tx("…"), data-i18n="…"):
 # the area comes from the English catalog, so "a.b" in another sense (a file name, a field) is not counted as a key
 USES = re.compile(rf"""["'`]({_KEY})["'`]""")
@@ -388,7 +389,8 @@ def used_keys(root=None):
     areas = {k.split(".")[0] for k in (_catalog(CATALOGS, i18n.SOURCE) or {})}
     found = set()
     for path in public_files(root):
-        if embed.core_path(path).startswith(("tests/", "tools/")) or not path.endswith((".py", ".js", ".mjs", ".html")):
+        if embed.core_path(path).startswith(("tests/", "tools/", "desktop/test/", "desktop/e2e/")) \
+                or not path.endswith((".py", ".js", ".mjs", ".html")):
             continue
         try:
             with open(os.path.join(root, path), encoding="utf-8") as f:

@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import * as hubs from "../src/hubs.mjs";
+import * as winstate from "../src/winstate.mjs";
+
+function home() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "hub-desktop-home-"));
+}
+
+const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>com.hub-core</string>
+<key>EnvironmentVariables</key><dict>
+<key>HUB_STATE_DIR</key><string>/home/x/hub &amp; state</string>
+<key>HUB_WEB_PORT</key><string>8801</string>
+<key>PATH</key><string>/usr/bin</string>
+</dict>
+<key>KeepAlive</key><true/>
+</dict></plist>`;
+
+test("the main hub: by its launchd agent on a Mac (its state folder and ports), by its folder elsewhere", () => {
+  const h = home();
+  assert.equal(hubs.mainHub({ home: h, platform: "linux" }), null);
+  fs.mkdirSync(path.join(h, ".hub-core"));
+  const plain = hubs.mainHub({ home: h, platform: "linux" });
+  assert.equal(plain.web, "http://127.0.0.1:8787");
+  assert.equal(plain.files, "http://127.0.0.1:8788");
+  assert.equal(plain.state, path.join(h, ".hub-core"));
+  fs.mkdirSync(path.join(h, "Library", "LaunchAgents"), { recursive: true });
+  fs.writeFileSync(path.join(h, "Library", "LaunchAgents", "com.hub-core.plist"), PLIST);
+  const mac = hubs.mainHub({ home: h, platform: "darwin" });
+  assert.equal(mac.state, "/home/x/hub & state");
+  assert.equal(mac.web, "http://127.0.0.1:8801");
+  assert.equal(mac.files, "http://127.0.0.1:8788");
+});
+
+test("instances come from the registry; broken entries and gone hubs are skipped", () => {
+  const h = home();
+  const reg = path.join(h, ".config", "agents-hub", "hubs");
+  fs.mkdirSync(reg, { recursive: true });
+  const st = path.join(h, ".hub-maps");
+  fs.mkdirSync(st);
+  fs.writeFileSync(path.join(reg, "maps.json"), JSON.stringify({ name: "maps", title: "Maps", state: st, ports: { web: 8801, files: 8802 } }));
+  fs.writeFileSync(path.join(reg, "gone.json"), JSON.stringify({ name: "gone", state: path.join(h, "nowhere"), ports: { web: 8803 } }));
+  fs.writeFileSync(path.join(reg, "other.json"), JSON.stringify({ name: "renamed", state: st, ports: { web: 8805 } }));
+  fs.writeFileSync(path.join(reg, "noport.json"), JSON.stringify({ name: "noport", state: st, ports: {} }));
+  fs.writeFileSync(path.join(reg, "broken.json"), "{");
+  const got = hubs.instances({ home: h, env: {}, platform: "linux" });
+  assert.deepEqual(got.map((e) => [e.name, e.title, e.web, e.files]), [["maps", "Maps", "http://127.0.0.1:8801", "http://127.0.0.1:8802"]]);
+  assert.equal(hubs.instances({ home: h, env: { XDG_CONFIG_HOME: path.join(h, "elsewhere") }, platform: "linux" }).length, 0);
+});
+
+test("the Files address hello names is kept only on 127.0.0.1", () => {
+  assert.equal(hubs.filesFrom({ files: "http://127.0.0.1:8790" }, "x"), "http://127.0.0.1:8790");
+  assert.equal(hubs.filesFrom({ files: "http://evil.example:8790" }, "x"), "x");
+  assert.equal(hubs.filesFrom({ files: "http://127.0.0.1:8790/../" }, "x"), "x");
+  assert.equal(hubs.filesFrom(null, null), null);
+});
+
+test("a window comes back whole on a display that is there now", () => {
+  const one = [{ workArea: { x: 0, y: 25, width: 1440, height: 875 }, primary: true }];
+  const two = [...one, { workArea: { x: 1440, y: 0, width: 2560, height: 1415 } }];
+  // on the second monitor, which is gone: centred on the primary, no bigger than it
+  const gone = winstate.fit({ x: 1600, y: 100, width: 2000, height: 1200 }, one);
+  assert.deepEqual(gone, { x: 0, y: 25, width: 1440, height: 875 });
+  // on the second monitor, which is there: kept
+  assert.deepEqual(winstate.fit({ x: 1600, y: 100, width: 1200, height: 800 }, two), { x: 1600, y: 100, width: 1200, height: 800 });
+  // half off the edge: pulled in
+  assert.deepEqual(winstate.fit({ x: 1000, y: 600, width: 800, height: 600 }, one), { x: 640, y: 300, width: 800, height: 600 });
+  // nothing saved: the default size, centred
+  const fresh = winstate.fit(null, one);
+  assert.equal(fresh.width, 1280);
+  assert.equal(fresh.x, 80);
+  // too small: the minimum
+  assert.equal(winstate.fit({ x: 10, y: 30, width: 100, height: 100 }, one).width, winstate.MIN.width);
+});

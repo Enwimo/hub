@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import * as i18n from "../src/i18n.mjs";
+import * as screens from "../src/screens.mjs";
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+test("the status screen has no script, escapes what it shows and presses only the two actions", () => {
+  const html = screens.status("old", (k) => (k === "app.status.old" ? "<b>&</b>" : k), { lang: "en" });
+  assert.doesNotMatch(html, /<script/i);
+  assert.match(html, /&lt;b&gt;&amp;&lt;\/b&gt;/);
+  const links = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(links, ["hubapp://action/browser", "hubapp://action/retry"]);
+  assert.match(screens.CSP, /default-src 'none'/);
+  assert.doesNotMatch(screens.CSP, /script-src/);
+  assert.match(screens.status("down", (k) => k, { lang: "ar" }), /dir="rtl"/);
+  // an unknown state is "down", never a raw word
+  assert.match(screens.status("<x>", (k) => k), /app\.status\.down/);
+});
+
+test("every text of the screens is in English and Russian", () => {
+  const en = JSON.parse(fs.readFileSync(path.join(ROOT, "..", "i18n", "en.json"), "utf8"));
+  const ru = JSON.parse(fs.readFileSync(path.join(ROOT, "..", "i18n", "ru.json"), "utf8"));
+  const src = fs.readFileSync(path.join(ROOT, "src", "screens.mjs"), "utf8");
+  const keys = [...new Set([...src.matchAll(/"(app\.[a-z_.]+)"/g)].map((m) => m[1]))];
+  assert.ok(keys.length >= 10);
+  for (const k of keys) {
+    assert.ok(en[k], `en: ${k}`);
+    assert.ok(ru[k], `ru: ${k}`);
+  }
+});
+
+test("the language: the hub's, then the system's, then English; a missing key shows English", () => {
+  assert.equal(i18n.pick(ROOT, ["ru"]), "ru");
+  assert.equal(i18n.pick(ROOT, ["ru-RU"]), "ru");
+  assert.equal(i18n.pick(ROOT, [undefined, "pt-BR"]), "pt-BR");
+  assert.equal(i18n.pick(ROOT, ["xx", "zz-ZZ"]), "en");
+  const ru = JSON.parse(fs.readFileSync(path.join(ROOT, "..", "i18n", "ru.json"), "utf8"));
+  assert.equal(i18n.t(ROOT, "ru", "app.status.retry"), ru["app.status.retry"]);
+  assert.notEqual(ru["app.status.retry"], i18n.t(ROOT, "en", "app.status.retry"));
+  assert.equal(i18n.t(ROOT, "en", "app.status.no_such_key"), "app.status.no_such_key");
+});
