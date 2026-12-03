@@ -1520,6 +1520,7 @@
  "cli.service.failed": "the service did not start: {error}",
  "cli.service.no_unit": "there is no hub service (the installer sets it up, deploy/) — start it by hand: {python} {path}",
  "cli.service.open_app": "Opened in the Hub app",
+ "cli.service.open_app_failed": "The Hub app did not start — opening the browser",
  "cli.service.open_app_silent": "The Hub app did not answer in {wait} s — opening the browser",
  "cli.service.open_not_up": "The hub's page did not answer in a minute — what happened is in {log}",
  "cli.service.none": "there is no hub service (the installer sets it up, deploy/) — start it by hand: {python} {path}",

@@ -695,7 +695,7 @@ function attentionPill() {
 let tabWaits = null;   // null: the first snapshot syncs the app badge even at 0 (a reload keeps the OS badge)
 function tabSignal() {
   const items = waitingItems(), n = items.length, name = hubLabel();
-  notifyWaiting(items);
+  try { notifyWaiting(items); } catch { /* the notifications never stop the title and the badge */ }
   const title = n ? `(${n}) ${name}` : name;
   if (document.title !== title) document.title = title;
   if (n === tabWaits) return;

@@ -35,8 +35,9 @@ NONCE = "0123456789abcdef" * 4      # hello: 32 bytes as 64 hex
 REQ = "fedcba9876543210" * 2        # X-Hub-Nonce: 16 bytes as 32 hex
 
 
-def mac(token, nonce):
-    return hmac.new(token.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+def mac(token, nonce, port):
+    """What the app computes: the key is the token's ASCII, the message "<nonce>:<the port it asked>"."""
+    return hmac.new(token.encode(), f"{nonce}:{port}".encode(), hashlib.sha256).hexdigest()
 
 
 def ask(port, method, path, headers, body=None):
@@ -64,12 +65,14 @@ class Proof(Folder):
     def test_proof_is_the_hmac_of_the_token_of_this_start(self):
         state = tempfile.mkdtemp(prefix="apphello-state-")
         self.addCleanup(current.rmtree, state)
-        self.assertEqual(pagepass.proof(state, REQ), "")   # the page has not started: no token, no proof
+        self.assertEqual(pagepass.proof(state, REQ, 8787), "")   # the page has not started: no token, no proof
         token = pagepass.new_local(state)
-        self.assertEqual(pagepass.proof(state, REQ), mac(token, REQ))
-        self.assertEqual(pagepass.proof(state, NONCE), mac(token, NONCE))
+        self.assertEqual(pagepass.proof(state, REQ, 8787), mac(token, REQ, 8787))
+        self.assertEqual(pagepass.proof(state, NONCE, 8787), mac(token, NONCE, 8787))
+        # the page and "Files" share the token: the port keeps one's proof from passing for the other's
+        self.assertNotEqual(pagepass.proof(state, REQ, 8787), pagepass.proof(state, REQ, 8788))
         pagepass.new_local(state)   # a new start of the page: another token, another proof
-        self.assertNotEqual(pagepass.proof(state, REQ), mac(token, REQ))
+        self.assertNotEqual(pagepass.proof(state, REQ, 8787), mac(token, REQ, 8787))
 
     def test_the_nonce_forms(self):
         self.assertTrue(pagepass.hello_nonce(NONCE))
@@ -109,7 +112,7 @@ class PageServer(Folder):
         got = json.loads(body)
         self.assertEqual(got["v"], 1)
         self.assertEqual(got["hub"], "main")
-        self.assertEqual(got["proof"], mac(self.token, NONCE))
+        self.assertEqual(got["proof"], mac(self.token, NONCE, self.port))
         self.assertEqual(got["files"], f"http://127.0.0.1:{instance.port('files', self.state)}")
         self.assertIsInstance(got["name"], str)
         self.assertTrue(got["name"])
@@ -151,7 +154,7 @@ class PageServer(Folder):
         self.assertEqual(self.hello()[0], 503)
 
     def test_every_answer_carries_the_proof(self):
-        want = mac(self.token, REQ)
+        want = mac(self.token, REQ, self.port)
         nonce = {"X-Hub-Nonce": REQ}
         for path in ("/", "/static/js/main.js", "/api/snapshot", "/api/no-such", "/static/no-such.js", "/signin",
                      "/favicon.svg", f"/api/app/hello?nonce={NONCE}", "/api/app/hello?nonce=x"):
@@ -172,7 +175,17 @@ class PageServer(Folder):
         c.request("GET", "/api/stream", headers={"Host": f"localhost:{self.port}", "X-Hub-Nonce": REQ})
         r = c.getresponse()
         self.assertEqual(r.status, 200)
-        self.assertEqual(r.getheader("X-Hub-Proof"), mac(self.token, REQ))
+        self.assertEqual(r.getheader("X-Hub-Proof"), mac(self.token, REQ, self.port))
+
+    def test_the_proof_names_the_port_that_answers_not_the_asked_host(self):
+        # a process on another port that passes the app's request on with Host of this port gets this port's proof,
+        # which is not what the app expects from the port it asked
+        code, head, _ = self.req("GET", "/api/snapshot", {"X-Hub-Nonce": REQ}, host="localhost:8787")
+        self.assertEqual(head.get("x-hub-proof"), mac(self.token, REQ, self.port))
+        if self.port != 8787:
+            self.assertNotEqual(head.get("x-hub-proof"), mac(self.token, REQ, 8787))
+        got = json.loads(self.hello(host="localhost:8787")[2])
+        self.assertEqual(got["proof"], mac(self.token, NONCE, self.port))
 
     def test_without_a_nonce_the_answers_are_as_before(self):
         for extra in ({}, {"X-Hub-Nonce": REQ.upper()}, {"X-Hub-Nonce": REQ[:-1]}, {"X-Hub-Nonce": NONCE}):
@@ -201,7 +214,7 @@ class FilesServer(Folder):
         nonce = {"X-Hub-Nonce": REQ}
         self.assertNotIn("x-hub-proof", self.req("GET", "/api/roots", nonce)[1])   # its page has not started
         token = pagepass.new_local(self.dir)
-        want = mac(token, REQ)
+        want = mac(token, REQ, self.port)   # its own port: not a proof the page's port would give
         for path in ("/", "/api/roots", "/api/no-such", "/open?path=%2Fnowhere"):
             code, head, _ = self.req("GET", path, nonce)
             self.assertEqual(head.get("x-hub-proof"), want, f"{path} {code}")
@@ -240,46 +253,52 @@ class OpenTheApp(unittest.TestCase):
         return desktop.open_app(self.state, name, run=run or self.runner(), system=system, wait=wait, step=0.01)
 
     def test_no_app_no_open(self):
-        self.assertFalse(self.opened())   # no desktop.json
+        self.assertIsNone(self.opened())   # no desktop.json
         self.assertEqual(self.calls, [])
         for bad in ("{", "[]", {"path": 5}, {"bundle_id": "com.example.hub"}, {"path": "Hub.app"},
                     {"path": os.path.join(self.state, "nowhere", "Hub.app")}, {"path": self.state}):
             self.link(bad)
-            self.assertFalse(self.opened(), bad)
+            self.assertIsNone(self.opened(), bad)
         self.assertEqual(self.calls, [])
 
     def test_only_on_a_mac(self):
         self.link({"bundle_id": "com.example.hub", "path": self.app})
-        self.assertFalse(self.opened(system="Linux"))
+        self.assertIsNone(self.opened(system="Linux"))
         self.assertEqual(self.calls, [])
 
     def test_the_app_acknowledges_its_window(self):
         self.link({"bundle_id": "com.example.hub", "path": self.app})
-        self.assertTrue(self.opened())
+        self.assertEqual(self.opened(), desktop.OPENED)
         (cmd,) = self.calls
         self.assertEqual(cmd[:3], ["open", "-a", self.app])
         url = cmd[3]
         self.assertRegex(url, r"^agentshub://open\?hub=main&ack=[0-9a-f]{32}$")
-        self.assertTrue(self.opened(name="maps"))
+        self.assertEqual(self.opened(name="maps"), desktop.OPENED)
         self.assertRegex(self.calls[-1][3], r"^agentshub://open\?hub=maps&ack=[0-9a-f]{32}$")
         self.assertNotEqual(self.calls[0][3], self.calls[1][3])   # a new nonce each time
 
     def test_silence_or_a_stale_ack_is_the_browser(self):
         self.link({"bundle_id": "com.example.hub", "path": self.app})
-        self.assertFalse(self.opened(self.runner(ack=False), wait=0.2))
-        self.assertFalse(self.opened(self.runner(nonce="0" * 32), wait=0.2))   # someone else's acknowledgement
-        self.assertFalse(self.opened(self.runner(ack=False, code=1), wait=0.2))
+        self.assertEqual(self.opened(self.runner(ack=False), wait=0.2), desktop.SILENT)
+        self.assertEqual(self.opened(self.runner(nonce="0" * 32), wait=0.2), desktop.SILENT)   # someone else's ack
+        self.assertEqual(self.opened(self.runner(ack=False, code=1), wait=0.2), desktop.FAILED)
 
         def broken(cmd, **kw):
             raise OSError("no open")
-        self.assertFalse(self.opened(broken, wait=0.2))
+        self.assertEqual(self.opened(broken, wait=0.2), desktop.FAILED)
+
+        def hangs(cmd, **kw):
+            self.calls.append(kw.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+        self.assertEqual(self.opened(hangs, wait=0.2), desktop.SILENT)
+        self.assertLessEqual(self.calls[-1], 0.2)   # one wait for the whole step, not `open`'s and then the ack's
 
     def test_an_old_ack_does_not_count(self):
         self.link({"bundle_id": "com.example.hub", "path": self.app})
-        self.assertTrue(self.opened())
+        self.assertEqual(self.opened(), desktop.OPENED)
         with open(os.path.join(self.state, desktop.ACK)) as f:
             old = f.read().strip()
-        self.assertFalse(self.opened(self.runner(nonce=old), wait=0.2))
+        self.assertEqual(self.opened(self.runner(nonce=old), wait=0.2), desktop.SILENT)
 
 
 class HubOpen(unittest.TestCase):
@@ -294,28 +313,35 @@ class HubOpen(unittest.TestCase):
 
     def run_open(self, app, printing=False):
         hub = self.load()
-        browser, out = [], io.StringIO()
+        browser, out, err = [], io.StringIO(), io.StringIO()
         with mock.patch.object(hub.platforms.current, "service_unit", return_value=None), \
                 mock.patch.object(hub, "page_answers", return_value=True), \
                 mock.patch.object(hub.platforms.current, "has_browser", return_value=True), \
                 mock.patch.object(desktop, "open_app", return_value=app) as opened, \
                 mock.patch("webbrowser.open", side_effect=lambda url: browser.append(url) or True), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             hub.service_cmd("open", printing=printing)
-        return opened, browser
+        return opened, browser, err.getvalue()
 
     def test_the_app_opens_the_window(self):
-        opened, browser = self.run_open(True)
+        opened, browser, err = self.run_open(desktop.OPENED)
         opened.assert_called_once()
-        self.assertEqual(browser, [])
+        self.assertEqual((browser, err), ([], ""))
 
     def test_no_app_is_the_browser(self):
-        opened, browser = self.run_open(False)
+        opened, browser, err = self.run_open(None)
         opened.assert_called_once()
-        self.assertEqual(len(browser), 1)
+        self.assertEqual((len(browser), err), (1, ""))   # no app: the browser as before, nothing to say
+
+    def test_an_app_that_did_not_come_is_said_then_the_browser(self):
+        for got in (desktop.SILENT, desktop.FAILED):
+            opened, browser, err = self.run_open(got)
+            self.assertEqual(len(browser), 1, got)
+            self.assertIn("Hub", err)
+        self.assertNotEqual(self.run_open(desktop.SILENT)[2], self.run_open(desktop.FAILED)[2])
 
     def test_print_does_not_open_the_app(self):
-        opened, browser = self.run_open(True, printing=True)
+        opened, browser, _ = self.run_open(desktop.OPENED, printing=True)
         opened.assert_not_called()
         self.assertEqual(browser, [])
 

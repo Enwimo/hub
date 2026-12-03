@@ -353,8 +353,10 @@ def local_header(state_dir):
 # --- the desktop app's proof that this hub is on the port (spec of the Mac app §2.2) ------------------------------
 # The port on 127.0.0.1 may be taken by a process of another account of the same machine while the hub is down. The app
 # reads the token of this start (it runs as the owner) and checks every answer: hello's proof, then X-Hub-Proof on every
-# answer of the page and "Files" to its X-Hub-Nonce. The proof is HMAC-SHA256 with the token's ASCII as the key and the
-# nonce's ASCII as the message, in lowercase hex; a fresh random nonce per request makes an answer useless to replay.
+# answer of the page and "Files" to its X-Hub-Nonce. The proof is HMAC-SHA256 with the token's ASCII as the key and
+# "<nonce>:<port>" as the message, in lowercase hex; a fresh random nonce per request makes an answer useless to replay.
+# The port is the one the answering server listens on (never the Host it was asked with): the page and "Files" share the
+# token, so without it a process on one of the two ports could pass the app's nonce to the other and return its proof.
 _HEX = "0123456789abcdef"
 
 
@@ -372,17 +374,18 @@ def request_nonce(value):
     return _nonce(value, 32)
 
 
-def proof(state_dir, nonce):
-    """HMAC-SHA256(page-local token, nonce) as lowercase hex; "" — the page of this hub has not started (no token)."""
+def proof(state_dir, nonce, port):
+    """HMAC-SHA256(page-local token, "<nonce>:<port>") as lowercase hex; port — the one the answering server listens on;
+    "" — the page of this hub has not started (no token)."""
     token = local_token(state_dir)
-    return hmac.new(token.encode(), nonce.encode(), hashlib.sha256).hexdigest() if token else ""
+    return hmac.new(token.encode(), f"{nonce}:{int(port)}".encode(), hashlib.sha256).hexdigest() if token else ""
 
 
-def proof_header(state_dir, headers):
-    """The X-Hub-Proof value for an answer to a request with these headers, or None (no or a malformed X-Hub-Nonce, no
-    token): every answer of the page and "Files" — refusals and redirects too."""
+def proof_header(state_dir, headers, port):
+    """The X-Hub-Proof value for an answer to a request with these headers on this port, or None (no or a malformed
+    X-Hub-Nonce, no token): every answer of the page and "Files" — refusals and redirects too."""
     nonce = headers.get("X-Hub-Nonce") if headers is not None else None
-    return (proof(state_dir, nonce) or None) if request_nonce(nonce) else None
+    return (proof(state_dir, nonce, port) or None) if request_nonce(nonce) else None
 
 
 # --- every hub of this OS account ---------------------------------------------------------------------------------

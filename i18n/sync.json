@@ -59923,6 +59923,7 @@
   "cli.service.on": "568b0d0e9d31",
   "cli.service.on_failed": "4327543db1f7",
   "cli.service.open_app": "53bc2e1ad7e8",
+  "cli.service.open_app_failed": "0e93b4d9c481",
   "cli.service.open_app_silent": "60a3bdf14955",
   "cli.service.open_not_up": "3a0b120e5f97",
   "cli.service.owner_terminal": "deb35ef9f3ce",

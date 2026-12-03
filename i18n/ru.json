@@ -1542,6 +1542,7 @@
  "cli.service.failed": "служба не включилась: {error}",
  "cli.service.no_unit": "службы хаба нет (ставит её установщик, deploy/) — запустите руками: {python} {path}",
  "cli.service.open_app": "Открыто в приложении Hub",
+ "cli.service.open_app_failed": "Приложение Hub не запустилось — открываю браузер",
  "cli.service.open_app_silent": "Приложение Hub не ответило за {wait} с — открываю браузер",
  "cli.service.open_not_up": "Страница хаба не ответила за минуту — что случилось, в {log}",
  "cli.service.none": "службы хаба нет (ставит её установщик, deploy/) — запустите руками: {python} {path}",

@@ -1795,11 +1795,13 @@ def service_cmd(cmd, printing=False):
                       file=sys.stderr)
         if not printing:   # the desktop app's window of this hub when the app is there (core/desktop.py), else the browser
             from core import desktop, instance
-            if desktop.open_app(STATE, instance.name(STATE)):
+            got = desktop.open_app(STATE, instance.name(STATE))
+            if got == desktop.OPENED:
                 print(i18n.t("cli.service.open_app"))
                 return
-            if desktop.app_path(STATE):
-                print(i18n.t("cli.service.open_app_silent", wait=desktop.WAIT), file=sys.stderr)
+            if got:   # the app is there but its window did not come: say so, then the browser
+                print(i18n.t("cli.service.open_app_silent" if got == desktop.SILENT else "cli.service.open_app_failed",
+                             wait=desktop.WAIT), file=sys.stderr)
         cmd = "ui"   # no browser here: the link and the SSH tunnel to it (below)
     if cmd == "ui":
         from core import pagekey, pagepass

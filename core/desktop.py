@@ -38,25 +38,31 @@ def _acked(state_dir, nonce):
         return False
 
 
+OPENED, SILENT, FAILED = "opened", "silent", "failed"
+
+
 def open_app(state_dir, name=None, run=subprocess.run, system=None, wait=WAIT, step=STEP):
-    """Open the app's window of this hub (name: its instance name, None — the main hub). -> True when the app
-    acknowledged it within wait s; False — no app here, it did not start or did not answer: the browser then."""
+    """Open the app's window of this hub (name: its instance name, None — the main hub), all within wait s. ->
+    OPENED — the app acknowledged it; SILENT — it started but did not acknowledge in time; FAILED — `open` could not
+    start it; None — no app here (or not a Mac). Anything but OPENED: the browser then."""
     if (system or platform.system()) != "Darwin":
-        return False
+        return None
     path = app_path(state_dir)
     if not path:
-        return False
+        return None
+    end = time.monotonic() + wait
     nonce = secrets.token_hex(16)
     url = f"agentshub://open?hub={name or 'main'}&ack={nonce}"
     try:
         if run(["open", "-a", path, url], capture_output=True, timeout=wait).returncode != 0:
-            return False
+            return FAILED
+    except subprocess.TimeoutExpired:
+        return SILENT
     except (OSError, subprocess.SubprocessError):
-        return False
-    end = time.monotonic() + wait
+        return FAILED
     while True:
         if _acked(state_dir, nonce):
-            return True
+            return OPENED
         if time.monotonic() >= end:
-            return False
+            return SILENT
         time.sleep(step)

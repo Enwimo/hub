@@ -11,7 +11,8 @@ const KEY = "hub.notify";   // this browser's choice: "1" on, "0" off; none — 
 const BODY = 140;
 
 export const inApp = () => /\bHubDesktop\/\d/.test(navigator.userAgent || "");
-export const canNotify = () => typeof Notification === "function";
+// a phone's browser shows notifications only from a service worker (new Notification throws there): no tick to offer
+export const canNotify = () => typeof Notification === "function" && !/Android|iPhone|iPad|iPod/.test(navigator.userAgent || "");
 
 export function notifyOn() {
   let v = null;
@@ -33,8 +34,16 @@ const clip = (text) => {
   const x = String(text || "").replace(/\s+/g, " ").trim();
   return x.length > BODY ? x.slice(0, BODY - 1) + "…" : x;
 };
-const argOf = (input = {}) => String(input.command ?? input.file_path ?? input.url ?? input.pattern
-  ?? Object.values(input).find((v) => typeof v === "string") ?? JSON.stringify(input));
+const argOf = (input) => {
+  if (!input || typeof input !== "object") return String(input ?? "");
+  return String(input.command ?? input.file_path ?? input.url ?? input.pattern
+    ?? Object.values(input).find((v) => typeof v === "string") ?? JSON.stringify(input));
+};
+// the questions of a form: whatever shape a session sent, never a throw (the tab title counts from the same list)
+const questionsOf = (input) => {
+  const qs = input && typeof input === "object" ? input.questions : null;
+  return Array.isArray(qs) ? qs.map((x) => (x && typeof x.question === "string" ? x.question : "")).filter(Boolean) : [];
+};
 
 // what waits for the owner's answer now, across the sessions that wait: forms and permission requests (pending) and tool
 // requests that need the owner — [{tag, name, card?, text}]
@@ -43,8 +52,7 @@ export function waitingItems() {
   for (const s of S.snap?.sessions || []) {
     if (s.status !== "waiting") continue;
     for (const q of s.pending || []) {
-      const qs = q.tool === "AskUserQuestion" ? (q.input || {}).questions || [] : null;
-      const text = qs ? qs.map((x) => x?.question || "").filter(Boolean).join(" / ") || t("web.notify.question")
+      const text = q.tool === "AskUserQuestion" ? questionsOf(q.input).join(" / ") || t("web.notify.question")
         : t("web.strip.asks_permission", { tool: q.tool, arg: argOf(q.input) });
       out.push({ tag: q.id || `${s.name}:${q.request_id}`, name: s.name, card: q.id || null, text });
     }
@@ -58,6 +66,9 @@ export function waitingItems() {
 
 const shown = new Map();   // tag -> this page's Notification
 let seen = null;           // the tags that were open at the last snapshot; null — before the first one
+let latest = new Map();    // tag -> item of the last snapshot
+let asking = null;         // the app's one pending permission request (macOS asks once, not per snapshot)
+const owed = new Set();    // the tags that came while it was pending
 
 function send(x) {
   if (shown.has(x.tag)) return;
@@ -83,13 +94,16 @@ export function notifyWaiting(items = waitingItems()) {
   }
   const was = seen;
   seen = new Set(open.keys());
+  latest = open;
   if (!was || !notifyOn() || document.hasFocus()) return;
   const fresh = [...open.values()].filter((x) => !was.has(x.tag));
   if (!fresh.length) return;
   if (Notification.permission === "granted") { fresh.forEach(send); return; }
-  if (Notification.permission === "default" && inApp()) {   // the app: macOS asks at the first question, in context
-    Notification.requestPermission().then((p) => {
-      if (p === "granted") fresh.filter((x) => seen.has(x.tag)).forEach(send);
-    }).catch(() => {});
-  }
+  if (Notification.permission !== "default" || !inApp()) return;
+  // the app: macOS asks at the first question, once; what comes meanwhile waits for its answer
+  fresh.forEach((x) => owed.add(x.tag));
+  if (asking) return;
+  asking = Promise.resolve(Notification.requestPermission()).then((p) => {
+    if (p === "granted") [...owed].map((tag) => latest.get(tag)).filter(Boolean).forEach(send);   // still open ones
+  }).catch(() => {}).finally(() => { asking = null; owed.clear(); });
 }

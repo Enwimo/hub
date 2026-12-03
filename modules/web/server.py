@@ -2034,6 +2034,19 @@ class Web:
         self._code, self._code_at = out, time.time()
         return out
 
+    def release_now(self):
+        """The release this hub runs ("1.12.0") for the desktop app's hello: the code layer's manifest, else the newest
+        release tag in the code; None — not known. Cached for a minute: hello is asked without the password and must stay
+        cheap (not code(): it runs several git commands and reads CHANGES.md)."""
+        if time.time() - getattr(self, "_rel_at", 0) < 60:
+            return self._rel
+        from core import appwatch, version
+        repo = os.path.dirname(os.path.dirname(HERE))
+        got = str((appwatch.manifest(repo).get("version") if appwatch.layer(repo)
+                   else version.release(repo, self.state_dir)) or "")
+        self._rel, self._rel_at = (got[1:] if got.startswith("v") else got) or None, time.time()
+        return self._rel
+
     def version(self):
         """The page code version: the content of the static/ files and the extensions' code (js, css, html, manifest). When
         it changes, open tabs reload themselves. An extension's data (its process writes json next to it) and .git are
@@ -2891,7 +2904,7 @@ class Web:
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
                 # the desktop app's check that this hub answers, not a process that took the port (core/pagepass.proof)
                 from core import pagepass
-                proof = pagepass.proof_header(web.state_dir, getattr(self, "headers", None))
+                proof = pagepass.proof_header(web.state_dir, getattr(self, "headers", None), self.server.server_address[1])
                 if proof:
                     self.send_header("X-Hub-Proof", proof)
                 super().end_headers()
@@ -3020,7 +3033,7 @@ class Web:
                 asked = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("nonce") or []
                 if len(asked) != 1 or not pagepass.hello_nonce(asked[0]):
                     return self.send(400, self.err(self.t("web.srv.err_app_nonce")))
-                proof = pagepass.proof(web.state_dir, asked[0])
+                proof = pagepass.proof(web.state_dir, asked[0], self.server.server_address[1])
                 if not proof:   # the page's start writes the token: a moment before it, nothing to prove with
                     return self.send(503, self.err(self.t("web.srv.err_app_starting")))
                 try:
@@ -3029,11 +3042,10 @@ class Web:
                     cfg = {}
                 lang = web.hub_lang(cfg)
                 mine = web.instance_name()
-                release = str(web.code().get("version") or "")
                 return self.send(200, json.dumps({
                     "v": 1, "hub": mine or "main",
                     "name": str(cfg.get("title") or "").strip() or mine or i18n.tr(lang, "web.hub.default_title"),
-                    "version": release[1:] if release.startswith("v") else (release or None), "lang": lang,
+                    "version": web.release_now(), "lang": lang,
                     "files": f"http://127.0.0.1:{files_port(web.state_dir)}",
                     # the app's floor and the last good build come from releases.json with the app's own builds
                     "desktop_min": None, "desktop_ok": None,
