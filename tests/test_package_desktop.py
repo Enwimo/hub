@@ -309,6 +309,13 @@ class Seed(unittest.TestCase):
             self.assertEqual(len(self.m.check_seed(res)), 1)
         with open(os.path.join(folder, "install.json"), "w") as f:
             json.dump(flat, f)
+        with open(os.path.join(folder, "seed.json")) as f:
+            whole = f.read()
+        with open(os.path.join(folder, "seed.json"), "w") as f:   # a part that is no object: named, not a traceback
+            json.dump({**doc, "claude": None}, f)
+        self.assertTrue(self.m.check_seed(res))
+        with open(os.path.join(folder, "seed.json"), "w") as f:
+            f.write(whole)
         with open(os.path.join(folder, "chrome-mac-arm64.zip"), "ab") as f:     # a part changed after the build
             f.write(b"x")
         self.assertEqual(len(self.m.check_seed(res)), 1)

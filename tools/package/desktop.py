@@ -554,22 +554,24 @@ def check_seed(res):
     if not isinstance(doc, dict):
         return ["Resources/seed/seed.json: not an object"]
     bad = []
-    for key, rel in (("environment", doc.get("environment", {}).get("name")), ("claude", doc.get("claude", {}).get("path")),
-                     ("chrome", doc.get("chrome", {}).get("name"))):
-        entry = doc.get(key) or {}
+    part = {k: doc.get(k) if isinstance(doc.get(k), dict) else {} for k in ("environment", "claude", "chrome")}
+    name = lambda v: v if isinstance(v, str) and v else None   # noqa: E731 — a file of the seed is named by a string
+    for key, rel in (("environment", name(part["environment"].get("name"))), ("claude", name(part["claude"].get("path"))),
+                     ("chrome", name(part["chrome"].get("name")))):
+        entry = part[key]
         path = os.path.join(folder, rel or "?")
         if not rel or "/.." in "/" + rel or not os.path.isfile(path):
             bad.append(f"Resources/seed: no {key} ({rel})")
         elif os.path.getsize(path) != entry.get("size") or fetch.sha256(path) != entry.get("sha256"):
             bad.append(f"Resources/seed/{rel}: not the size and sha256 seed.json names")
-    for rel in (doc.get("claude", {}).get("manifest"), doc.get("claude", {}).get("signature"),
-                doc.get("claude", {}).get("key"), "environment.json"):
+    for rel in (name(part["claude"].get("manifest")), name(part["claude"].get("signature")),
+                name(part["claude"].get("key")), "environment.json"):
         if not rel or not os.path.isfile(os.path.join(folder, rel)):
             bad.append(f"Resources/seed: no {rel}")
     try:   # the install script's entry: the same environment seed.json names
         with open(os.path.join(folder, "install.json")) as f:
             flat = json.load(f)
-        env = doc.get("environment") or {}
+        env = part["environment"]
         if not isinstance(flat, dict) or [flat.get(k) for k in ("platform", "flavor", "name", "size", "sha256", "runtime")] != \
                 [doc.get("platform"), doc.get("flavor"), env.get("name"), env.get("size"), env.get("sha256"),
                  env.get("runtime")]:

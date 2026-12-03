@@ -333,12 +333,15 @@ def live_in(hubs, path, inside):
 
 # --- ports --------------------------------------------------------------------------------------------------------
 
-def free(port):
+def free(port, reuse=False):
     """The OS lets this user bind the port on 127.0.0.1 and on all addresses: no program (of this user or another one,
-    whom the registry does not see) listens on it."""
+    whom the registry does not see) listens on it. reuse — bind as the hub's own servers do (address reuse, POSIX): the
+    connections of a hub just stopped (TIME_WAIT) hold nothing."""
     for host in ("127.0.0.1", "0.0.0.0"):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
+            if reuse and os.name != "nt":   # (on Windows the option would take a port another program holds)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind((host, port))
         except OSError:
             return False

@@ -1149,6 +1149,12 @@ class Seeded(Base):
         self.assertEqual(self.placed(), (None, None))
         self.assertFalse(os.path.exists(os.path.join(self.state, "claude-code")))   # nothing begun, nothing left behind
 
+    def test_a_chrome_archive_not_of_the_size_seed_json_names_is_not_copied(self):
+        with open(os.path.join(self.seed, "chrome-x.zip"), "wb") as f:
+            f.write(self.zip[:-1])
+        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
+        self.assertEqual(self.placed()[1], None)
+
     def test_a_seed_of_another_release_s_claude_code_is_not_taken(self):
         write(os.path.join(self.seed, "seed.json"), json.dumps({**self.doc, "claude": {"version": "2.1.299"}}))
         self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)

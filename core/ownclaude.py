@@ -344,6 +344,7 @@ def from_seed(state, ver, seed, run=None, platform=None, free=None):
     run = run or subprocess.run
     have = path(state, ver)
     if os.path.isfile(have):
+        touch(state, ver)
         return have
     files = {f"{claudeinstall.RELEASES}/{ver}/{SEED_FILES[0]}": SEED_FILES[0],
              f"{claudeinstall.RELEASES}/{ver}/{SEED_FILES[1]}": SEED_FILES[1], claudeinstall.KEY_PATH: SEED_FILES[2]}
@@ -373,8 +374,9 @@ def from_seed(state, ver, seed, run=None, platform=None, free=None):
         except OSError:
             raise claudeinstall.Failed("busy", i18n.t("cli.claude_setup.busy")) from None
         if os.path.isfile(have):
+            touch(state, ver)
             return have
-        spare = free(root) if free else shutil.disk_usage(root).free   # the same margin as a download's
+        spare =free(root) if free else shutil.disk_usage(root).free   # the same margin as a download's
         if spare < size + SPARE:
             raise inst.fail("disk", i18n.t("cli.claude_setup.disk", version=ver, need=f"{(size + SPARE) / 1e6:.0f}",
                                             free=f"{spare / 1e6:.0f}", path=root))

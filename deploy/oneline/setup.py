@@ -261,9 +261,16 @@ class Install:
         if os.path.isfile(zip_path) or (os.path.isfile(zip_path + ".part") and
                                         os.path.getsize(zip_path + ".part") == pin["size"]):
             return
+        src = os.path.join(seed, name)
         try:   # the download's own end checks the sha256 and puts it in place: no request at all
+            if os.path.getsize(src) != pin["size"]:
+                raise OSError(f"{src} is not of the pin's size")
             os.makedirs(downloads, exist_ok=True)
-            shutil.copyfile(os.path.join(seed, name), zip_path + ".part")
+            if shutil.disk_usage(downloads).free < pin["size"] * 3:   # the archive, its unpacked copy, a margin
+                raise OSError(f"not enough free space in {downloads}")
+            shutil.copyfile(src, zip_path + ".part")
+            if os.path.getsize(zip_path + ".part") != pin["size"]:
+                raise OSError(f"the copy of {src} is not whole")
             self.log(f"seed: Chrome {pin['version']} at {zip_path}.part")
         except OSError as e:
             self.log(f"seed: Chrome {pin['version']} not taken ({e}): left to the hub")
@@ -1345,24 +1352,12 @@ class Install:
 
     def taken_ports(self):
         """[(port, its holder)] of the ports a new hub needs that another program already holds: its page and "Files"
-        (and on a Mac the main hub's browser port). A port is free when it can be bound on 127.0.0.1 as the hub's own
-        servers bind it (address reuse on POSIX: a hub just stopped leaves its connections in TIME_WAIT, not a holder)."""
-        import socket
+        (and on a Mac the main hub's browser port): core/instance.free as the hub's own servers bind (address reuse on
+        POSIX: a hub just stopped leaves its connections in TIME_WAIT, not a holder)."""
         ports = [int(self.port()), int(instance.port("files", self.state, environ=self.ports()))]
         if self.os == "mac" and not self.instance:
             ports.append(self.MAC_MAIN_CDP)
-        out = []
-        for p in ports:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            try:
-                if not self.windows():   # (on Windows the option would take a port another program holds)
-                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                s.bind(("127.0.0.1", p))
-            except OSError:
-                out.append((p, self.holder(p)))
-            finally:
-                s.close()
-        return out
+        return [(p, self.holder(p)) for p in ports if not instance.free(p, reuse=True)]
 
     def holder(self, port):
         """"<program> (pid N)" listening on the port (lsof), or "" — not known here."""
@@ -1483,7 +1478,8 @@ class Install:
             taken = self.taken_ports()   # not after the service failed quietly
             for port, holder in taken:   # the agents' browser port only takes the browser away: said, the install goes on
                 if port == self.MAC_MAIN_CDP and self.os == "mac":   # (an earlier hub's Chrome may still hold it)
-                    self.say(t("cli.oneline.port_taken_browser", port=port, holder=holder or "?"))
+                    self.say(t("cli.oneline.port_taken_browser", port=port, holder=holder) if holder else
+                             t("cli.oneline.port_taken_browser_unknown", port=port))
             taken = [x for x in taken if not (x[0] == self.MAC_MAIN_CDP and self.os == "mac")]
             if taken:
                 port, holder = taken[0]
