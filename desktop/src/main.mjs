@@ -444,7 +444,8 @@ function start() {
     const atLogin = !!native?.startedAtLogin();
     const urls = [...coldLinks.splice(0), linkIn(process.argv)].filter(Boolean);
     const shown = urls.map((u) => link(u)).filter(Boolean).length;   // every link: each `hub open` waits for its ack
-    if (!shown) openAll({ quiet: atLogin });
+    // started by the login with "keep the hub ready" off: no page behind a hidden window, the menu bar icon is the door
+    if (!shown && !(atLogin && !keepWarm())) openAll({ quiet: atLogin });
     if (atLogin) native.settled();   // with no window shown, the Dock has no place for the app
     else native?.offerMove();
   });

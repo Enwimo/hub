@@ -139,6 +139,18 @@ test("started by the login: the page loads in a hidden window, no Dock; the firs
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length), 1);
 });
 
+test("started by the login with \"keep the hub ready\" off: no window and no page at all; the first open makes it", async () => {
+  hub = await new FakeHub().start();
+  fs.mkdirSync(path.join(hub.home, "app-data"), { recursive: true });
+  fs.writeFileSync(path.join(hub.home, "app-data", "app-settings.json"), JSON.stringify({ keepWarm: false }));
+  app = await launch(hub, { HUB_DESKTOP_AT_LOGIN: "1" });
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 0);
+  assert.ok(!hub.requests.some((r) => r.part === "web"), "a page was loaded behind the person's back");
+  await app.evaluate(({ app: a }) => a.emit("activate"));   // the menu bar icon's "Open", the Dock, `hub open`
+  assert.ok(await until(() => hub.requests.some((r) => r.part === "web" && r.path === "/" && r.nonce)), "the open made no page");
+});
+
 test("a window the login started and nobody saw does not overwrite the place the person left", async () => {
   hub = await new FakeHub().start();
   fs.mkdirSync(path.join(hub.home, "app-data"), { recursive: true });
