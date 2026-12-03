@@ -80,6 +80,9 @@ MIC = "app.plist.microphone"
 WINDOW = (720, 480)
 ICONS = {NAME + ".app": (180, 150), "Applications": (540, 150)}
 NOTARY_WAIT = "2h"
+# the system's LibreSSL: it reads a .p12 that Keychain Access exports and writes one `security import` takes (an
+# OpenSSL 3 from Homebrew, first on a PATH, does neither without -legacy)
+OPENSSL = "/usr/bin/openssl"
 
 
 class Stop(Exception):
@@ -189,25 +192,41 @@ class Keychain:
             raise
 
     def open(self, s, work):
+        had = [k for k in listed_keychains() if os.path.basename(k) != "signing.keychain-db"]   # before create-keychain adds ours
         self.path = os.path.join(work, "signing.keychain-db")
-        password = secrets.token_urlsafe(24)
-        with open(os.path.expanduser(s["p12_password_file"])) as f:
-            p12_password = f.read().strip()
-        run(["security", "create-keychain", "-p", password, self.path])
+        self.password = secrets.token_urlsafe(24)
+        run(["security", "create-keychain", "-p", self.password, self.path])
         try:
-            run(["security", "set-keychain-settings", "-lut", "21600", self.path])
-            run(["security", "unlock-keychain", "-p", password, self.path])
-            run(["security", "import", os.path.expanduser(s["p12"]), "-k", self.path, "-P", p12_password,
-                 "-T", "/usr/bin/codesign", "-f", "pkcs12"])
+            # no auto-lock, not on sleep either: a notarization waits for hours, and the .dmg is signed after it
+            run(["security", "set-keychain-settings", self.path])
+            self.unlock()
+            # the .p12's own password never goes on a command line (ps shows it): openssl reads it from its file and
+            # the certificate is wrapped again under a password of this build alone, in the build's own folder
+            fresh = secrets.token_urlsafe(24)
+            pem, p12 = os.path.join(work, "identity.pem"), os.path.join(work, "identity.p12")
+            try:
+                run([OPENSSL, "pkcs12", "-in", os.path.expanduser(s["p12"]), "-nodes", "-out", pem,
+                     "-passin", "file:" + os.path.expanduser(s["p12_password_file"])])
+                os.chmod(pem, 0o600)
+                run([OPENSSL, "pkcs12", "-export", "-in", pem, "-out", p12, "-passout", "pass:" + fresh])
+                run(["security", "import", p12, "-k", self.path, "-P", fresh, "-T", "/usr/bin/codesign",
+                     "-f", "pkcs12"])
+            finally:
+                for p in (pem, p12):
+                    if os.path.exists(p):
+                        os.unlink(p)
             run(["security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k",
-                 password, self.path])
-            had = listed_keychains()
+                 self.password, self.path])
             if had:
                 self.listed = had
                 run(["security", "list-keychains", "-d", "user", "-s", self.path, *had])
         except BaseException:
             self.close()
             raise
+
+    def unlock(self):
+        if self.path:
+            run(["security", "unlock-keychain", "-p", self.password, self.path])
 
     def find(self, name):
         """The SHA-1 of the one valid code signing identity named so (in the build's keychain, else the account's)."""
@@ -330,6 +349,8 @@ def electron_zip(staged, arch, cache, opener=urllib.request.urlopen):
         if fetch.sha256(tmp) != digest:
             raise Refused(f"{name}: its sha256 is not the electron package's {digest} — not building")
         os.replace(tmp, path)
+    except OSError as e:          # the network (URLError, a timeout) or the disk: a reason, not a traceback
+        raise Refused(f"{name}: {url}: {getattr(e, 'reason', None) or e}") from None
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -354,7 +375,9 @@ def plan(staged, flavor, mode):
 def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None):
     """Hub.app (unsigned, fuses flipped) by package.mjs; its path."""
     microphone = texts()["en"][MIC]
-    job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version, "bundleId": IDS[flavor],
+    # CFBundleVersion is numbers only (macOS compares it); a pre-release mark stays in the short version
+    job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version.split("-")[0],
+           "bundleId": IDS[flavor],
            "flavor": flavor, "mode": mode, "zipDir": zip_dir, "icon": icon, "microphone": microphone}
     path = os.path.join(os.path.dirname(staged), f"job-{arch}.json")
     with open(path, "w") as f:
@@ -445,6 +468,8 @@ def entitlement_file(work, names):
 def sign(app, how, work, signed_with, identity=None, keychain=None):
     """Sign every item of sign_order; [{path, entitlements}] of what was signed."""
     done = []
+    if keychain:
+        keychain.unlock()
     for p in sign_order(app):
         cmd = ["codesign", "--force"]
         ents = []
@@ -464,12 +489,14 @@ def notarize(path, s, out_dir, label):
     """notarytool submit --wait; the submission's id, or Refused with Apple's log written beside the sheet."""
     n = s["notary"]
     key = ["--key", os.path.expanduser(n["key"]), "--key-id", n["key_id"], "--issuer", n["issuer"]]
-    _, out, _ = run(["xcrun", "notarytool", "submit", path, *key, "--wait", "--timeout", NOTARY_WAIT,
-                     "--output-format", "json"], timeout=3 * 3600, check=False)
+    _, out, err = run(["xcrun", "notarytool", "submit", path, *key, "--wait", "--timeout", NOTARY_WAIT,
+                       "--output-format", "json"], timeout=3 * 3600, check=False)
     try:
         got = json.loads(out)
     except ValueError:
-        raise Refused(f"notarytool for {label}: no answer it can read: {out.strip()[-500:]}") from None
+        got = None
+    if not isinstance(got, dict):
+        raise Refused(f"notarytool for {label}: no answer it can read: {(out.strip() or err.strip())[-800:]}")
     sid, status = got.get("id"), got.get("status")
     if status != "Accepted":
         if sid:
@@ -717,6 +744,7 @@ def build_one(a, arch, staged, want, s, keychain, work):
     if not a.no_dmg:
         d = make_dmg(app, os.path.join(a.out, name + ".dmg"), a.cache, a.flavor)
         if a.sign == "developer-id":
+            keychain.unlock()
             run(["codesign", "--force", "--sign", keychain.identity, "--timestamp", *keychain.args(), d])
             if not a.no_notarize:
                 part.setdefault("notarized", {})["dmg"] = notarize(d, s, a.out, name + ".dmg")
@@ -742,7 +770,7 @@ def build(a):
         raise Stop("the open build is signed ad hoc only")
     if sys.platform != "darwin" and not a.assemble_only:
         raise Refused("the app is signed and packed only on a Mac (codesign, ditto, hdiutil): elsewhere --assemble-only")
-    s = settings(a.signing, notarize=not a.no_notarize) if a.sign == "developer-id" else None
+    s = settings(a.signing, notarize=not a.no_notarize) if a.sign == "developer-id" and not a.assemble_only else None
     os.makedirs(a.out, exist_ok=True)
     work = tempfile.mkdtemp(prefix="hub-desktop-build-")
     keychain = None

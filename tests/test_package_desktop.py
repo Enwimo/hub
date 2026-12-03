@@ -336,6 +336,8 @@ elif tool == "xcrun":
         out = json.dumps({"id": "sub-%d" % n, "status": os.environ.get("FAKE_NOTARY", "Accepted")})
     elif args[:2] == ["notarytool", "log"]:
         out = json.dumps({"status": "Invalid", "issues": [{"message": "The binary is not signed."}]})
+elif tool == "openssl":
+    open(args[args.index("-out") + 1], "w").write("pem" if "-nodes" in args else "p12")
 elif tool == "spctl":
     err = "%s: accepted\nsource=Notarized Developer ID\n" % args[-1]
 elif tool == "ditto":
@@ -365,7 +367,7 @@ class DeveloperID(unittest.TestCase):
         bin_ = os.path.join(self.root, "bin")
         os.makedirs(bin_)
         fake = put(os.path.join(self.root, "fake.py"), FAKE.encode())
-        for tool in ("codesign", "security", "xcrun", "spctl", "ditto", "hdiutil"):
+        for tool in ("codesign", "security", "xcrun", "spctl", "ditto", "hdiutil", "openssl"):
             p = os.path.join(bin_, tool)
             with open(p, "w") as f:
                 f.write(f'#!/bin/sh\nexec "{sys.executable}" -c \'import sys; sys.argv[0] = "{tool}"; '
@@ -375,7 +377,8 @@ class DeveloperID(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"PATH": bin_ + ":" + os.environ["PATH"], "FAKE_MAC_STATE": self.state})
         env.start()
         self.addCleanup(env.stop)
-        p12, pw, p8 = (put(os.path.join(self.root, n), b"x") for n in ("id.p12", "id.pw", "key.p8"))
+        p12, pw, p8 = (put(os.path.join(self.root, n), data) for n, data in (
+            ("id.p12", b"x"), ("id.pw", b"the-p12-password\n"), ("key.p8", b"x")))
         os.chmod(pw, 0o600)
         os.chmod(p8, 0o600)
         self.signing = os.path.join(self.root, "sign.json")
@@ -407,6 +410,7 @@ class DeveloperID(unittest.TestCase):
         def mkdtemp(prefix=""):   # the build's work folder is known to the test; the .dmg's mount and copy are not
             return work if prefix.startswith("hub-desktop-build") else real(prefix=prefix, dir=self.root)
         for p in (mock.patch.object(self.m.sys, "platform", "darwin"),
+                  mock.patch.object(self.m, "OPENSSL", "openssl"),          # the stand-in on the PATH
                   mock.patch.object(self.m.tempfile, "mkdtemp", mkdtemp),
                   mock.patch.object(self.m.macapp, "_deploy_app",
                                     lambda: types.SimpleNamespace(make_icon=lambda svg, out: put(out, b"icns")))):
@@ -452,6 +456,10 @@ class DeveloperID(unittest.TestCase):
         self.assertFalse(os.path.exists(kc))
         self.assertEqual(st["lists"], ["/Users/x/Library/Keychains/login.keychain-db"])
         self.assertIn(["security", "delete-keychain", kc], calls)
+        # the .p12's password is read by openssl from its file, never on a command line; nothing of it is left
+        self.assertFalse([c for c in calls if any("the-p12-password" in x for x in c)])
+        self.assertIn(["security", "set-keychain-settings", kc], calls)    # no lock on sleep or after a while
+        self.assertFalse([n for n in os.listdir(os.path.join(self.root, "work")) if n.startswith("identity.")])
         # the app is stapled before the update's zip is made of it; the .dmg is signed, notarized and stapled
         order = [" ".join(c[:3]) for c in calls]
         arm = [i for i, c in enumerate(calls) if c[0] == "ditto" and c[-1].endswith("Hub-1.0.0-mac-arm64.zip")][0]

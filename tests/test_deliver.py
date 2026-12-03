@@ -903,10 +903,10 @@ class Upload(Stand):
 
     def test_the_desktop_app_of_a_sheet_goes_in_and_releases_json_names_it(self):
         sheet = self.desktop_sheet(platforms=("mac-arm64", "mac-x64"))
-        code, out, err = self.up("desktop", sheet)
+        code, out, err = self.up("desktop", sheet, "--stand")
         self.assertEqual((code, self.releases()), (0, None), err)
         self.assertIn("a dry run", out)
-        self.assertEqual(self.up("desktop", sheet, "--send")[0], 0)
+        self.assertEqual(self.up("desktop", sheet, "--stand", "--send")[0], 0)
         desk = self.releases()["desktop"]
         self.assertEqual((desk["version"], sorted(desk["builds"])), ("1.0.0", ["mac-arm64", "mac-x64"]))
         self.assertEqual(self.call("GET", desk["builds"]["mac-x64"]["dmg"]["url"], key=READ)[2], b"dmg of mac-x64" * 20)
@@ -917,17 +917,17 @@ class Upload(Stand):
         doc["desktop"]["desktop_min"] = "1.0.0"
         self.assertEqual(self.call("PUT", "/v1/releases.json", json.dumps(doc).encode(), key=WRITE,
                                    headers={"If-Match": h["ETag"]})[0], 200)
-        self.assertEqual(self.up("desktop", sheet, "--send")[0], 0)
+        self.assertEqual(self.up("desktop", sheet, "--stand", "--send")[0], 0)
         self.assertEqual(self.releases()["desktop"]["desktop_min"], "1.0.0")
 
     def test_only_the_teams_release_build_and_its_own_files(self):
         for kw in ({"mode": "e2e"}, {"flavor": "open"}):
-            code, _, err = self.up("desktop", self.desktop_sheet(**kw), "--send")
+            code, _, err = self.up("desktop", self.desktop_sheet(**kw), "--stand", "--send")
             self.assertEqual(code, 2, kw)
         sheet = self.desktop_sheet()
         with open(os.path.join(self.dir, "Hub-1.0.0-mac-arm64.dmg"), "ab") as f:
             f.write(b"changed after the build")
-        code, _, err = self.up("desktop", sheet, "--send")
+        code, _, err = self.up("desktop", sheet, "--stand", "--send")
         self.assertEqual(code, 2)
         self.assertIn("not the file the sheet names", err)
         self.assertIsNone(self.releases())
@@ -935,7 +935,7 @@ class Upload(Stand):
     def test_an_ad_hoc_build_never_goes_to_a_server_people_download_from(self):
         send = sys.modules["deliver_send"]
         far = types.SimpleNamespace(server="https://deliver.example.test")
-        a = types.SimpleNamespace(sheet=self.desktop_sheet(), notes=None, send=True)
+        a = types.SimpleNamespace(sheet=self.desktop_sheet(), notes=None, send=True, stand=True)
         with self.assertRaises(send.Stop) as e:
             send.desktop(far, a)
         self.assertEqual(e.exception.code, 2)
@@ -943,7 +943,17 @@ class Upload(Stand):
         a.sheet = self.desktop_sheet(sign="developer-id", notarized=False)
         with self.assertRaises(send.Stop):
             send.desktop(far, a)
-        self.assertEqual(self.up("desktop", self.desktop_sheet(sign="developer-id", notarized=True))[0], 0)
+        # the real server through a tunnel is on this machine too: without --stand, refused
+        code, _, err = self.up("desktop", self.desktop_sheet(), "--send")
+        self.assertEqual(code, 2)
+        self.assertIn("--stand", err)
+        # with --stand, but the server names hub releases: it is no stand
+        self.assertEqual(self.up(*self.layer_args(), "--send")[0], 0)
+        code, _, err = self.up("desktop", self.desktop_sheet(), "--stand", "--send")
+        self.assertEqual(code, 2)
+        self.assertIn("not a stand", err)
+        self.assertNotIn("desktop", self.releases())
+        self.assertEqual(self.up("desktop", self.desktop_sheet(sign="developer-id", notarized=True), "--send")[0], 0)
 
     def test_the_bigger_environments_go_in_parts_as_the_apps_do(self):
         big = os.path.join(self.dir, "agents-hub-v1.9.0-linux-arm64.tar.gz")

@@ -352,9 +352,16 @@ def desktop(c, a):
     signed = sheet.get("sign") == "developer-id" and all(
         isinstance(p, dict) and p.get("notarized", {}).get("app") and p.get("notarized", {}).get("dmg")
         for p in sheet["builds"].values())
-    if not signed and not on_this_machine(c.server):
-        raise Stop(2, f"{a.sheet}: signed {sheet.get('sign')}, not notarized — people get the Developer ID's notarized "
-                      "build only; this one goes to a stand on this machine")
+    if not signed:
+        # an address on this machine is no proof of a stand (the real server is reached through a tunnel too): the
+        # stand is said aloud, and a server that hubs update from (a channel in its releases.json) is never one
+        if not getattr(a, "stand", False) or not on_this_machine(c.server):
+            raise Stop(2, f"{a.sheet}: signed {sheet.get('sign')}, not notarized — people get the Developer ID's "
+                          "notarized build only; this one goes only to a stand on this machine, with --stand")
+        doc, _ = c.doc("/v1/releases.json")
+        if isinstance(doc, dict) and doc.get("channels"):
+            raise Stop(2, f"{c.server} names releases of the hub (channels {', '.join(sorted(doc['channels']))}): "
+                          "not a stand — an ad hoc build never goes there")
     if not sheet["builds"] or set(sheet["builds"]) - set(DESKTOP_PLATFORMS):
         raise Stop(2, f"{a.sheet}: builds of {', '.join(DESKTOP_PLATFORMS)} only")
     folder = os.path.dirname(os.path.abspath(a.sheet))
@@ -468,6 +475,8 @@ def main(argv):
     p = sub.add_parser("desktop")
     p.add_argument("sheet", help="desktop-<version>.json of tools/package/desktop.py, its files beside it")
     p.add_argument("--notes", help="JSON {language: what is new}")
+    p.add_argument("--stand", action="store_true", help="an ad hoc or un-notarized build to a stand on this machine "
+                                                        "(a server with no hub releases)")
     p = sub.add_parser("min")
     p.add_argument("flavor", choices=("team", "open"))
     p.add_argument("--version", required=True)
