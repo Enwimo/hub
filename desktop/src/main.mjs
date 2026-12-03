@@ -588,9 +588,11 @@ class Setup {
     const script = installer();
     // --from-app takes a folder: a checkout's run names desktop/ (no bundle — nothing is linked to the development Electron)
     const self = install.appPath({ packaged: app.isPackaged, execPath: process.execPath }) || ROOT;
-    log(`install (${mode}): ${script}`);
+    const seed = install.seedPath({ packaged: app.isPackaged, resources: process.resourcesPath, mode,
+                                    env: E2E_KNOBS ? process.env : {} });
+    log(`install (${mode}): ${script}${seed ? ` --seed ${seed}` : ""}`);
     this.running = install.run({
-      script, app: self, state,
+      script, app: self, state, args: seed ? ["--seed", seed] : [],
       onLine: (o) => {
         this.course.feed(o);
         appui.pushSetup();

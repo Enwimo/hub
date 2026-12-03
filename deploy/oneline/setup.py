@@ -218,6 +218,57 @@ class Install:
         app = self.environ.get("HUB_INSTALL_APP") or ""
         return app if os.path.isabs(app) and os.path.isdir(app) else None
 
+    def seed(self):
+        """The desktop app's seed (install.sh --seed: HUB_INSTALL_SEED, its absolute path, its seed.json), or None: the
+        release is the app's own and nothing is asked of the network."""
+        seed = self.environ.get("HUB_INSTALL_SEED") or ""
+        return seed if os.path.isabs(seed) and os.path.isfile(os.path.join(seed, "seed.json")) else None
+
+    def seeded(self):
+        """Claude Code and Chrome for the agents from the app's seed, where the hub takes them on its first start
+        (<state>/claude-code/<version>/, the Chrome download's .part in <state>/downloads) — each only when it is the
+        one this hub's layer names (CLAUDE_TESTED, the Chrome pin) and checks out (the signed manifest; the pin's
+        sha256 at the download's end). What does not is left: the hub downloads it itself, as without a seed."""
+        seed = self.seed()
+        if not seed:
+            return
+        from core import claudeinstall, ownclaude
+        from modules.setup import chrome
+        doc = _read(os.path.join(seed, "seed.json"))
+        code = os.path.realpath(self.code())
+        ver = ownclaude.release(code)
+        claude = doc.get("claude") if isinstance(doc.get("claude"), dict) else {}
+        if not ver or claude.get("version") != ver:
+            self.log(f"seed: Claude Code {claude.get('version')} is not the release's {ver}: left to the hub")
+        else:
+            try:
+                self.log(f"seed: {ownclaude.from_seed(self.state, ver, os.path.join(seed, 'claude'))}")
+            except (claudeinstall.Failed, OSError) as e:
+                self.log(f"seed: Claude Code {ver} not taken ({e}): left to the hub")
+        pin = chrome.pinned(os.path.join(code, "tools", "package", "versions.json"))
+        item = doc.get("chrome") if isinstance(doc.get("chrome"), dict) else {}
+        name = item.get("name") if isinstance(item.get("name"), str) else ""
+        if not pin or (item.get("sha256"), item.get("size")) != (pin["sha256"], pin["size"]) or \
+                not re.fullmatch(r"[A-Za-z0-9._+-]{1,128}", name) or name.startswith("."):
+            self.log(f"seed: Chrome {item.get('version')} is not the release's pin: left to the hub")
+            return
+        from core import runtime
+        if os.path.isdir(os.path.join(runtime.folder(self.state), "chrome", pin["version"])):
+            return   # unpacked before
+        downloads = os.path.join(self.state, "downloads")
+        zip_path = os.path.join(downloads, f"chrome-{pin['version']}.zip")
+        if os.path.isfile(zip_path) or (os.path.isfile(zip_path + ".part") and
+                                        os.path.getsize(zip_path + ".part") == pin["size"]):
+            return
+        try:   # the download's own end checks the sha256 and puts it in place: no request at all
+            os.makedirs(downloads, exist_ok=True)
+            shutil.copyfile(os.path.join(seed, name), zip_path + ".part")
+            self.log(f"seed: Chrome {pin['version']} at {zip_path}.part")
+        except OSError as e:
+            self.log(f"seed: Chrome {pin['version']} not taken ({e}): left to the hub")
+            with contextlib.suppress(OSError):
+                os.remove(zip_path + ".part")
+
     def desktop(self):
         """<state>/desktop.json for the app that runs the install, before the service is written: the agent carries the
         app's identifier from its first write (deploy/mac/app.py with_desktop)."""
@@ -523,6 +574,9 @@ class Install:
         Asked once a run."""
         if self._latest is not None:
             return self._latest[0]
+        if self.seed():   # the app's own release: no hand-over, no question to the server (the hub's update asks later)
+            self._latest = (None,)
+            return None
         from core import fetch
         from modules.update import layer as updates
         try:
@@ -1511,6 +1565,7 @@ class Install:
         self.progress(step="code")
         steps = (("env", self.choose_env), ("layer", lambda: self.place_layer(fresh)), ("pointer", self.point_env),
                  ("folders", self.folders),
+                 ("seed", self.seeded),
                  ("settings", lambda: self.settings(fresh)),
                  ("commands", self.commands),
                  ("desktop", self.desktop))

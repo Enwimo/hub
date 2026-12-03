@@ -27,6 +27,15 @@ export function installerPath({ packaged, resources, root, env = process.env }) 
   return packaged ? path.join(resources, "install", "install.sh") : path.join(root, "..", "deploy", "oneline", "install.sh");
 }
 
+// the app's own copy of its release (Resources/seed: the environment, Claude Code, Chrome — tools/package/desktop.py)
+// for `install.sh --seed`, or null: a lean build (the update's zip), a checkout. A new hub only: a repair runs the hub's
+// own code, whose release may be newer than the app's. HUB_DESKTOP_SEED — the app's e2e only, never a built app's
+export function seedPath({ packaged, resources, mode = "install", env = process.env, exists = fs.existsSync }) {
+  if (mode !== "install") return null;
+  const seed = packaged ? path.join(resources, "seed") : env.HUB_DESKTOP_SEED || null;
+  return seed && exists(path.join(seed, "install.json")) && exists(path.join(seed, "seed.json")) ? seed : null;
+}
+
 // the app's own path for --from-app and desktop.json: a built Mac app's bundle (…/Hub.app); elsewhere its folder. A
 // checkout run (Electron's own app) names none — HUB_DESKTOP_APP_PATH, the e2e's stand-in bundle, aside: a hub must never
 // be linked to the development Electron

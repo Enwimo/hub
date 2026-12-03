@@ -271,6 +271,7 @@ class Base(unittest.TestCase):
                 "--state", self.state, "--no-open", *more]
 
     hand_to = None   # a setup.py the hand-over to a layer's installer runs in this process (else it is only recorded)
+    real_ports = False   # the ports a new hub needs looked at for real (else: free)
 
     def install(self, *more, ask=None, channel="stable", environ=None, out=None):
         out = out or io.StringIO()
@@ -290,6 +291,8 @@ class Base(unittest.TestCase):
         """The stand-ins of an installer module's steps that reach the machine (the page; root — the code it runs from)."""
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(mod.Install, "page_up", lambda job: self.page()))
+            if not self.real_ports and hasattr(mod.Install, "taken_ports"):   # this machine's own hub holds 8787
+                stack.enter_context(mock.patch.object(mod.Install, "taken_ports", lambda job: []))
             stack.enter_context(mock.patch.object(mod.Install, "wait_page", lambda job, seconds=0: self.page()))
             if root:
                 stack.enter_context(mock.patch.object(mod, "ROOT", root))
@@ -524,6 +527,7 @@ class New(Base):
     def test_a_port_held_by_what_does_not_answer_as_a_page_is_refused_and_named(self):
         # a tunnel or another server on the hub's "Files" port answers no page: before, the service failed quietly
         import socket
+        self.real_ports = True
         held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         held.bind(("127.0.0.1", 0))
         held.listen(1)
@@ -1035,6 +1039,90 @@ class FromGit(Base):
         self.assertEqual(self.install(), 1, self.out)
         self.assertIn("nothing runs it", self.out)
         self.assertEqual(sorted(os.listdir(self.state)), ["journal.jsonl"])
+
+
+class Seeded(Base):
+    """The desktop app's install (install.sh --seed: HUB_INSTALL_SEED): the release is the app's own — no releases.json,
+    no hand-over; Claude Code from the seed by its signed manifest, and Chrome's download already whole, each only when it
+    is the one the layer names."""
+    CLAUDE = "2.1.300"
+    CHROME = "154.0.1"
+
+    def setUp(self):
+        super().setUp()
+        self.release("9.9.4")   # a newer release on the server: the seeded run does not ask for it
+        from modules.setup import chrome
+        seed_code = os.path.join(self.env, "code-seed")
+        for d, dirs, files in os.walk(seed_code):   # a layer is read-only: its release's pins written in, then made again
+            for n in dirs + files:
+                os.chmod(os.path.join(d, n), 0o755 if n in dirs else 0o644)
+        os.chmod(seed_code, 0o755)
+        self.zip = b"PK chrome of the seed"
+        write(os.path.join(seed_code, "core", "version.py"), f'RUNTIME_MIN = 1\nCLAUDE_TESTED = "{self.CLAUDE}"\n')
+        write(os.path.join(seed_code, "tools", "package", "versions.json"), json.dumps({"chrome": {
+            "version": f"{self.CHROME} (Chrome for Testing)", "files": {chrome.key(): {
+                "url": "https://chrome.example.test/c.zip", "sha256": hashlib.sha256(self.zip).hexdigest(),
+                "size": len(self.zip)}}}}))
+        os.chmod(os.path.join(seed_code, appcode.MANIFEST), 0o644)
+        appcode.make(seed_code, "9.9.1", self.flavor, "c0ffee991", mtime=1700000000)
+        self.seed = os.path.join(self.tmp, "Hub.app", "Contents", "Resources", "seed")
+        self.binary = f"#!/bin/sh\necho '{self.CLAUDE} (Claude Code)'\n".encode()
+        write(os.path.join(self.seed, "claude", "claude"), self.binary.decode(), 0o644)
+        manifest = {"version": self.CLAUDE, "platforms": {platforms.current.claude_platform(): {
+            "binary": "claude", "checksum": hashlib.sha256(self.binary).hexdigest(), "size": len(self.binary)}}}
+        write(os.path.join(self.seed, "claude", "manifest.json"), json.dumps(manifest))
+        write(os.path.join(self.seed, "claude", "manifest.json.sig"), "sig")
+        write(os.path.join(self.seed, "claude", "key.asc"), "key")
+        with open(os.path.join(self.seed, "chrome-x.zip"), "wb") as f:
+            f.write(self.zip)
+        self.doc = {"claude": {"version": self.CLAUDE}, "chrome": {
+            "version": self.CHROME, "name": "chrome-x.zip", "size": len(self.zip),
+            "sha256": hashlib.sha256(self.zip).hexdigest()}}
+        write(os.path.join(self.seed, "seed.json"), json.dumps(self.doc))
+        from core import claudeinstall, pgpsig
+
+        def verify(key, sig, raw, fingerprint):   # the seed's key and signature reach the check, with the core's pin
+            if (key, sig, fingerprint) != (b"key", b"sig", claudeinstall.FINGERPRINT):
+                raise pgpsig.Invalid("not the signature of the pinned key")
+        p = mock.patch.object(pgpsig, "verify", verify)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def placed(self):
+        exe = os.path.join(self.state, "claude-code", self.CLAUDE, "claude")
+        part = os.path.join(self.state, "downloads", f"chrome-{self.CHROME}.zip.part")
+        return exe if os.path.isfile(exe) else None, part if os.path.isfile(part) else None
+
+    def test_claude_code_and_chrome_come_from_the_seed_and_nothing_from_the_server(self):
+        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
+        self.assertNotIn("/v1/releases.json", [p for p, _ in Server.asked])
+        self.assertFalse([c for c in self.run_.calls if c[3:4] and "9.9.4" in c[3]])   # no hand-over
+        exe, part = self.placed()
+        with open(exe, "rb") as f:
+            self.assertEqual(f.read(), self.binary)
+        self.assertEqual(os.stat(exe).st_mode & 0o777, 0o755)
+        from core import fetch
+        dest = part[:-len(".part")]   # the hub's own download of Chrome ends at once: its sum checked, no request
+        self.assertEqual(fetch.download("http://127.0.0.1:1/c.zip", dest, hashlib.sha256(self.zip).hexdigest(),
+                                        len(self.zip), "Chrome", "again"), dest)
+        self.assertTrue(os.path.isfile(os.path.join(self.seed, "chrome-x.zip")))   # the app's copy stays
+
+    def test_what_does_not_check_out_is_left_to_the_hub_and_the_install_goes_on(self):
+        write(os.path.join(self.seed, "claude", "manifest.json.sig"), "another")
+        write(os.path.join(self.seed, "seed.json"), json.dumps({**self.doc, "chrome": {**self.doc["chrome"], "size": 1}}))
+        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
+        self.assertEqual(self.placed(), (None, None))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "claude-code")))   # nothing begun, nothing left behind
+
+    def test_a_seed_of_another_release_s_claude_code_is_not_taken(self):
+        write(os.path.join(self.seed, "seed.json"), json.dumps({**self.doc, "claude": {"version": "2.1.299"}}))
+        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
+        self.assertEqual(self.placed()[0], None)
+
+    def test_without_a_seed_the_line_asks_the_server_as_ever(self):
+        self.assertEqual(self.install(), 0, self.out)
+        self.assertIn("/v1/releases.json", [p for p, _ in Server.asked])
+        self.assertEqual(self.placed(), (None, None))
 
 
 class Early(Base):

@@ -8,6 +8,17 @@ import * as install from "../src/install.mjs";
 
 const tr = (k, p) => (p ? `<${k} ${JSON.stringify(p)}>` : `<${k}>`);
 
+test("the app's own release goes to a new hub's install only, and only when it is whole there", () => {
+  const res = "/A/Hub.app/Contents/Resources";
+  const all = () => true;
+  assert.equal(install.seedPath({ packaged: true, resources: res, exists: all }), path.join(res, "seed"));
+  assert.equal(install.seedPath({ packaged: true, resources: res, mode: "repair", exists: all }), null);   // the hub's own code
+  assert.equal(install.seedPath({ packaged: true, resources: res, exists: (f) => !f.endsWith("install.json") }), null);   // a lean build
+  assert.equal(install.seedPath({ packaged: true, resources: res, env: { HUB_DESKTOP_SEED: "/x" }, exists: (f) => f.startsWith("/x") }), null);
+  assert.equal(install.seedPath({ packaged: false, resources: "/e", env: {}, exists: all }), null);   // a checkout: none
+  assert.equal(install.seedPath({ packaged: false, env: { HUB_DESKTOP_SEED: "/t/seed" }, exists: all }), "/t/seed");
+});
+
 test("where the script is and which path the app names: never the development Electron", () => {
   assert.equal(install.installerPath({ packaged: true, resources: "/A/Hub.app/Contents/Resources", root: "/r", env: { HUB_DESKTOP_INSTALLER: "/x" } }),
     "/A/Hub.app/Contents/Resources/install/install.sh");   // a built app never takes it from the environment
