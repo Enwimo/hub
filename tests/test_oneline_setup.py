@@ -1532,6 +1532,21 @@ class Instance(Base):
         self.assertEqual(instance.load(where["state"])["ports"], anchor["ports"])
         self.assertFalse(self.run_.ran("instance", "new"))
 
+    def test_no_main_hub_a_refused_install_leaves_no_hub_listed(self):
+        # its port taken: refused before anything of the hub is in place — the anchor, the registry entry and the folders
+        # this run made go, so the machine (and the desktop app) does not list a hub with nothing installed
+        from core import instance
+        where = instance.folders("maps")
+        self.ports_held = [(8789, "nginx (pid 7)")]
+        self.assertEqual(self.install("--instance", "maps"), self.setup.FAILED, self.out)
+        self.assertIn("nginx (pid 7)", self.out)
+        self.assertEqual(instance.entries(), [])
+        self.assertFalse(os.path.lexists(where["state"]))
+        self.assertFalse(os.path.lexists(where["config"]))
+        self.ports_held = ()
+        self.assertEqual(self.install("--instance", "maps"), 0, self.out)   # tried again once the port is free
+        self.assertEqual([e["name"] for e in instance.entries()], ["maps"])
+
 
 class OpenBuild(Base):
     """The open build: its line has no key — the pages give releases.json and the layers to anyone, and a key file is no

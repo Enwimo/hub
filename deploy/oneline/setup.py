@@ -1725,15 +1725,34 @@ class Install:
         ports past every hub of the machine, the service and command) is written here, and the line goes on as for the
         hub of that anchor (--as-instance): its own layer, service, commands and settings."""
         name = self.args["--instance"]
+        config = instance.folders(name)["config"]
+        made = [p for p in (state, config) if not os.path.lexists(p)]   # what a failed run takes back (undo_alone)
         try:
             self.anchor = instance.setup(name, os.path.join(state, "code"), kind="layer", platform=self.os,
                                          browsers=["mac"] if self.os == "mac" else ())
+            self.alone_made = (name, made) if state in made else None
         except ValueError as e:   # the name is another hub's, the folder holds a hub without an anchor, no free ports
             raise Refused(t("cli.oneline.alone_failed", name=name, error=str(e))) from None
         self.state, self.instance, self._ports = state, name, None
         self.args = {**self.args, "--as-instance": name}
         os.environ["HUB_STATE_DIR"], os.environ["HUB_CONFIG_DIR"] = state, self.anchor["config_dir"]
         self.log(f"no main hub here: the hub {name} on its own in {state}")
+
+    alone_made = None   # (name, [the folders this run made]) of a hub alone() put its anchor in place for
+
+    def undo_alone(self):
+        """A run of alone() that stopped before the hub was this install's (a port taken, a step failed): its anchor, its
+        registry entry and the folders it made go, as `hub instance new` takes back a hub it did not bring up — else the
+        machine would list a hub with nothing installed (the desktop app would open its window, not its setup)."""
+        if not self.alone_made or ours(self.state):
+            return
+        name, made = self.alone_made
+        with contextlib.suppress(Exception):
+            if any(e["name"] == name and instance._same(e["state"], self.state) for e in instance.entries()):
+                instance.unregister(name)
+        for path in made:
+            platforms.current.rmtree(path)
+        self.log(f"the hub {name} was not put in place: its anchor and folders taken back")
 
 
 @contextlib.contextmanager
@@ -1955,13 +1974,16 @@ def main(argv, **kw):
     job = Install(args, **kw)
     job.argv = [a for a in argv if a != "--handed"]
     job.look = _terminal_look(job)
+    code = FAILED
     try:
         code = job.early()
-        return job.main() if code is None else code
+        code = job.main() if code is None else code
+        return code
     except Refused as e:
         job.failed(str(e), str(e))
         return FAILED
     except KeyboardInterrupt:
+        code = 130
         return 130
     except Exception as e:  # noqa: BLE001 — a person reads it: the step and the cause, the traceback in the log
         import traceback
@@ -1971,6 +1993,9 @@ def main(argv, **kw):
                    t("cli.oneline.failed", step=job.step, error=error, log=job.environ.get("HUB_INSTALL_LOG") or ""))
         return FAILED
     finally:
+        if code != OK:
+            with contextlib.suppress(Exception):
+                job.undo_alone()
         job._ui(lambda look: look.end())
 
 
