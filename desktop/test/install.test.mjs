@@ -35,6 +35,22 @@ test("a place that goes away: the dmg and App Translocation's copy, never Applic
     assert.equal(install.transient(p), false, String(p));
 });
 
+test("the move meets an app of the same name: our earlier copy is replaced, another program is asked about, one that runs stays", () => {
+  const ours = "com.icons8.hub.desktop";
+  assert.equal(install.onConflict("exists", ours, ours), "replace");
+  assert.equal(install.onConflict("exists", ours, "com.example.hub"), "ask");   // never put in the Trash unasked
+  assert.equal(install.onConflict("exists", ours, null), "ask");                // an unreadable Info.plist is not ours
+  assert.equal(install.onConflict("exists", null, null), "ask");
+  assert.equal(install.onConflict("existsAndRunning", ours, ours), "no");
+  const taken = new Set(["/Applications/Hub 2.app"]);
+  assert.equal(install.besideName("/Applications", "/Volumes/Hub/Hub.app", (p) => taken.has(p)), "/Applications/Hub 3.app");
+  assert.equal(install.besideName("/Applications", "/x/Hub.app", () => false), "/Applications/Hub 2.app");
+  assert.equal(install.besideName("/Applications", "/x/Hub.app", () => true), null);
+  const darwin = fs.readFileSync(new URL("../src/platform/darwin.mjs", import.meta.url), "utf8");
+  assert.match(darwin, /install\.onConflict\(type, install\.bundleId\(bundle\), dest && install\.bundleId\(dest\)\)/);
+  for (const k of ["title", "detail", "both", "replace", "cancel"]) assert.match(darwin, new RegExp(`tr\\("app\\.move_other\\.${k}"\\)`));
+});
+
 test("where the script is and which path the app names: never the development Electron", () => {
   assert.equal(install.installerPath({ packaged: true, resources: "/A/Hub.app/Contents/Resources", root: "/r", env: { HUB_DESKTOP_INSTALLER: "/x" } }),
     "/A/Hub.app/Contents/Resources/install/install.sh");   // a built app never takes it from the environment

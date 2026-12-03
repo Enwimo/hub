@@ -62,6 +62,23 @@ export function transient(app) {
   return typeof app === "string" && (app.startsWith("/Volumes/") || app.includes("/AppTranslocation/"));
 }
 
+// the move into Applications meets an app of the same name there (Electron's conflictHandler type): "replace" — an
+// earlier copy of this app (its identifier), "ask" — another program, never put in the Trash unasked; "no" — it runs
+export function onConflict(type, mine, theirs) {
+  if (type !== "exists") return "no";
+  return mine && theirs === mine ? "replace" : "ask";
+}
+
+// "keep both": the first free "<name> N.app" beside the other one, or null
+export function besideName(dir, bundle, exists = fs.existsSync) {
+  const stem = path.basename(bundle, ".app");
+  for (let n = 2; n < 100; n++) {
+    const p = path.join(dir, `${stem} ${n}.app`);
+    if (!exists(p)) return p;
+  }
+  return null;
+}
+
 // the bundle's identifier from its Info.plist (the XML a build writes), or null
 export function bundleId(app, { read = (f) => fs.readFileSync(f, "utf8") } = {}) {
   if (!app || !app.endsWith(".app")) return null;

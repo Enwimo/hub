@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 
 import * as hubcmd from "../hubcmd.mjs";
+import * as install from "../install.mjs";
 import * as links from "../links.mjs";
 import * as loginstart from "../loginstart.mjs";
 import * as menus from "../menus.mjs";
@@ -238,12 +239,51 @@ class Native {
     });
     if (checkboxChecked) store.set({ moveNotice: false });
     if (response !== 0) return false;
+    const bundle = this.ctx.appBundle();
+    let both = false;
+    // Electron moves the app to /Applications/<its name>: an earlier copy of this app there is replaced, another
+    // program of the same name is asked about (spec R15), one that runs is left alone
+    const conflictHandler = (type) => {
+      const dest = bundle && path.join("/Applications", path.basename(bundle));
+      const what = install.onConflict(type, install.bundleId(bundle), dest && install.bundleId(dest));
+      if (what !== "ask") return what === "replace";
+      const pick = dialog.showMessageBoxSync({
+        type: "warning",
+        message: tr("app.move_other.title"),
+        detail: tr("app.move_other.detail"),
+        buttons: [tr("app.move_other.both"), tr("app.move_other.replace"), tr("app.move_other.cancel")],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      both = pick === 0;
+      return pick === 1;
+    };
     try {
-      return app.moveToApplicationsFolder({ conflictHandler: (type) => type === "exists" }) === true;   // replace an old copy, never a running one
+      if (app.moveToApplicationsFolder({ conflictHandler }) === true) return true;
+      return both ? this.keepBoth(bundle) : false;
     } catch (e) {
       this.ctx.log(`move to Applications: ${e.message}`);
       return false;
     }
+  }
+
+  // "keep both": a copy of this app beside the other one ("Hub 2.app"), out of quarantine as a move would leave it, and
+  // the app starts again from there. -> true when it did
+  keepBoth(bundle) {
+    const dest = bundle && install.besideName("/Applications", bundle);
+    if (!dest) return false;
+    try {
+      execFileSync("/usr/bin/ditto", [bundle, dest]);
+      execFileSync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", dest]);
+    } catch (e) {
+      this.ctx.log(`keep both in Applications: ${e.message}`);
+      fs.rmSync(dest, { recursive: true, force: true });
+      return false;
+    }
+    this.ctx.markQuitting();
+    app.relaunch({ execPath: path.join(dest, "Contents", "MacOS", path.basename(process.execPath)) });
+    app.exit(0);
+    return true;
   }
 
   // ---- what a menu item does -------------------------------------------------------------------------------------

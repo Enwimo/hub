@@ -148,7 +148,8 @@ test("the offer to move into Applications comes before any hub is opened or inst
   const settings = fs.readFileSync(path.join(UI, "..", "appsettings.mjs"), "utf8");
   assert.match(settings, /if \(!s\.loginDefaultApplied && !transient && this\.loginReal\(\)\)/);
   const darwin = fs.readFileSync(path.join(UI, "..", "platform", "darwin.mjs"), "utf8");
-  assert.match(darwin, /return app\.moveToApplicationsFolder\(\{[^\n]*\}\) === true;/);
+  assert.match(darwin, /if \(app\.moveToApplicationsFolder\(\{ conflictHandler \}\) === true\) return true;/);
+  assert.match(darwin, /return both \? this\.keepBoth\(bundle\) : false;/);   // "keep both" starts the copy beside the other
 });
 
 test("the build's mode, as the build wrote it: only an e2e build lets its e2e ask for the Mac's file", () => {
