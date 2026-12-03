@@ -37,6 +37,8 @@ li.fail .name { font-weight: 600; }
 #bar { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
 #bar b { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.3s ease-out; }
 body[data-status="failed"] #bar b { background: var(--bad); }
+/* nothing runs: no time left or speed to say (the empty row only pushed the words down); with no hub, no bar either */
+body[data-status="failed"] .foot, body[data-status="idle"] .foot, body[data-status="idle"] #bar { display: none; }
 .foot { display: flex; justify-content: space-between; color: var(--muted); margin-top: 8px; min-height: 19px;
   font-variant-numeric: tabular-nums; }
 .note { color: var(--muted); font-size: 12px; margin: 18px 0 0; }

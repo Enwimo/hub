@@ -253,6 +253,28 @@ question or a failure never meets half of the picture. The closing screen is the
 | `--server [--user <name>]` | — | a Linux server (below) |
 | `--keys-from <user>` | — | with `--server`: that user's SSH keys reach the hub's user too |
 | `--server --remove` | — | take off what `--server` put on |
+| `--dry-run` | — | the checks and `releases.json` only: what would be installed, nothing changed |
+| `--from-app <path> [--associate]` | — | the desktop app's own run (below) |
+
+## From the desktop app: `--from-app`
+
+The Mac app carries this script of its release (`Contents/Resources/install/install.sh`) and runs it with the system's
+`/bin/bash` when the machine has no hub, and again as the repair of a main hub whose service is gone (spec of the Mac
+app §6). `--from-app <the app's absolute path>` means `--yes --no-open` (the app asks nothing and shows the page in its
+own window); with fd 3 open, the course goes there as JSON lines — `{"step"}`, `{"step","done","total"}` (the bytes of
+the environment), `{"step","ok"}`, `{"say"}`, `{"fail","log"}`, the steps `check`, `env`, `code`, `service`, `start`.
+The environment's install.py starts setup.py with the descriptors above 2 closed, so setup.py writes its part into a file
+(`HUB_INSTALL_PROGRESS`) that the script passes on to fd 3 while it runs. The app's path reaches setup.py as
+`HUB_INSTALL_APP`, not an argument: a setup.py older than the app ignores it and installs as the line does. setup.py
+writes `<state>/desktop.json` `{"bundle_id","path"}` (0600) before the service, and every write of the launchd agent
+(`deploy/mac/app.py` `agent_plist`) reads it: `AssociatedBundleIdentifiers` is `[<the app's id>, <the launcher's id>]`
+while that app is at that path, so "Login Items" show the service under the app's name and a run again keeps it. A
+difference in that field alone rewrites the file without restarting the hub.
+
+`--from-app <path> --associate` is the app's link with a hub that stands (the app wrote `desktop.json` first): no
+network, no lock, no launchctl — the hub's own `deploy/mac/app.py associate <state> <label>` puts the identifier into
+the agent's file (or takes it out: no app at the path any more); launchd reads it at the next sign-in. A hub not of
+this install (no `<state>/bin/python3` and `<state>/code`) and a machine other than a Mac: said, nothing done.
 
 `HUB_INSTALL="--channel main --move"` gives the same words (either spelling on Windows); the command line wins: its
 `--channel`, `--instance` and its `--move` or `--stay` over those of `HUB_INSTALL` (`--yes` and `--no-open` add up).

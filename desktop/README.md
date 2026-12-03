@@ -1,7 +1,7 @@
 # Hub — the desktop app
 
-A window over the hub's own page on `127.0.0.1`, with the Mac's own behaviour around it (below). The install without a
-terminal and updates come later (slices D4–D6). The hub lives without it: its service, sessions and Telegram run with
+A window over the hub's own page on `127.0.0.1`, with the Mac's own behaviour around it and the install without a
+terminal (below). Its own updates come later (slices D5–D6). The hub lives without it: its service, sessions and Telegram run with
 every window closed or the app gone. It is not a second server and holds no state of the hub.
 
 ## On a Mac (`src/platform/darwin.mjs`)
@@ -26,6 +26,23 @@ What decides is in plain modules with their own tests (`menus`, `contextmenu`, `
   window and the find bar have a preload of a few calls through `contextBridge`; the main process answers only the
   contents it made, top frame, on the screen's own host (`ui.senderOk`), and checks every value again. A hub's window
   still has no preload and no IPC.
+
+## First run, the service, removal (`src/install.mjs`)
+
+- **No hub on the machine** (no launchd agent, no `~/.hub-core`, nothing in the registry): the install screen
+  (`hubapp://setup`, its own preload) runs the line's `install.sh` of this release — `Contents/Resources/install/` in a
+  built app, `deploy/oneline/install.sh` in a checkout — with `/bin/bash … --from-app <the app>`, reading its course from
+  fd 3: the steps, the bar with the megabytes and the time left; a failure in words with "Try again" and the install
+  log. Nothing is asked. Done — the hub's window takes its place; the rest (Claude Code, Chrome, the sign-in) is on the
+  page's own setup bar. Started at login it installs nothing; right after the last hub was removed it waits for a press.
+- **The main hub's folder without its service:** its window offers Repair (the same install for that folder). **A
+  service that has not brought the hub up for two minutes:** its log and Start the hub (`hub on`).
+- **The link with the service:** a hub that proves itself gets `<state>/desktop.json` `{"bundle_id","path"}` (0600),
+  and when it changed, `install.sh --from-app --associate` puts the app's identifier into the agent's file (only the
+  file: launchd reads it at the next sign-in). A checkout's run links nothing: it is not the app people have.
+- **Hub → Remove the hub…:** a sheet with "and all of the hub's data" (with it, a second one), then
+  `hub uninstall --yes [--purge]` of that hub; the app forgets its window, place and link. With no other hub left it
+  offers to move itself and its own data to the Trash.
 
 ## What it trusts and what it refuses
 
