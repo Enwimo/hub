@@ -21,9 +21,8 @@ app.whenReady().then(() => {
     }
     callback({});
   });
-  // as the app does it (hubwindow): the page's top document, whole (no 304), with the policy made from its hashes
+  // as the app does it (hubwindow): the page's top document, with the policy made from its hashes
   const top = (d) => d.resourceType === "mainFrame" && new URL(d.url).origin === page.origin;
-  ses.webRequest.onBeforeSendHeaders((d, callback) => callback({ requestHeaders: top(d) ? csp.whole(d.requestHeaders) : d.requestHeaders }));
   ses.webRequest.onHeadersReceived((d, callback) => callback(top(d) ? { responseHeaders: csp.withPolicy(d.responseHeaders, entry) } : {}));
   const win = new BrowserWindow({ width: 1300, height: 900, show: false,
     webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });

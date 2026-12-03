@@ -20,8 +20,8 @@ closed or the app gone. It is not a second server and holds no state of the hub.
   the default browser; anything else goes nowhere. `window.open` of the hub is a child window with the same settings;
   an empty one (the "Sign in" button opens it and sets its address later) is never shown, its first address goes to the
   browser.
-- **Permissions.** The hub's main frame only: the microphone for sound, notifications, writing to the clipboard, and
-  the screen through the system's own picker (macOS 15+), where the person chooses what to share each time.
+- **Permissions.** The hub's main frame only: the microphone for sound, notifications, writing to the clipboard. The
+  screen is refused in the window (a plugin that records it works in a browser).
 - **Content policy.** The page's top document gets the app's policy (`src/csp.mjs`): scripts only from the page
   itself plus its own inline ones by the hashes the hub names (`X-Hub-Script-Hashes`), no eval, network only to the
   page and its "Files", images from anywhere over https. The hub sends no policy itself, so the page in a browser is

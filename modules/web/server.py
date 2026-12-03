@@ -3084,9 +3084,10 @@ class Web:
                 if etag:
                     self.send_header("ETag", etag)
                 # the inline scripts of the page (send_page): the desktop app allows them by hash in its window's
-                # policy; a browser ignores the header
-                hashes, self.script_hashes = getattr(self, "script_hashes", ""), ""
-                if hashes:
+                # policy; a browser ignores the header. Sent with the page even when empty: "this page names its
+                # inline scripts" (an older server sends none, and the app then only reports)
+                hashes, self.script_hashes = getattr(self, "script_hashes", None), None
+                if hashes is not None:
                     self.send_header("X-Hub-Script-Hashes", hashes)
                 once, self.cookie_once = getattr(self, "cookie_once", None), None
                 if once:

@@ -16,6 +16,7 @@ import * as hubwindow from "./hubwindow.mjs";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
 const RETRY_MS = 2000;
 const RETRY_MAX_MS = 15000;
+const DENIED_MAX = 50;
 
 // a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
 if (process.env.HUB_DESKTOP_USER_DATA) {
@@ -86,11 +87,12 @@ class Hub {
     this.denied = new Map();   // what the window's content policy blocked: source -> the first report
   }
 
-  // a violation of the window's content policy (csp.violation): logged once per source; the menu names them (D3)
+  // a violation of the window's content policy (csp.violation): logged once per source, at most DENIED_MAX sources
+  // (any script of the page can post a report: it must not fill the log or the memory)
   blocked(v) {
     if (!v) return;
     const source = csp.blockedSource(v);
-    if (this.denied.has(source)) return;
+    if (this.denied.has(source) || this.denied.size >= DENIED_MAX) return;
     this.denied.set(source, v);
     log(`blocked in ${this.entry.name}'s window: ${v.directive} ${source} (${v.source}:${v.line ?? "?"})`);
   }

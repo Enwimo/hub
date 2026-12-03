@@ -77,8 +77,12 @@ class PageHashes(unittest.TestCase):
         self.assertGreaterEqual(len(inline), 1, "the page has no inline script: the header has nothing to name")
         want = ["'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'" for s in inline]
         self.assertEqual(named, list(dict.fromkeys(want)))
-        self.assertEqual(pagecache.inline_hashes('<script src="/a.js"></script><script>x</script><script>x</script>'),
-                         ["'sha256-LXEWQrcmsEQBYnyp+6wy9chTD7GQPMTbAiWHF5IaSIE='"])
+        x = "'sha256-LXEWQrcmsEQBYnyp+6wy9chTD7GQPMTbAiWHF5IaSIE='"   # sha256 of "x"
+        self.assertEqual(pagecache.inline_hashes('<script src="/a.js"></script><script>x</script><script>x</script>'), [x])
+        # read as a browser reads it: data-src is not src, ">" inside quotes does not end the tag, a comment is no script
+        self.assertEqual(pagecache.inline_hashes('<script data-src="/a.js">x</script>'), [x])
+        self.assertEqual(pagecache.inline_hashes('<script type="module" data-x="a>b">x</script>'), [x])
+        self.assertEqual(pagecache.inline_hashes('<!-- <script>y</script> --><script SRC="/b.js"></script>'), [])
 
 
 @unittest.skipUnless(NODE, "Node is required for the desktop app's checks")
@@ -86,8 +90,8 @@ class PageHashes(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "darwin" or (XVFB and os.name == "posix"), "no display: xvfb-run is needed")
 class PageUnderPolicy(unittest.TestCase):
     """The hub's real page in a window under the app's content policy (desktop/src/csp.mjs): it must load and go through
-    its views with no violation — the page has no inline script, no eval and nothing from other origins. A violation
-    here is a page change that would break in the app."""
+    its views with no violation — no eval, nothing from other origins, its own inline scripts only by the hashes the
+    server names. A violation here is a page change that would break in the app."""
 
     def setUp(self):
         import tempfile

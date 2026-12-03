@@ -328,3 +328,14 @@ test("the window's content policy: no inline or foreign script; the report stays
   // the policy is the app's: the hub sends none, the page's own answer carries it in the window only
   assert.equal(hub.requests.some((r) => r.path === "/csp-probe.html"), true);
 });
+
+test("a hub whose page names no hashes (older): the policy only reports, the page is not left blank", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  await win.evaluate(() => { location.href = "/csp-probe.html?old"; });
+  await win.waitForURL((u) => u.pathname === "/csp-probe.html");
+  await win.waitForFunction(() => document.title === "inline ran");
+  const log = path.join(hub.home, "app-data", "logs", "main.log");
+  assert.ok(await until(() => fs.existsSync(log) && /blocked in maps's window: script-src-elem inline/.test(fs.readFileSync(log, "utf8"))));
+});

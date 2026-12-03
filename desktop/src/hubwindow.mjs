@@ -43,12 +43,12 @@ export function harden(ses, hub, { log = () => {}, onForeign = () => {}, version
   ses.setPermissionCheckHandler((wc, name, origin) => policy.permissionCheck(name, origin, hub.entry));
   ses.setDevicePermissionHandler(() => false);
 
-  // the screen for a page that records it (a feedback plugin): only the system's own picker, where the person chooses
-  // what to share, each time (macOS 15+); with no such picker — refused
+  // the screen: refused in the window. getDisplayMedia comes here, past the permission handlers, and the system's own
+  // picker could not tell which frame asks; a page that records the screen works in a browser
   ses.setDisplayMediaRequestHandler((request, callback) => {
-    log(`screen refused: no system picker (${request.securityOrigin || ""})`);
+    log(`screen refused: ${request.securityOrigin || ""}`);
     callback({});
-  }, { useSystemPicker: true });
+  });
 
   const nonces = new Map();   // request id -> the nonce its headers carried
   ses.webRequest.onBeforeRequest((details, callback) => {
@@ -58,7 +58,7 @@ export function harden(ses, hub, { log = () => {}, onForeign = () => {}, version
     callback({ cancel: verdict === "cancel" });
   });
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
-    const headers = pageDocument(details, hub) ? csp.whole(details.requestHeaders) : { ...details.requestHeaders };
+    const headers = { ...details.requestHeaders };
     if (policy.request(details.url, hub.entry) === "hub") {
       const n = nonce(REQUEST_NONCE_HEX);
       nonces.set(details.id, n);

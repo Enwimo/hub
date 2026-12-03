@@ -37,7 +37,21 @@ test("the page's inline scripts by the hashes it names, and nothing else from th
   assert.equal(got["content-security-policy"].length, 2);   // the hub's own and the app's: both hold
   assert.equal(got["content-security-policy"][0], "frame-ancestors 'self'");
   assert.deepEqual(directives(got["content-security-policy"][1])["script-src"], ["'self'", h1]);
-  assert.deepEqual(Object.keys(csp.whole({ "If-None-Match": "x", "if-modified-since": "y", Accept: "*/*" })), ["Accept"]);
+  // a hub whose page server names no hashes (older than this): the policy only reports, the page still runs
+  const old = csp.withPolicy({ "content-type": ["text/html"] }, HUB);
+  assert.equal(old["Content-Security-Policy"], undefined);
+  assert.deepEqual(directives(old["Content-Security-Policy-Report-Only"][0])["script-src"], ["'self'"]);
+  // an empty header is a hub that names none: enforced, and its inline scripts stop
+  const none = csp.withPolicy({ "X-Hub-Script-Hashes": [""] }, HUB);
+  assert.deepEqual(directives(none["Content-Security-Policy"][0])["script-src"], ["'self'"]);
+});
+
+test("a report cannot forge log lines or carry a key into the log", () => {
+  const v = csp.violation(JSON.stringify({ "csp-report": { "effective-directive": "script-src\nFAKE LINE",
+    "blocked-uri": "inline", "source-file": "http://127.0.0.1:8787/ext/p/main.js?token=abc#x" } }));
+  assert.doesNotMatch(v.directive, /\n/);
+  assert.equal(v.source, "http://127.0.0.1:8787/ext/p/main.js");
+  assert.equal(csp.violation("x".repeat(70000)), null);
 });
 
 test("a report names what was blocked by its origin, never a whole address with its query", () => {
