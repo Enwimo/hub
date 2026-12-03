@@ -198,6 +198,7 @@
  "app.update.failed": "Не удалось проверить обновления",
  "app.update.install": "Обновить Hub до {version}",
  "app.update.later": "Позже",
+ "app.update.no_release": "У вас приложение {version}, а вашему хабу нужно Hub {min} или новее — такой выпуск ещё не вышел. Страница хаба пока работает как обычно.",
  "app.update.notify_body": "Выберите «Обновить» в меню Hub, когда будет удобно. Хаб продолжает работать.",
  "app.update.notify_title": "Доступен Hub {version}",
  "app.update.ok": "ОК",

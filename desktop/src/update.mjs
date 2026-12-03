@@ -130,7 +130,8 @@ export class Updater {
       }
     } catch (e) {
       this.d.log?.(`update check: ${e.message}`);
-      this.set("idle", { error: String(e.message || e) });
+      // a failed check keeps what an earlier one offered: the menu goes on offering it
+      this.set(this.offer ? "available" : "idle", { error: String(e.message || e) });
     } finally {
       clearTimeout(timer);
     }
@@ -144,7 +145,12 @@ export class Updater {
     if (!o || this.state === "downloading" || this.state === "ready") return;
     const { src, platform } = this.d;
     // Squirrel takes only a newer release from the feed: below the minimum with nothing newer, the .dmg (or the page)
-    if (o.how !== "squirrel" || !o.latest) {
+    // below the minimum with nothing newer published: the current .dmg is no newer than this app — say so instead
+    if (!o.latest) {
+      this.d.noRelease?.(this.view());
+      return;
+    }
+    if (o.how !== "squirrel") {
       this.d.openExternal(dmg(src, platform));
       return;
     }
@@ -160,6 +166,7 @@ export class Updater {
       up.on("update-not-available", () => this.set("idle", { offer: null }));   // the feed went back meanwhile
       up.on("error", (e) => {   // the signature, the network, the rights: the .dmg is the way that always works
         this.d.log?.(`update: ${e?.message || e}`);
+        this.d.installFailed?.();   // the app stays: back to keeping its windows (main's quitting)
         this.set("error", { error: String(e?.message || e) });
       });
     }

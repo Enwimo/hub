@@ -136,21 +136,26 @@ function startUpdates() {
     lang: () => uiLang(), hubMins: () => [...open.values()].map((h) => h.info?.desktop_min),
     changed: () => { changed(); belowMin(u); },
     beforeInstall: () => { quitting = true; },   // Squirrel's restart is a real quit (main's before-quit, windows' close)
+    installFailed: () => { quitting = false; },  // it did not happen: the windows are kept again, ⌘Q asks again
     notify: (o) => {
       if (!Notification.isSupported()) return;
       // kept while it is on screen: a notification the GC took has no click any more
-      updateNote = new Notification({ title: tr("app.update.notify_title", { version: o.latest }), body: o.notes || tr("app.update.notify_body") });
-      updateNote.on("click", () => u.install());   // a press, as in the menu: nothing downloads before one
-      updateNote.on("close", () => { updateNote = null; });
-      updateNote.show();
+      const n = new Notification({ title: tr("app.update.notify_title", { version: o.latest }), body: o.notes || tr("app.update.notify_body") });
+      n.on("click", () => u.install());   // a press, as in the menu: nothing downloads before one
+      n.on("close", () => { if (updateNote === n) updateNote = null; });
+      updateNote = n;
+      n.show();
     },
-    // "Check for Updates…" from the menu says what it found: up to date, or why it could not ask
+    // "Check for Updates…" from the menu says what it found: up to date, below a minimum nothing meets yet, or why it
+    // could not ask
     answered: (v) => {
-      if (v.state === "available") return;   // the menu offers it now
+      if (v.state === "available" && v.version) return;   // the menu offers it now
+      if (v.below && !v.version) return noRelease(v);
       dialog.showMessageBox({ type: v.error ? "warning" : "info", buttons: [tr("app.update.ok")],
         message: tr(v.error ? "app.update.failed" : "app.update.up_to_date", { version: app.getVersion() }),
         detail: v.error ? String(v.error).slice(0, 300) : "" });
     },
+    noRelease: (v) => noRelease(v),
   });
   if (src) {
     setTimeout(() => u.check(), 60 * 1000);   // not at the start: the window first
@@ -164,12 +169,19 @@ async function belowMin(u) {
   const v = u.view();
   if (!v.below || askedBelow || v.state !== "available") return;
   askedBelow = true;
+  if (!v.version) return noRelease(v);   // nothing newer to take yet: only words, no button that leads nowhere
   const { response } = await dialog.showMessageBox({
     type: "warning", message: tr("app.update.below_title"), detail: tr("app.update.below_detail", { min: v.min, version: app.getVersion() }),
-    buttons: [tr(v.version && v.how === "squirrel" ? "app.update.below_install" : "app.update.below_download"), tr("app.update.later")],
+    buttons: [tr(v.how === "squirrel" ? "app.update.below_install" : "app.update.below_download"), tr("app.update.later")],
     defaultId: 0, cancelId: 1,
   });
   if (response === 0) u.install();
+}
+
+// below the minimum, and no release that meets it is published yet: the app says so
+function noRelease(v) {
+  return dialog.showMessageBox({ type: "warning", buttons: [tr("app.update.ok")], message: tr("app.update.below_title"),
+    detail: tr("app.update.no_release", { min: v.min, version: app.getVersion() }) });
 }
 
 class Hub {

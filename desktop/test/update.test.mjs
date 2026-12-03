@@ -116,13 +116,31 @@ test("the download done: the app is told it quits for real before Squirrel resta
   assert.deepEqual(order, ["quitting", "quitAndInstall"]);
 });
 
-test("below the minimum with nothing newer in the feed: the press opens the .dmg, Squirrel is not asked", async () => {
-  const { u, up, seen } = make({ version: "1.3.0", hubMins: () => ["1.4.0"] });
+test("below the minimum with nothing newer published: the press says so — no Squirrel, no .dmg of the same app", async () => {
+  const told = [];
+  const { u, up, seen } = make({ version: "1.3.0", hubMins: () => ["1.4.0"], noRelease: (v) => told.push(v.min) });
   const v = await u.check();
   assert.deepEqual([v.state, v.below, v.version, v.how], ["available", true, null, "squirrel"]);
   u.install();
   assert.deepEqual(up.calls, []);
-  assert.deepEqual(seen.opened, [`https://deliver.example.test/i/${TEAM.key}/Hub-mac-arm64.dmg`]);
+  assert.deepEqual(seen.opened, []);
+  assert.deepEqual(told, ["1.4.0"]);
+});
+
+test("a failed install gives the app back its windows; a failed check keeps what was offered", async () => {
+  const order = [];
+  const { u, up } = make({ beforeInstall: () => order.push("quitting"), installFailed: () => order.push("staying") });
+  up.quitAndInstall = () => up.emit("error", new Error("could not move the new app into place"));
+  await u.check();
+  u.install();
+  up.emit("update-downloaded");
+  assert.deepEqual(order, ["quitting", "staying"]);
+  assert.equal(u.view().state, "error");
+  const later = make();
+  await later.u.check();
+  later.u.d.fetch = async () => ({ ok: false, status: 502 });
+  assert.equal((await later.u.check()).state, "available");   // the menu goes on offering 1.3.0
+  assert.equal(later.u.view().version, "1.3.0");
 });
 
 test("a check that gets no answer gives up; asked from the menu, it answers either way", async () => {

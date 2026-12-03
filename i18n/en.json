@@ -198,6 +198,7 @@
  "app.update.failed": "Could not check for updates",
  "app.update.install": "Update Hub to {version}",
  "app.update.later": "Later",
+ "app.update.no_release": "This app is {version}; your hub needs Hub {min} or newer, and that release is not out yet. Its page keeps working in the meantime.",
  "app.update.notify_body": "Choose Update in the Hub menu when it suits you. Your hub keeps running.",
  "app.update.notify_title": "Hub {version} is available",
  "app.update.ok": "OK",

@@ -58859,6 +58859,7 @@
   "app.update.failed": "10d334302bb8",
   "app.update.install": "67a9ba368386",
   "app.update.later": "c19525e91f26",
+  "app.update.no_release": "3ef99b1929bd",
   "app.update.notify_body": "f43cda55dadc",
   "app.update.notify_title": "c97540c5045d",
   "app.update.ok": "98c4922bb641",
