@@ -48,4 +48,33 @@ test("started with a DSN: Crashpad to the minidump endpoint, errors as events, a
   assert.equal(posted.length, report.MAX_EVENTS);
   assert.equal(r.count(), report.MAX_EVENTS);
   assert.equal(report.start(null, { release: "1", crashReporter: { start: () => assert.fail("started") }, fetch: () => assert.fail() }), null);
+  // Sentry reads a minidump's release only under its own keys
+  assert.deepEqual(started[0].globalExtra, { "sentry[release]": "hub-desktop@1.2.0", "sentry[environment]": "team" });
+});
+
+test("before the app is ready nothing is sent and nothing throws; switched off, nothing leaves", async () => {
+  let open;
+  const ready = new Promise((res) => { open = res; });
+  const posted = [], handlers = {}, uploads = [], logs = [];
+  const r = report.start({ dsn: DSN, environment: "team" }, {
+    release: "1.2.0", ready, enabled: true, log: (l) => logs.push(l),
+    crashReporter: { start: (o) => uploads.push(o.uploadToServer), setUploadToServer: (v) => uploads.push(v) },
+    fetch: (url) => { posted.push(url); throw new Error("net module can only be used after app is ready"); },
+    on: (n, f) => { handlers[n] = f; } });
+  handlers.unhandledRejection(new Error("early"));          // during the start: waits, no second error
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(posted, []);
+  open();
+  await new Promise((res) => setImmediate(res));
+  assert.equal(posted.length, 1);                            // then tried; its failure only logged
+  assert.ok(logs.some((l) => l.includes("after app is ready")));
+  r.enable(false);
+  handlers.uncaughtExceptionMonitor(new Error("off"));
+  await new Promise((res) => setImmediate(res));
+  assert.equal(posted.length, 1);
+  assert.deepEqual(uploads, [true, false]);                  // Crashpad keeps watching, its minidumps stay home
+  const off = report.start({ dsn: DSN, environment: "team" }, { release: "1", enabled: false,
+    crashReporter: { start: (o) => uploads.push(o.uploadToServer) }, fetch: () => assert.fail("sent"), on: () => {} });
+  assert.equal(uploads.at(-1), false);
+  off.send(new Error("x"));
 });

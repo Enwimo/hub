@@ -9,8 +9,9 @@ import { EDITABLE } from "./settings.mjs";
 export class AppSettings {
   // store — settings.Store; onToggle() — the global shortcut was pressed; onChange(key) — a setting changed;
   // log(line) — the app's log
-  constructor({ store, onToggle, onChange = () => {}, log = () => {} }) {
+  constructor({ store, onToggle, onChange = () => {}, log = () => {}, reports = false }) {
     this.store = store;
+    this.reports = reports;
     this.onToggle = onToggle;
     this.onChange = onChange;
     this.log = log;
@@ -89,6 +90,8 @@ export class AppSettings {
       shortcutStatus: this.status,
       openAtLogin: login,
       keepWarm: s.keepWarm,
+      crashReports: s.crashReports,
+      reports: !!this.reports,   // the build reports crashes at all (the team's): else the switch is not shown
       loginReal: this.loginReal(),
       version: `${app.getName()} ${app.getVersion()}`,
     };

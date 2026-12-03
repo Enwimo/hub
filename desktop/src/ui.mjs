@@ -48,6 +48,7 @@ export function settingsPage(tr, lang = "en") {
 <button type="button" id="sc-clear" class="quiet" aria-describedby="sc-label">${esc(tr("app.settings.clear"))}</button></div></div>
 ${sw("login", tr("app.settings.login"), tr("app.settings.login_hint"))}
 ${sw("warm", tr("app.settings.warm"), tr("app.settings.warm_hint"))}
+${sw("reports", tr("app.settings.reports"), tr("app.settings.reports_hint")).replace('<div class="row">', '<div class="row" hidden>')}
 <p id="note" class="note" data-dev="${esc(tr("app.settings.login_dev"))}"></p>
 </main>
 <footer id="ver"></footer>

@@ -40,17 +40,18 @@ const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0
 const E2E_KNOBS = !app.isPackaged || platforms.buildMode(ROOT) === "e2e";
 if (!E2E_KNOBS) for (const k of ["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"]) delete process.env[k];
 
-// crash reports of the team's build only (report.mjs; its DSN comes with the build), before anything can crash
-if (app.isPackaged) {
-  report.start(report.settings(ROOT), { release: app.getVersion(), crashReporter, fetch: (u, o) => net.fetch(u, o),
-    log: (line) => log(line) });   // written when a report fails, long after userData is set
-}
-
 // a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
 if (process.env.HUB_DESKTOP_USER_DATA) {
   app.setPath("userData", process.env.HUB_DESKTOP_USER_DATA);
   app.setAppLogsPath(path.join(process.env.HUB_DESKTOP_USER_DATA, "logs"));
 }
+
+// crash reports of the team's build only (report.mjs; its DSN comes with the build), before anything can crash; the
+// person's setting says whether they leave ("Send crash reports", on by default as the installer's are)
+const reportConf = app.isPackaged ? report.settings(ROOT) : null;
+const reporter = report.start(reportConf, { release: app.getVersion(), crashReporter, fetch: (u, o) => net.fetch(u, o),
+  ready: app.whenReady(), log: (line) => log(line),
+  enabled: reportConf ? new Store(path.join(app.getPath("userData"), "app-settings.json")).get().crashReports : false });
 
 // every renderer in the OS sandbox, whatever a window asks (security checklist 4); before "ready"
 app.enableSandbox();
@@ -125,6 +126,7 @@ function changed(opts) {
 // a new release is told once, a release below the minimum (the server's or a hub's hello) asks once per run
 let updater = null;
 let askedBelow = false;
+let updateNote = null;
 function startUpdates() {
   const src = app.isPackaged ? updates.source(ROOT) : null;
   const u = new updates.Updater({
@@ -133,11 +135,21 @@ function startUpdates() {
     openExternal: (url) => shell.openExternal(url),
     lang: () => uiLang(), hubMins: () => [...open.values()].map((h) => h.info?.desktop_min),
     changed: () => { changed(); belowMin(u); },
+    beforeInstall: () => { quitting = true; },   // Squirrel's restart is a real quit (main's before-quit, windows' close)
     notify: (o) => {
       if (!Notification.isSupported()) return;
-      const n = new Notification({ title: tr("app.update.notify_title", { version: o.latest }), body: o.notes || tr("app.update.notify_body") });
-      n.on("click", () => u.install());   // a press, as in the menu: nothing downloads before one
-      n.show();
+      // kept while it is on screen: a notification the GC took has no click any more
+      updateNote = new Notification({ title: tr("app.update.notify_title", { version: o.latest }), body: o.notes || tr("app.update.notify_body") });
+      updateNote.on("click", () => u.install());   // a press, as in the menu: nothing downloads before one
+      updateNote.on("close", () => { updateNote = null; });
+      updateNote.show();
+    },
+    // "Check for Updates…" from the menu says what it found: up to date, or why it could not ask
+    answered: (v) => {
+      if (v.state === "available") return;   // the menu offers it now
+      dialog.showMessageBox({ type: v.error ? "warning" : "info", buttons: [tr("app.update.ok")],
+        message: tr(v.error ? "app.update.failed" : "app.update.up_to_date", { version: app.getVersion() }),
+        detail: v.error ? String(v.error).slice(0, 300) : "" });
     },
   });
   if (src) {
@@ -419,6 +431,7 @@ function tr(key, params) {
 
 // the person turned "keep the hub ready" off: the hidden windows go for real, with their pages and notifications
 function settingChanged(key) {
+  if (key === "crashReports") reporter?.enable(appSettings.store.get().crashReports);
   if (key !== "keepWarm" || keepWarm()) return;
   for (const hub of open.values()) if (hub.alive() && !hub.win.isVisible() && !hub.win.isMinimized()) hub.win.close();
 }
@@ -743,7 +756,8 @@ function start() {
   app.whenReady().then(() => {
     nativeTheme.themeSource = "system";
     log(`start ${app.getVersion()} electron ${process.versions.electron}`);
-    appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log });
+    appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log,
+      reports: !!reporter });
     appui = new AppUi({ root: ROOT, tr, lang: uiLang, settings: appSettings, log, windowsChanged: () => changed({ windows: true }) });
     updater = startUpdates();
     native = platform.install({

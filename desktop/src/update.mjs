@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const EVERY_MS = 6 * 60 * 60 * 1000;
+const CHECK_MS = 30 * 1000;   // a check that gets no answer gives up
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 
 // is a newer than b (X.Y.Z, numbers only — what the build takes)
@@ -111,8 +112,13 @@ export class Updater {
     const { src } = this.d;
     if (!src || this.state === "checking" || this.state === "downloading" || this.state === "ready") return this.view();
     this.set("checking");
+    // a server that takes the connection and never answers (a half-open one after sleep) must not hold the menu
+    const ms = this.d.timeoutMs || CHECK_MS;
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(new Error(`releases.json: no answer in ${Math.round(ms / 1000)} s`)), ms);
     try {
-      const r = await this.d.fetch(releasesUrl(src), { headers: src.key ? { Authorization: `Bearer ${src.key}` } : {} });
+      const r = await this.d.fetch(releasesUrl(src), { headers: src.key ? { Authorization: `Bearer ${src.key}` } : {},
+        signal: stop.signal });
       if (!r.ok) throw new Error(`releases.json: HTTP ${r.status}`);
       const doc = await r.json();
       const got = offer({ doc, version: this.d.version, platform: this.d.platform, src, lang: this.d.lang?.() || "en",
@@ -124,8 +130,11 @@ export class Updater {
       }
     } catch (e) {
       this.d.log?.(`update check: ${e.message}`);
-      this.set("idle", { error: quiet ? null : String(e.message || e) });
+      this.set("idle", { error: String(e.message || e) });
+    } finally {
+      clearTimeout(timer);
     }
+    if (!quiet) this.d.answered?.({ ...this.view(), error: this.error });   // asked from the menu: an answer either way
     return this.view();
   }
 
@@ -134,7 +143,8 @@ export class Updater {
     const o = this.offer;
     if (!o || this.state === "downloading" || this.state === "ready") return;
     const { src, platform } = this.d;
-    if (o.how !== "squirrel") {
+    // Squirrel takes only a newer release from the feed: below the minimum with nothing newer, the .dmg (or the page)
+    if (o.how !== "squirrel" || !o.latest) {
       this.d.openExternal(dmg(src, platform));
       return;
     }
@@ -143,7 +153,8 @@ export class Updater {
       this.wired = true;
       up.on("update-downloaded", () => {
         this.set("ready");
-        this.d.log?.(`update: ${o.latest} downloaded, restarting`);
+        this.d.log?.(`update: ${this.offer?.latest} downloaded, restarting`);
+        this.d.beforeInstall?.();   // a real quit: no window kept hidden, no "the hub keeps running" sheet
         up.quitAndInstall();
       });
       up.on("update-not-available", () => this.set("idle", { offer: null }));   // the feed went back meanwhile

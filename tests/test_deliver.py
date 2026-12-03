@@ -1031,6 +1031,9 @@ class Desktop(Install):
         self.assertEqual(self.call("GET", "/v1/desktop/mac-x64/feed.json", key=READ)[0], 404)     # no such build
         self.assertEqual(self.call("GET", "/v1/desktop/linux-x64/feed.json", key=READ)[0], 404)
         self.assertFalse([line for line in self.logs if READ in line], self.logs)
+        # another host than this machine: https (the link carries the key), whatever the proxy says or does not
+        st, _, body = self.call("GET", "/v1/desktop/mac-arm64/feed.json", key=READ, headers={"Host": "deliver.example.test"})
+        self.assertTrue(json.loads(body)["releases"][0]["updateTo"]["url"].startswith("https://deliver.example.test/v1/"))
         # behind a proxy the address is the public one the server is told
         self.srv.public = "https://deliver.example.test"
         up = json.loads(self.call("GET", "/v1/desktop/mac-arm64/feed.json", key=READ)[2])["releases"][0]["updateTo"]

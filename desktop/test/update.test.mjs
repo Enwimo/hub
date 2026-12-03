@@ -75,7 +75,10 @@ function make(over = {}) {
 test("a check asks releases.json with the build key and tells a new version once", async () => {
   const { u, seen } = make();
   assert.equal((await u.check()).version, "1.3.0");
-  assert.deepEqual(seen.fetched[0], ["https://deliver.example.test/v1/releases.json", { headers: { Authorization: `Bearer ${TEAM.key}` } }]);
+  const [url, opts] = seen.fetched[0];
+  assert.equal(url, "https://deliver.example.test/v1/releases.json");
+  assert.deepEqual(opts.headers, { Authorization: `Bearer ${TEAM.key}` });
+  assert.ok(opts.signal instanceof AbortSignal);   // a check never waits forever
   await u.check();
   assert.deepEqual(seen.notified, ["1.3.0"]);
   assert.equal(u.view().state, "available");
@@ -103,6 +106,36 @@ test("Update Hub: Squirrel with the feed and the key, then the restart; an error
   assert.deepEqual(seen.opened, []);
 });
 
+test("the download done: the app is told it quits for real before Squirrel restarts it", async () => {
+  const order = [];
+  const { u, up } = make({ beforeInstall: () => order.push("quitting") });
+  up.quitAndInstall = () => order.push("quitAndInstall");
+  await u.check();
+  u.install();
+  up.emit("update-downloaded");
+  assert.deepEqual(order, ["quitting", "quitAndInstall"]);
+});
+
+test("below the minimum with nothing newer in the feed: the press opens the .dmg, Squirrel is not asked", async () => {
+  const { u, up, seen } = make({ version: "1.3.0", hubMins: () => ["1.4.0"] });
+  const v = await u.check();
+  assert.deepEqual([v.state, v.below, v.version, v.how], ["available", true, null, "squirrel"]);
+  u.install();
+  assert.deepEqual(up.calls, []);
+  assert.deepEqual(seen.opened, [`https://deliver.example.test/i/${TEAM.key}/Hub-mac-arm64.dmg`]);
+});
+
+test("a check that gets no answer gives up; asked from the menu, it answers either way", async () => {
+  const answers = [];
+  const hung = make({ timeoutMs: 50, answered: (v) => answers.push([v.state, !!v.error]),
+    fetch: (url, opts) => new Promise((res, rej) => opts.signal.addEventListener("abort", () => rej(opts.signal.reason))) });
+  assert.equal((await hung.u.check({ quiet: false })).state, "idle");
+  const fresh = make({ version: "1.3.0", answered: (v) => answers.push([v.state, !!v.error]) });
+  await fresh.u.check({ quiet: false });
+  await fresh.u.check();                                // the timer's: no answer
+  assert.deepEqual(answers, [["idle", true], ["idle", false]]);
+});
+
 test("where Squirrel cannot replace the app the press opens the .dmg; a failed check is quiet", async () => {
   const { u, up, seen } = make({ writable: () => false });
   await u.check();
@@ -111,6 +144,6 @@ test("where Squirrel cannot replace the app the press opens the .dmg; a failed c
   assert.deepEqual(seen.opened, [`https://deliver.example.test/i/${TEAM.key}/Hub-mac-arm64.dmg`]);
   const down = make({ fetch: async () => ({ ok: false, status: 503 }) });
   assert.equal((await down.u.check()).state, "idle");
-  assert.equal(down.u.error, null);
+  assert.match(down.u.error, /503/);   // kept, said only when the check was asked from the menu
   assert.equal((await make({ src: null }).u.check()).state, "idle");   // no source: no request at all
 });

@@ -348,8 +348,10 @@ def install_script(flavor, deliver_url=None, deliver_key=None, pages=None):
 def source_into(staged, url, key, pages, sign):
     """deliver.json beside the app's code (in app.asar): where the app asks for its own update (desktop/src/update.mjs)
     — the team's server and build key and how the app is signed (Squirrel.Mac replaces only a Developer ID app), or the
-    open build's pages. None of them — no file: the app never asks."""
-    doc = {"url": url, "key": key, "sign": sign} if url and key else {"pages": pages.rstrip("/")} if pages else None
+    open build's pages. None of them — no file: the app never asks. The open build gets none yet: its pages publish no
+    "desktop" (tools/package/pages.py) — it learns of a new release from the GitHub release, as before (spec §7.2)."""
+    del pages   # the open build's: see above
+    doc = {"url": url, "key": key, "sign": sign} if url and key else None
     if doc is None:
         return None
     os.makedirs(staged, exist_ok=True)

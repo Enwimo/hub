@@ -13,6 +13,8 @@ function show(s, problem) {
   $("sc-clear").hidden = !s.shortcut || recording;
   $("login").checked = s.openAtLogin;
   $("warm").checked = s.keepWarm;
+  $("reports").checked = s.crashReports;
+  $("reports").closest(".row").hidden = !s.reports;   // a build that reports nothing has nothing to switch
   $("ver").textContent = s.version;
   $("note").textContent = s.loginReal ? "" : $("note").dataset.dev;
   const bad = problem || (s.shortcutStatus === "busy" ? "busy" : "");
@@ -49,7 +51,7 @@ document.addEventListener("keydown", async (e) => {
   show(r.state, r.result === "ok" ? "" : r.result);
 }, true);
 
-for (const [id, key] of [["login", "openAtLogin"], ["warm", "keepWarm"]]) {
+for (const [id, key] of [["login", "openAtLogin"], ["warm", "keepWarm"], ["reports", "crashReports"]]) {
   $(id).addEventListener("change", async (e) => show(await hubApp.setOption(key, e.target.checked)));
 }
 

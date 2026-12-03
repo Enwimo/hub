@@ -72,19 +72,34 @@ export function envelope(ev, dsn) {
     JSON.stringify({ type: "event", length: Buffer.byteLength(body) }), body].join("\n");
 }
 
-// Start reporting: deps = {crashReporter, fetch, on(event, fn), log}. Returns the reporter, or null (no DSN).
-export function start(conf, { release, crashReporter, fetch, on = (n, f) => process.on(n, f), log = () => {} }) {
+// Start reporting: deps = {crashReporter, fetch, ready (a promise: the app can use its network), enabled (the
+// person's setting), on(event, fn), log}. Returns the reporter ({send, enable(on), count}), or null (no DSN).
+export function start(conf, { release, crashReporter, fetch, ready = Promise.resolve(), enabled = true,
+  on = (n, f) => process.on(n, f), log = () => {} }) {
   const p = conf ? dsnParts(conf.dsn) : null;
   if (!p) return null;
-  crashReporter.start({ submitURL: minidumpUrl(p), uploadToServer: true, compress: true, rateLimit: true,
-    globalExtra: { release: `hub-desktop@${release}`, environment: conf.environment } });
+  let upload = !!enabled;
+  // Crashpad runs either way (it is what notices a crash); whether a minidump leaves is the setting. Sentry reads the
+  // release and the environment of a minidump only under its own keys
+  crashReporter.start({ submitURL: minidumpUrl(p), uploadToServer: upload, compress: true, rateLimit: true,
+    globalExtra: { "sentry[release]": `hub-desktop@${release}`, "sentry[environment]": conf.environment } });
   let sent = 0;
   const send = (err) => {
-    if (sent >= MAX_EVENTS) return;
+    if (!upload || sent >= MAX_EVENTS) return;
     sent += 1;
     const ev = event(err, { release, environment: conf.environment });
-    fetch(envelopeUrl(p), { method: "POST", headers: { "Content-Type": "application/x-sentry-envelope" }, body: envelope(ev, conf.dsn) })
-      .catch((e) => log(`report: ${e.message}`));
+    // the network of the app works once it is ready: an error before that waits, and a failure is only logged —
+    // reporting never throws a second error of its own
+    ready.then(() => fetch(envelopeUrl(p), { method: "POST", headers: { "Content-Type": "application/x-sentry-envelope" },
+      body: envelope(ev, conf.dsn) })).catch((e) => log(`report: ${e?.message || e}`));
+  };
+  const enable = (onOff) => {
+    upload = !!onOff;
+    try {
+      crashReporter.setUploadToServer(upload);
+    } catch (e) {
+      log(`report: ${e.message}`);
+    }
   };
   // the monitor sees an uncaught error without changing what Electron does with it
   on("uncaughtExceptionMonitor", (err) => send(err));
@@ -92,5 +107,5 @@ export function start(conf, { release, crashReporter, fetch, on = (n, f) => proc
     log(`unhandled rejection: ${scrub(reason?.stack || reason)}`);
     send(reason);
   });
-  return { send, count: () => sent };
+  return { send, enable, count: () => sent };
 }

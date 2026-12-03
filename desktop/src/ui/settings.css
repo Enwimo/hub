@@ -22,7 +22,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid color-mix(in srgb
 button#sc { font-weight: 600; min-width: 120px; }
 button#sc.rec { border-color: var(--accent); color: var(--accent); }
 button.quiet { border-color: transparent; background: transparent; color: var(--muted); min-width: 0; padding: 4px 6px; }
-button[hidden] { display: none; }
+button[hidden], .row[hidden] { display: none; }
 .txt p.bad { margin-top: 6px; color: var(--bad); font-weight: 600; }
 .txt p.bad:empty { display: none; }
 .note { margin: 0; padding: 10px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }

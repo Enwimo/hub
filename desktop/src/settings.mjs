@@ -12,9 +12,10 @@ export const DEFAULTS = Object.freeze({
   quitNotice: true,             // the sheet "the hub keeps running" on ⌘Q
   moveNotice: true,             // the offer to move the app into Applications
   loginDefaultApplied: false,   // the first launch has put "open at login" on; after that the person's choice stands
+  crashReports: true,           // the team's build sends its crashes (report.mjs), as its installer does; off — none
 });
 
-const BOOLEANS = ["openAtLogin", "keepWarm", "quitNotice", "moveNotice", "loginDefaultApplied"];
+const BOOLEANS = ["openAtLogin", "keepWarm", "quitNotice", "moveNotice", "loginDefaultApplied", "crashReports"];
 
 // whatever was read → a complete, valid settings object (unknown keys dropped, wrong types back to the default)
 export function normalize(raw) {
@@ -27,7 +28,7 @@ export function normalize(raw) {
 }
 
 // what the settings screen may change, and only these keys
-export const EDITABLE = ["openAtLogin", "keepWarm"];
+export const EDITABLE = ["openAtLogin", "keepWarm", "crashReports"];
 
 export class Store {
   constructor(file) {
