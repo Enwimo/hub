@@ -72,9 +72,11 @@ test("hello: our hub, nobody, a hub starting, busy, older, another program", asy
   assert.equal((await proof.hello(h.entry, h.token, { fetch: async () => ({ status: 503, body: "busy" }) })).state, "busy");
   assert.equal((await proof.hello(h.entry, h.token, { fetch: async () => ({ status: 404, body: "" }) })).state, "old");
   // an older hub with the page's password refuses a path it does not know before it reads it: 401 {"code": "signin"}
-  // (a page behind another refusal: 403). No hello, nothing proven — "update the hub", never "another program"
+  // No hello, nothing proven — "update the hub", never "another program"
   assert.equal((await proof.hello(h.entry, h.token, { fetch: async () => ({ status: 401, body: '{"error":"sign in","code":"signin"}' }) })).state, "old");
-  assert.equal((await proof.hello(h.entry, h.token, { fetch: async () => ({ status: 403, body: '{"error":"x"}' }) })).state, "old");
+  // any other refusal is no hub's answer to the app (a dev server with basic auth that took the port)
+  assert.equal((await proof.hello(h.entry, h.token, { fetch: async () => ({ status: 401, body: "Unauthorized" }) })).state, "foreign");
+  assert.equal((await proof.hello(h.entry, h.token, { fetch: async () => ({ status: 403, body: '{"error":"x"}' }) })).state, "foreign");
   // the hub's own 503 says it is starting (modules/web/server.py app_hello), the token read or not
   assert.equal((await proof.hello(h.entry, h.token, { fetch: async () => ({ status: 503, body: '{"error":"x","code":"starting"}' }) })).state, "starting");
   const liar = async () => ({ status: 200, body: JSON.stringify({ v: 1, proof: "0".repeat(64) }) });

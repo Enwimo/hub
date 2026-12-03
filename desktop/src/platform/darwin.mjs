@@ -169,7 +169,8 @@ class Native {
     try {
       reported = !!app.getLoginItemSettings().wasOpenedAtLogin;
     } catch { /* not this OS's: the time decides */ }
-    const openAtLogin = !!this.ctx.settings?.store?.get()?.openAtLogin;
+    // what macOS says where it can (the person may have turned the item off in System Settings), else the stored setting
+    const openAtLogin = !!this.ctx.settings?.state()?.openAtLogin;
     if (reported || !openAtLogin) return reported;
     let session = null;
     try {
@@ -178,7 +179,7 @@ class Native {
     } catch (e) {
       this.ctx.log(`ps: ${e.message}`);
     }
-    if (session === null) session = Date.now() - os.uptime() * 1000;   // no loginwindow seen: the boot
+    if (session === null) session = Date.now() - os.uptime() * 1000;   // no Dock, Finder or SystemUIServer seen: the boot
     const appStart = Date.now() - process.uptime() * 1000;
     const quiet = loginstart.fromLogin({ reported, openAtLogin, appStart, session });
     this.ctx.log(`started ${Math.round((appStart - session) / 1000)} s after the session began: ${quiet ? "at login" : "by hand"}`);
