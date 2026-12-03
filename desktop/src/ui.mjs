@@ -40,7 +40,7 @@ export function settingsPage(tr, lang = "en") {
 <div class="row"><div class="txt"><label id="sc-label">${esc(tr("app.settings.shortcut"))}</label><p>${esc(tr("app.settings.shortcut_hint"))}</p>
 <p id="sc-msg" class="bad" role="status" data-busy="${esc(tr("app.settings.busy"))}" data-invalid="${esc(tr("app.settings.invalid"))}"></p></div>
 <div class="ctl"><button type="button" id="sc" aria-labelledby="sc-label sc" data-recording="${esc(tr("app.settings.recording"))}" data-off="${esc(tr("app.settings.shortcut_off"))}"></button>
-<button type="button" id="sc-clear" class="quiet">${esc(tr("app.settings.clear"))}</button></div></div>
+<button type="button" id="sc-clear" class="quiet" aria-describedby="sc-label">${esc(tr("app.settings.clear"))}</button></div></div>
 ${sw("login", tr("app.settings.login"), tr("app.settings.login_hint"))}
 ${sw("warm", tr("app.settings.warm"), tr("app.settings.warm_hint"))}
 <p id="note" class="note" data-dev="${esc(tr("app.settings.login_dev"))}"></p>

@@ -22,7 +22,9 @@ hubApp.onResult(({ active, total }) => {
   else if (!total) count.textContent = count.dataset.none;
   else count.textContent = `${active} ${count.dataset.of} ${total}`;
   count.classList.toggle("none", !!q.value && !total);
+  $("prev").disabled = $("next").disabled = !total;   // nothing to step through
 });
+$("prev").disabled = $("next").disabled = true;
 hubApp.onFocus(() => {
   q.focus();
   q.select();

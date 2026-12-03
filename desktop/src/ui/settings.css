@@ -1,10 +1,10 @@
 :root {
   color-scheme: light dark;
   --bg: #f5f5f7; --fg: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --card: #ffffff; --accent: #0a66ff; --bad: #d70015;
-  --off: #c7c7cc;
+  --off: #8e8e93;   /* a switch that is off: 3:1 against the card, as a control must be */
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1c1c1e; --fg: #f5f5f7; --muted: #a1a1a6; --line: #3a3a3c; --card: #2c2c2e; --accent: #0a84ff; --bad: #ff453a; --off: #48484a; }
+  :root { --bg: #1c1c1e; --fg: #f5f5f7; --muted: #a1a1a6; --line: #3a3a3c; --card: #2c2c2e; --accent: #0a84ff; --bad: #ff453a; --off: #8e8e93; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); }
@@ -34,4 +34,10 @@ input[type=checkbox][role=switch]:checked::after { transform: translateX(16px); 
 [dir=rtl] input[type=checkbox][role=switch]::after { left: auto; right: 2px; }
 [dir=rtl] input[type=checkbox][role=switch]:checked::after { transform: translateX(-16px); }
 footer { margin: 10px 20px 18px; color: var(--muted); font-size: 11px; text-align: center; }
+@media (forced-colors: active) {
+  input[type=checkbox][role=switch] { border: 1px solid CanvasText; background: Canvas; forced-color-adjust: none; }
+  input[type=checkbox][role=switch]::after { background: CanvasText; box-shadow: none; }
+  input[type=checkbox][role=switch]:checked { background: Highlight; }
+  input[type=checkbox][role=switch]:checked::after { background: HighlightText; }
+}
 @media (prefers-reduced-motion: reduce) { input[type=checkbox][role=switch], input[type=checkbox][role=switch]::after { transition: none; } }
