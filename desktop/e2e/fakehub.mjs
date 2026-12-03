@@ -131,6 +131,16 @@ export class FakeHub {
 <button id="go">record</button> <button id="go-audio" data-audio="1">record with sound</button>${inner}<script src="/capture.js"></script>`);
     }
     if (url.pathname === "/api/x") return this.end(res, 200, "application/json", '{"ok":true}');
+    // a versioned file the way the hub serves its static/v/<hash>/ ones: kept a year by a browser's cache
+    if (url.pathname === "/static/v/1/cached.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "public, max-age=31536000, immutable" });
+      return res.end('document.title = "cached ran";');
+    }
+    if (url.pathname === "/cached.html") {
+      res.setHeader("X-Hub-Script-Hashes", "");
+      return this.end(res, 200, "text/html; charset=utf-8",
+        `<!doctype html><title>cached</title><h1 id="h">cached</h1><script src="/static/v/1/cached.js"></script>`);
+    }
     if (url.pathname === "/csp-probe.html") {   // what a careless plugin might do: an inline script, a foreign one
       // a hub of this version names its own inline scripts (none here); ?old — a page server older than that
       if (!url.searchParams.has("old")) res.setHeader("X-Hub-Script-Hashes", "");

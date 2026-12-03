@@ -144,8 +144,11 @@ export function partition(name) {
   return `persist:hub-${name}`;
 }
 
+// no HTTP cache: every answer of the hub carries the proof of the nonce its request was sent with (harden), and a cached
+// one carries an earlier nonce's — the hub's versioned files (static/v/<hash>/, kept a year) would make the app's second
+// start take its own hub for another program. The hub is on this machine: nothing is lost by asking it again
 export function sessionOf(name) {
-  return session.fromPartition(partition(name));
+  return session.fromPartition(partition(name), { cache: false });
 }
 
 // the window of a hub: hidden until its first paint, on the bounds it had, the system look before the page's own.

@@ -171,6 +171,22 @@ test("another port of 127.0.0.1 gets nothing from the page: the hub's cookies st
   }
 });
 
+test("the app started again proves the hub's versioned files again: its page, not 'another program'", async () => {
+  // the hub keeps static/v/<hash>/ a year in a browser's cache; a cached answer carries the proof of an earlier nonce,
+  // so every file is asked of the hub each time (seen on a Mac: the second start showed the "another program" screen)
+  hub = await new FakeHub().start();
+  for (const run of [1, 2]) {
+    app = await launch(hub);
+    const win = await hubPage();
+    await win.evaluate((u) => { location.href = u; }, new URL("/cached.html", hub.webUrl).href);
+    await win.waitForFunction(() => document.title === "cached ran", null, { timeout: 10000 });
+    assert.ok(win.url().startsWith(hub.webUrl), `run ${run}: ${win.url()}`);
+    await app.close();
+    app = null;
+  }
+  assert.equal(hub.requests.filter((r) => r.path === "/static/v/1/cached.js" && r.nonce).length, 2);
+});
+
 test("the port taken after hello: an answer without the proof is dropped and the window says so", async () => {
   hub = await new FakeHub().start();
   app = await launch(hub);
