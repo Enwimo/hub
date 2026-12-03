@@ -325,6 +325,100 @@ def script(c, a):
     return 0
 
 
+DESKTOP_PLATFORMS = ("mac-arm64", "mac-x64")          # the server's
+DESKTOP_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
+
+
+def on_this_machine(server):
+    return urllib.parse.urlsplit(server).hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def stand_only(server, doc):
+    """Stop(2) unless the server's releases.json is a stand's: none yet, or only an ad hoc desktop app — no channel,
+    no script, no environment, no notarized app people download."""
+    if doc is None:
+        return
+    if not isinstance(doc, dict):
+        raise Stop(2, f"{server}: its releases.json is not a stand's")
+    hub = [k for k in ("channels", "scripts", "runtime") if doc.get(k)]
+    desk = doc.get("desktop")
+    if hub or (desk and (not isinstance(desk, dict) or desk.get("sign") != "adhoc")):
+        raise Stop(2, f"{server} serves {', '.join(hub) or 'a notarized desktop app'}: not a stand — an ad hoc "
+                      "build never goes there")
+
+
+def desktop(c, a):
+    """The desktop app of one release (the sheet tools/package/desktop.py wrote, its files beside it): the zip and the
+    .dmg of each platform go to /v1/desktop/, then releases.json "desktop" names them (its desktop_min and desktop_ok
+    stay as they are). People get only the team's build signed with the Developer ID and notarized: an ad hoc one goes
+    to a stand on this machine only, a test build (e2e) nowhere."""
+    try:
+        with open(a.sheet, encoding="utf-8") as f:
+            sheet = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Stop(2, f"{a.sheet}: not the sheet of desktop.py ({e})") from None
+    version = sheet.get("version") if isinstance(sheet, dict) else None
+    if not isinstance(version, str) or not DESKTOP_VERSION.fullmatch(version) or not isinstance(sheet.get("builds"), dict):
+        raise Stop(2, f"{a.sheet}: not the sheet of desktop.py")
+    if sheet.get("flavor") != "team" or sheet.get("mode") != "release":
+        raise Stop(2, f"{a.sheet}: a {sheet.get('flavor')} {sheet.get('mode')} build — only the team's release build "
+                      "goes to the delivery server (the open one goes to the GitHub release of its tag)")
+    signed = sheet.get("sign") == "developer-id" and all(
+        isinstance(p, dict) and p.get("notarized", {}).get("app") and p.get("notarized", {}).get("dmg")
+        for p in sheet["builds"].values())
+    if not signed:
+        # an address on this machine is no proof of a stand (the real server is reached through a tunnel too): the
+        # stand is said aloud, and a server that hubs update from (a channel in its releases.json) is never one
+        if not getattr(a, "stand", False) or not on_this_machine(c.server):
+            raise Stop(2, f"{a.sheet}: signed {sheet.get('sign')}, not notarized — people get the Developer ID's "
+                          "notarized build only; this one goes only to a stand on this machine, with --stand")
+        stand_only(c.server, c.doc("/v1/releases.json")[0])
+    if not sheet["builds"] or set(sheet["builds"]) - set(DESKTOP_PLATFORMS):
+        raise Stop(2, f"{a.sheet}: builds of {', '.join(DESKTOP_PLATFORMS)} only")
+    folder = os.path.dirname(os.path.abspath(a.sheet))
+    files = []
+    for platform, part in sorted(sheet["builds"].items()):
+        for ext in ("zip", "dmg"):
+            entry = part.get(ext) if isinstance(part, dict) else None
+            name = f"Hub-{version}-{platform}.{ext}"
+            if not isinstance(entry, dict) or entry.get("name") != name:
+                raise Stop(2, f"{a.sheet}: {platform} has no {name}")
+            path = os.path.join(folder, name)
+            got = check_file(path, "desktop")
+            if got[1:] != (entry.get("size"), entry.get("sha256")):
+                raise Stop(2, f"{name}: not the file the sheet names (size or sha256 differ)")
+            files.append((platform, ext, path, *got))
+    notes = {}
+    if a.notes:
+        with open(a.notes, encoding="utf-8") as f:
+            try:
+                notes = json.load(f)
+            except ValueError:
+                raise Stop(2, f"{a.notes}: JSON {{language: text}}") from None
+    print(f"desktop {version} ({sheet['sign']}): {', '.join(sorted(sheet['builds']))}")
+    todo = False
+    for platform, ext, path, name, size, digest in files:
+        todo |= put_file(c, "desktop", path, name, size, digest, a.send) == "todo"
+    if todo or not a.send:
+        return look()
+
+    def edit(d):
+        d = d or {"channels": {}}
+        if not signed:
+            stand_only(c.server, d)          # again on what is written over: it may have changed since the look
+        was = d.get("desktop") or {}
+        builds = {}
+        for platform, ext, _, name, size, digest in files:
+            builds.setdefault(platform, {})[ext] = ref("desktop", name, size, digest)
+        d["desktop"] = {**{k: was[k] for k in ("desktop_min", "desktop_ok") if was.get(k)}, "version": version,
+                        "notes": notes, "builds": builds, "sign": "developer-id" if signed else "adhoc",
+                        "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        return d
+    c.change("/v1/releases.json", edit)
+    print(f"releases.json: the desktop app is {version}")
+    return 0
+
+
 def minimum(c, a):
     entry = {"version": a.version}
     if a.reason:
@@ -391,6 +485,11 @@ def main(argv):
     p.add_argument("--version", required=True)
     p.add_argument("--address", help="the server's address the script names (by default the one it is sent to: "
                                      "give the public one when sending through a tunnel)")
+    p = sub.add_parser("desktop")
+    p.add_argument("sheet", help="desktop-<version>.json of tools/package/desktop.py, its files beside it")
+    p.add_argument("--notes", help="JSON {language: what is new}")
+    p.add_argument("--stand", action="store_true", help="an ad hoc or un-notarized build to a stand on this machine "
+                                                        "(a server with no hub releases)")
     p = sub.add_parser("min")
     p.add_argument("flavor", choices=("team", "open"))
     p.add_argument("--version", required=True)
@@ -398,7 +497,7 @@ def main(argv):
     p.add_argument("--since")
     p.add_argument("--stops")
     sub.add_parser("show")
-    for name in ("layer", "app", "shell", "script", "min"):
+    for name in ("layer", "app", "shell", "script", "desktop", "min"):
         sub.choices[name].add_argument("--send", action="store_true", help="for real (on the owner's word)")
         sub.choices[name].add_argument("--key-file", default=argparse.SUPPRESS)
     sub.choices["show"].add_argument("--key-file", default=argparse.SUPPRESS)
@@ -409,7 +508,7 @@ def main(argv):
     try:
         c = Client(a.server, read_key(a.key_file))
         print(f"server {c.server}")
-        return {"layer": layer, "app": app, "shell": shell, "script": script, "min": minimum,
+        return {"layer": layer, "app": app, "shell": shell, "script": script, "desktop": desktop, "min": minimum,
                 "show": show}[a.cmd](c, a)
     except Stop as e:
         print(f"upload.py: {e}", file=sys.stderr)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ENTITLEMENTS, fuses } from "../build/fuses.mjs";
+import { ENTITLEMENTS, SIGNED_WITH, fuses } from "../build/fuses.mjs";
 
 test("the release fuses close Node and the inspector and check the archive", () => {
   assert.deepEqual(fuses(), {
@@ -28,4 +28,11 @@ test("the open build has no cookie encryption; only the e2e build keeps the insp
 test("two entitlements, each with its reason", () => {
   assert.deepEqual(Object.keys(ENTITLEMENTS).sort(), ["com.apple.security.cs.allow-jit", "com.apple.security.device.audio-input"]);
   for (const why of Object.values(ENTITLEMENTS)) assert.ok(why.length > 10);
+});
+
+test("the app gets both, its Renderer and GPU helpers the JIT, nobody one off the list", () => {
+  assert.deepEqual(SIGNED_WITH.app, Object.keys(ENTITLEMENTS));
+  assert.deepEqual(Object.keys(SIGNED_WITH).sort(), ["Helper (GPU)", "Helper (Renderer)", "app"]);
+  for (const names of Object.values(SIGNED_WITH)) for (const n of names) assert.ok(n in ENTITLEMENTS, n);
+  assert.deepEqual(SIGNED_WITH["Helper (Renderer)"], ["com.apple.security.cs.allow-jit"]);
 });

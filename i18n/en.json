@@ -106,6 +106,7 @@
  "app.move.no": "Not now",
  "app.move.title": "Move Hub to the Applications folder?",
  "app.move.yes": "Move to Applications",
+ "app.plist.microphone": "Hub uses the microphone when you dictate a message on the hub's page.",
  "app.quit.cancel": "Cancel",
  "app.quit.confirm": "Quit",
  "app.quit.detail": "The hub itself, its sessions and Telegram keep running without the app. To stop the hub, choose Hub → Turn the hub off.",

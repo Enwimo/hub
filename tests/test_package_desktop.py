@@ -1,0 +1,634 @@
+"""The desktop app's build (tools/package/desktop.py): Hub.app from desktop/, signed from the inside out, notarized with
+the Developer ID, its zip and .dmg, the checks and the sheet.
+
+What must hold: the Developer ID is refused before anything is built when its settings are missing, naming what is
+missing; every program and library is signed before the bundle that holds it and the app last, each with exactly the
+entitlements of build/fuses.mjs; the certificate lives in a keychain of the build alone that is gone after it, the
+account's keychain list as it was, even when the build fails; a refused notarization stops the build with Apple's log
+beside it; app.asar must match its integrity in Info.plist. On Linux the Mac's tools are stand-ins that remember what was
+signed how; the real build runs on the Mac bridge. One test assembles the real app from Electron's zip when this machine
+has it (desktop/node_modules and the zip in the build's cache)."""
+import tests  # noqa: F401 - keeps the machine's settings out
+import platforms
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import plistlib
+import shutil
+import struct
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+from tests import winsafe
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PKG = os.path.join(REPO, "tools", "package")
+THIN = b"\xcf\xfa\xed\xfe" + b"\0" * 60
+TEAM = "ABCDE12345"
+APP_ENTS = ["com.apple.security.cs.allow-jit", "com.apple.security.device.audio-input"]
+JIT = ["com.apple.security.cs.allow-jit"]
+PLAN = {"fuses": {"RunAsNode": False, "OnlyLoadAppFromAsar": True},
+        "entitlements": {"app": APP_ENTS, "Helper (Renderer)": JIT, "Helper (GPU)": JIT},
+        "reasons": {e: "why" for e in APP_ENTS}, "name": "Hub", "scheme": "agentshub", "min_macos": "13.5"}
+
+
+def load():
+    sys.path.insert(0, PKG)
+    spec = importlib.util.spec_from_file_location("hub_package_desktop", os.path.join(PKG, "desktop.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def put(path, data=b""):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+
+def asar(files):
+    """An asar as @electron/asar writes it: a pickle of the header's JSON, then the files' bytes."""
+    text = json.dumps({"files": files}).encode()
+    pad = b"\0" * (-len(text) % 4)
+    inner = struct.pack("<Ii", len(text) + 4 + len(pad), len(text)) + text + pad
+    return struct.pack("<II", 4, len(inner)) + inner
+
+
+def fake_app(root, version="1.0.0", flavor="team"):
+    """Hub.app laid out as @electron/packager makes it, Mach-O files as headers only."""
+    m = load()
+    app = os.path.join(root, "Hub.app")
+    c = os.path.join(app, "Contents")
+    put(os.path.join(c, "MacOS", "Hub"), THIN)
+    data = asar({"package.json": {"size": 2, "offset": "0"}})
+    put(os.path.join(c, "Resources", "app.asar"), data + b"{}")
+    fw = os.path.join(c, "Frameworks", "Electron Framework.framework")
+    put(os.path.join(fw, "Versions", "A", "Electron Framework"), THIN)
+    put(os.path.join(fw, "Versions", "A", "Libraries", "libffmpeg.dylib"), THIN)
+    put(os.path.join(fw, "Versions", "A", "Helpers", "chrome_crashpad_handler"), THIN)
+    put(os.path.join(fw, "Versions", "A", "Resources", "Info.plist"), b"x")
+    winsafe.try_symlink("A", os.path.join(fw, "Versions", "Current"))
+    winsafe.try_symlink("Versions/Current/Electron Framework", os.path.join(fw, "Electron Framework"))
+    sq = os.path.join(c, "Frameworks", "Squirrel.framework")
+    put(os.path.join(sq, "Versions", "A", "Squirrel"), THIN)
+    put(os.path.join(sq, "Versions", "A", "Resources", "ShipIt"), THIN)
+    for helper in ("Hub Helper", "Hub Helper (Renderer)", "Hub Helper (GPU)", "Hub Helper (Plugin)"):
+        put(os.path.join(c, "Frameworks", helper + ".app", "Contents", "MacOS", helper), THIN)
+    info = {"CFBundleIdentifier": m.IDS[flavor], "CFBundleExecutable": "Hub", "CFBundleName": "Hub",
+            "CFBundleShortVersionString": version, "LSMinimumSystemVersion": "13.5",
+            "CFBundleURLTypes": [{"CFBundleURLName": "Hub", "CFBundleURLSchemes": ["agentshub"]}],
+            "NSMicrophoneUsageDescription": "the microphone",
+            "ElectronAsarIntegrity": {"Resources/app.asar": {"algorithm": "SHA256",
+                                                             "hash": m.asar_header_hash(
+                                                                 os.path.join(c, "Resources", "app.asar"))}}}
+    with open(os.path.join(c, "Info.plist"), "wb") as f:
+        plistlib.dump(info, f)
+    return app
+
+
+class Pieces(unittest.TestCase):
+    def setUp(self):
+        self.m = load()
+        self.root = tempfile.mkdtemp(prefix="desktop-")
+        self.addCleanup(platforms.current.rmtree, self.root)
+
+    def rel(self, app, paths):
+        return [os.path.relpath(p, os.path.dirname(app)) for p in paths]
+
+    def test_inside_out_every_program_before_its_bundle_and_the_app_last(self):
+        app = fake_app(self.root)
+        order = self.rel(app, self.m.sign_order(app))
+        self.assertEqual(order[-1], "Hub.app")
+        fw = "Hub.app/Contents/Frameworks/Electron Framework.framework"
+        for inner in ("/Versions/A/Libraries/libffmpeg.dylib", "/Versions/A/Helpers/chrome_crashpad_handler"):
+            self.assertLess(order.index(fw + inner), order.index(fw))
+        self.assertLess(order.index("Hub.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt"),
+                        order.index("Hub.app/Contents/Frameworks/Squirrel.framework"))
+        # a bundle's own program is signed with its bundle; links never
+        self.assertNotIn(fw + "/Versions/A/Electron Framework", order)
+        self.assertNotIn("Hub.app/Contents/MacOS/Hub", order)
+        self.assertFalse([p for p in order if "Current" in p or p.endswith("framework/Electron Framework")])
+        self.assertEqual(len(order), len(set(order)))
+        helpers = [p for p in order if p.endswith(".app") and "Helper" in p]
+        self.assertEqual(len(helpers), 4)
+
+    def test_entitlements_by_role_the_app_both_renderer_and_gpu_the_jit_others_none(self):
+        app = fake_app(self.root)
+        got = {os.path.basename(p): self.m.entitlements_of(p, PLAN["entitlements"]) for p in self.m.sign_order(app)
+               if p.endswith(".app")}
+        self.assertEqual(got, {"Hub Helper.app": [], "Hub Helper (Renderer).app": JIT, "Hub Helper (GPU).app": JIT,
+                               "Hub Helper (Plugin).app": [], "Hub.app": APP_ENTS})
+
+    def test_the_asar_must_match_its_integrity_and_be_the_only_code(self):
+        app = fake_app(self.root)
+        self.assertEqual(self.m.check_bundle(app, PLAN, "team", "1.0.0"), [])
+        self.assertEqual(len(self.m.check_bundle(app, PLAN, "open", "1.0.1")), 2)    # the id and the version
+        res = os.path.join(app, "Contents", "Resources")
+        with open(os.path.join(res, "app.asar"), "wb") as f:      # another archive under the same Info.plist
+            f.write(asar({"main.js": {"size": 2, "offset": "0"}}) + b"{}")
+        put(os.path.join(res, "default_app.asar"), b"x")
+        bad = self.m.check_bundle(app, PLAN, "team", "1.0.0")
+        self.assertTrue(any("ElectronAsarIntegrity" in b for b in bad), bad)
+        self.assertTrue(any("default_app.asar" in b for b in bad), bad)
+
+    def test_the_scheme_and_the_microphone_reason_are_checked(self):
+        app = fake_app(self.root)
+        p = os.path.join(app, "Contents", "Info.plist")
+        with open(p, "rb") as f:
+            info = plistlib.load(f)
+        info["CFBundleURLTypes"][0]["CFBundleURLSchemes"].append("http")
+        info["NSMicrophoneUsageDescription"] = " "
+        with open(p, "wb") as f:
+            plistlib.dump(info, f)
+        self.assertEqual(len(self.m.check_bundle(app, PLAN, "team", "1.0.0")), 2)
+
+    def test_fuses_read_back_must_be_the_plan(self):
+        self.assertEqual(self.m.check_fuses({"RunAsNode": False, "OnlyLoadAppFromAsar": True, "Other": True},
+                                            PLAN["fuses"]), [])
+        self.assertEqual(len(self.m.check_fuses({"RunAsNode": True}, PLAN["fuses"])), 2)
+
+    def test_info_plist_strings_are_escaped_and_named_as_electrons_folders(self):
+        self.assertEqual(self.m.strings_text({"K": 'a "b" \\ c\nd'}), '"K" = "a \\"b\\" \\\\ c\\nd";\n')
+        self.assertEqual((self.m.lproj("pt-BR"), self.m.lproj("ru")), ("pt_BR.lproj", "ru.lproj"))
+
+    def test_the_microphone_has_a_reason_in_english_and_russian(self):
+        got = self.m.texts()
+        self.assertTrue(got["en"][self.m.MIC].strip())
+        self.assertTrue(got["ru"][self.m.MIC].strip())
+        self.assertTrue(all(k.startswith("app.") for own in got.values() for k in own))
+
+    def test_the_budget_names_both_platforms_and_stops_what_is_over_it(self):
+        with open(self.m.BUDGET) as f:
+            budget = json.load(f)
+        for plat in ("mac-arm64", "mac-x64"):
+            self.assertEqual(set(budget[plat]), {"app", "zip", "dmg"})
+            self.assertTrue(all(isinstance(v, int) and v > 10 ** 7 for v in budget[plat].values()))
+        over = budget["mac-arm64"]["dmg"] + 1
+        self.assertEqual(len(self.m.check_budget({"dmg": over, "zip": 1}, "arm64")), 1)
+        self.assertEqual(self.m.check_budget({"dmg": 1}, "x64"), [])
+        self.assertEqual(len(self.m.check_budget({"dmg": 1}, "arm64", os.path.join(self.root, "none.json"))), 1)
+
+    def test_the_dmg_pictures_are_the_size_of_its_window(self):
+        w, h = self.m.WINDOW
+        for flavor in ("team", "open"):
+            for name, size in ((f"desktop-{flavor}.png", (w, h)), (f"desktop-{flavor}@2x.png", (2 * w, 2 * h))):
+                with open(os.path.join(PKG, "mac", name), "rb") as f:
+                    self.assertEqual(struct.unpack(">II", f.read(24)[16:24]), size, name)
+            self.assertTrue(self.m.background(flavor).endswith(f"desktop-{flavor}.png"))
+        for x, y in self.m.ICONS.values():
+            self.assertTrue(0 < x < w and 0 < y < h)
+
+    def test_names_of_the_files(self):
+        self.assertEqual(self.m.base_name("1.2.3", "team", "x64"), "Hub-1.2.3-mac-x64")
+        self.assertEqual(self.m.base_name("1.2.3", "open", "arm64"), "Hub-1.2.3-open-mac-arm64")
+        self.assertEqual(self.m.sheet_name("1.2.3", "team"), "desktop-1.2.3.json")
+
+    def test_only_a_mac_signs_elsewhere_only_assembling(self):
+        with mock.patch.object(self.m.sys, "platform", "linux"):
+            code, _, err = self.main("--out", os.path.join(self.root, "out"))
+        self.assertEqual(code, 1)
+        self.assertIn("--assemble-only", err)
+
+    def test_the_open_build_is_ad_hoc_only_and_a_version_is_x_y_z(self):
+        self.assertEqual(self.main("--out", self.root, "--flavor", "open", "--sign", "developer-id")[0], 2)
+        self.assertEqual(self.main("--out", self.root, "--version", "1.2")[0], 2)
+        self.assertEqual(self.main("--out", self.root, "--version", "1.0.0-beta.1")[0], 2)   # CFBundleVersion: numbers
+        self.assertEqual(self.main("--out", self.root, "--arch", "ppc")[0], 2)
+
+    def main(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.m.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+
+class Settings(unittest.TestCase):
+    """The Developer ID's settings: missing ones are refused before anything is built, naming what is missing."""
+
+    def setUp(self):
+        self.m = load()
+        self.root = tempfile.mkdtemp(prefix="desktop-sign-")
+        self.addCleanup(platforms.current.rmtree, self.root)
+        self.path = os.path.join(self.root, "sign-mac.json")
+        self.p12 = put(os.path.join(self.root, "id.p12"), b"p12")
+        self.pw = put(os.path.join(self.root, "id.pw"), b"secret\n")
+        self.p8 = put(os.path.join(self.root, "AuthKey_X.p8"), b"p8")
+        os.chmod(self.pw, 0o600)
+        os.chmod(self.p8, 0o600)
+
+    def write(self, **over):
+        s = {"identity": f"Developer ID Application: Test ({TEAM})", "team": TEAM, "p12": self.p12,
+             "p12_password_file": self.pw, "notary": {"key": self.p8, "key_id": "X", "issuer": "uuid"}}
+        s.update(over)
+        with open(self.path, "w") as f:
+            json.dump({k: v for k, v in s.items() if v is not None}, f)
+
+    def refused(self, **kw):
+        with self.assertRaises(self.m.Stop) as e:
+            self.m.settings(self.path, **kw)
+        return str(e.exception)
+
+    def test_no_settings_says_what_the_developer_id_needs(self):
+        text = self.refused()
+        self.assertIn(".p12", text)
+        self.assertIn("App Store Connect", text)
+        self.assertIn("--sign adhoc", text)
+
+    def test_complete_settings_pass(self):
+        self.write()
+        self.assertEqual(self.m.settings(self.path)["team"], TEAM)
+
+    def test_what_is_missing_is_named(self):
+        self.write(notary={"key": self.p8, "key_id": "", "issuer": "u"}, team="short")
+        text = self.refused()
+        self.assertIn("notary.key_id", text)
+        self.assertIn("team", text)
+        self.write(notary=None)
+        self.assertIn("notary.issuer", self.refused())
+        self.assertEqual(self.m.settings(self.path, notarize=False)["team"], TEAM)   # a trial of the signature alone
+        self.write(p12_password_file=None)
+        self.assertIn("p12 and p12_password_file together", self.refused())
+
+    def test_secrets_readable_by_others_are_refused(self):
+        self.write()
+        os.chmod(self.pw, 0o644)
+        self.assertIn("chmod 600", self.refused())
+        os.chmod(self.pw, 0o600)
+        os.chmod(self.p8, 0o640)
+        self.assertIn("chmod 600", self.refused())
+
+    def test_assembling_only_never_opens_the_signing_settings(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(self.m, "stage", side_effect=self.m.Refused("staged")):
+            code = self.m.main(["--out", os.path.join(self.root, "out"), "--assemble-only", "--sign", "developer-id",
+                                "--signing", self.path])     # no settings there: not asked for
+        self.assertEqual(code, 1)
+        self.assertIn("staged", err.getvalue())
+
+    def test_a_network_failure_fetching_electron_is_a_refusal_with_its_reason(self):
+        import urllib.error
+        staged = os.path.join(self.root, "stage")
+        put(os.path.join(staged, "package.json"), json.dumps({"devDependencies": {"electron": "45.6.0"}}).encode())
+        put(os.path.join(staged, "node_modules", "electron", "package.json"), b'{"version": "45.6.0"}')
+        put(os.path.join(staged, "node_modules", "electron", "checksums.json"),
+            json.dumps({"electron-v45.6.0-darwin-arm64.zip": "0" * 64}).encode())
+
+        def down(url, timeout):
+            raise urllib.error.URLError("no route to host")
+        with self.assertRaises(self.m.Refused) as e:
+            self.m.electron_zip(staged, "arm64", os.path.join(self.root, "cache"), opener=down)
+        self.assertIn("no route to host", str(e.exception))
+
+    def test_the_cli_refuses_with_code_2_and_builds_nothing(self):
+        out = os.path.join(self.root, "out")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(self.m.sys, "platform", "darwin"), \
+                mock.patch.object(self.m, "stage", side_effect=AssertionError("built")):
+            code = self.m.main(["--out", out, "--sign", "developer-id", "--signing", self.path])
+        self.assertEqual(code, 2)
+        self.assertIn("no signing settings", err.getvalue())
+        self.assertFalse(os.path.exists(out))
+
+
+FAKE = r'''
+import json, os, plistlib, sys, shutil, zipfile
+state_path = os.environ["FAKE_MAC_STATE"]
+try:
+    state = json.load(open(state_path))
+except (OSError, ValueError):
+    state = {"signed": {}, "calls": [], "lists": json.loads(os.environ.get("FAKE_LIST",
+                                                                           '["/Users/x/Library/Keychains/login.keychain-db"]'))}
+HASH = "AB" * 20
+NAME = "Developer ID Application: Test (ABCDE12345)"
+tool, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+state["calls"].append([tool] + args)
+out, err, code = "", "", 0
+if tool == "codesign":
+    if "--verify" in args:
+        code = int(os.environ.get("FAKE_VERIFY", "0"))
+    elif args[:1] == ["-dv"]:
+        s = state["signed"].get(os.path.realpath(args[-1]))
+        if s and s["kind"] == "-":
+            err = "Signature=adhoc\nTeamIdentifier=not set\nflags=0x2(adhoc)\n"
+        elif s:
+            err = ("Authority=Developer ID Application: Test (%s)\nTeamIdentifier=%s\n" % (s["team"], s["team"]) +
+                   ("Timestamp=Dec 3, 2026\n" if s["ts"] else "") +
+                   ("flags=0x10000(runtime)\n" if s["rt"] else "flags=0x0(none)\n"))
+        else:
+            err, code = "code object is not signed at all\n", 1
+    elif args[:3] == ["-d", "--entitlements", "-"]:
+        s = state["signed"].get(os.path.realpath(args[-1])) or {}
+        ents = s.get("ents", []) + json.loads(os.environ.get("FAKE_STRAY", "[]"))
+        if ents:
+            out = plistlib.dumps({e: True for e in ents}).decode()
+    elif "--sign" in args:
+        ident = args[args.index("--sign") + 1]
+        ents = []
+        if "--entitlements" in args:
+            ents = sorted(plistlib.load(open(args[args.index("--entitlements") + 1], "rb")))
+        team = "ABCDE12345" if ident == HASH else None
+        state["signed"][os.path.realpath(args[-1])] = {"kind": ident, "rt": "runtime" in args, "ts": "--timestamp" in args,
+                                                       "ents": ents, "team": team}
+elif tool == "security":
+    if args[:1] == ["list-keychains"]:
+        if "-s" in args:
+            state["lists"] = args[args.index("-s") + 1:]
+        else:
+            out = "".join('    "%s"\n' % k for k in state["lists"])
+    elif args[:1] == ["find-identity"]:
+        how = os.environ.get("FAKE_IDENTITY", "valid")      # valid | untrusted | twice
+        rows = {"valid": ['  1) %s "%s"' % (HASH, NAME)], "twice": ['  1) %s "%s"' % (HASH, NAME),
+                                                                    '  2) %s "%s"' % ("CD" * 20, NAME)]}.get(how, [])
+        if "-v" not in args and how == "untrusted":
+            rows = ['  1) %s "%s" (CSSMERR_TP_NOT_TRUSTED)' % (HASH, NAME)]
+        out = "\n".join(rows) + "\n     %d valid identities found\n" % len(rows)
+    elif args[:1] == ["create-keychain"]:
+        open(args[-1], "w").write("kc")
+        state["lists"].append(args[-1])           # as the real one does: the new keychain joins the search list
+    elif args[:1] == ["delete-keychain"]:
+        os.unlink(args[-1])
+        state["lists"] = [k for k in state["lists"] if k != args[-1]]     # and leaves the search list
+elif tool == "xcrun":
+    if args[:2] == ["notarytool", "submit"] and os.environ.get("FAKE_NOTARY") == "auth":
+        err, code = "Error: HTTP status code: 401. Unable to authenticate.\n", 1
+    elif args[:2] == ["notarytool", "submit"]:
+        n = len([c for c in state["calls"] if c[:3] == ["xcrun", "notarytool", "submit"]])
+        out = json.dumps({"id": "sub-%d" % n, "status": os.environ.get("FAKE_NOTARY", "Accepted")})
+    elif args[:2] == ["notarytool", "log"]:
+        out = json.dumps({"status": "Invalid", "issues": [{"message": "The binary is not signed."}]})
+elif tool == "openssl":
+    state.setdefault("stdin", []).append(sys.stdin.read() if "stdin" in args else None)
+    open(args[args.index("-out") + 1], "w").write("pem" if "-nodes" in args else "p12")
+    state.setdefault("modes", []).append(oct(os.stat(args[args.index("-out") + 1]).st_mode & 0o777))
+elif tool == "spctl":
+    err = "%s: accepted\nsource=Notarized Developer ID\n" % args[-1]
+elif tool == "ditto":
+    if args[:2] == ["-c", "-k"]:
+        with zipfile.ZipFile(args[-1], "w") as z:
+            z.writestr("Hub.app/x", "zip of " + args[-2])
+    else:
+        shutil.copytree(args[-2], args[-1], symlinks=True)
+elif tool == "hdiutil":
+    if args[:1] == ["attach"]:
+        os.makedirs(os.path.join(args[args.index("-mountpoint") + 1], "Hub.app"), exist_ok=True)
+json.dump(state, open(state_path, "w"))
+sys.stdout.write(out)
+sys.stderr.write(err)
+sys.exit(code)
+'''
+
+
+@unittest.skipIf(os.name == "nt", "sh stand-ins")
+class DeveloperID(unittest.TestCase):
+    """The whole Developer ID path on stand-ins of codesign, security, xcrun, spctl, ditto and hdiutil."""
+
+    def setUp(self):
+        self.m = load()
+        self.root = tempfile.mkdtemp(prefix="desktop-devid-")
+        self.addCleanup(platforms.current.rmtree, self.root)
+        bin_ = os.path.join(self.root, "bin")
+        os.makedirs(bin_)
+        fake = put(os.path.join(self.root, "fake.py"), FAKE.encode())
+        for tool in ("codesign", "security", "xcrun", "spctl", "ditto", "hdiutil", "openssl"):
+            p = os.path.join(bin_, tool)
+            with open(p, "w") as f:
+                f.write(f'#!/bin/sh\nexec "{sys.executable}" -c \'import sys; sys.argv[0] = "{tool}"; '
+                        f'exec(open("{fake}").read())\' "$@"\n')
+            os.chmod(p, 0o755)
+        self.state = os.path.join(self.root, "state.json")
+        env = mock.patch.dict(os.environ, {"PATH": bin_ + ":" + os.environ["PATH"], "FAKE_MAC_STATE": self.state})
+        env.start()
+        self.addCleanup(env.stop)
+        p12, pw, p8 = (put(os.path.join(self.root, n), data) for n, data in (
+            ("id.p12", b"x"), ("id.pw", b" the-p12-password\r\n"), ("key.p8", b"x")))   # written on Windows
+        os.chmod(pw, 0o600)
+        os.chmod(p8, 0o600)
+        self.signing = os.path.join(self.root, "sign.json")
+        with open(self.signing, "w") as f:
+            json.dump({"identity": f"Developer ID Application: Test ({TEAM})", "team": TEAM, "p12": p12,
+                       "p12_password_file": pw, "notary": {"key": p8, "key_id": "K", "issuer": "I"}}, f)
+        self.out = os.path.join(self.root, "out")
+        work = os.path.join(self.root, "work")
+        os.makedirs(work)
+        apps = os.path.join(self.root, "apps")
+
+        def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None):
+            return fake_app(os.path.join(apps, arch), version, flavor)
+
+        def make_dmg(app, target, cache, flavor):
+            return put(target, b"dmg of " + app.encode())
+
+        for name, value in (("stage", lambda w, v, npm=True: os.path.join(w, "stage")),
+                            ("plan", lambda s, f, mo: PLAN), ("electron_of", lambda s: ("45.6.0", {})),
+                            ("electron_zip", lambda s, a, c: c), ("assemble", assemble),
+                            ("fuses_of", lambda s, a: dict(PLAN["fuses"])), ("make_dmg", make_dmg),
+                            ("chromium_of", lambda s, v: {"chromium": "156", "node": "24"}),
+                            ("commit", lambda: "c" * 40)):
+            p = mock.patch.object(self.m, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        real = tempfile.mkdtemp
+
+        def mkdtemp(prefix=""):   # the build's work folder is known to the test; the .dmg's mount and copy are not
+            return work if prefix.startswith("hub-desktop-build") else real(prefix=prefix, dir=self.root)
+        for p in (mock.patch.object(self.m.sys, "platform", "darwin"),
+                  mock.patch.object(self.m, "OPENSSL", "openssl"),          # the stand-in on the PATH
+                  mock.patch.object(self.m.tempfile, "mkdtemp", mkdtemp),
+                  mock.patch.object(self.m.macapp, "_deploy_app",
+                                    lambda: types.SimpleNamespace(make_icon=lambda svg, out: put(out, b"icns")))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_build(self, *extra):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.m.main(["--out", self.out, "--sign", "developer-id", "--signing", self.signing,
+                                "--version", "1.0.0", "--keep-work", *extra])
+        with open(self.state) as f:
+            return code, out.getvalue() + err.getvalue(), json.load(f)
+
+    def test_signed_notarized_stapled_and_listed(self):
+        code, text, st = self.run_build()
+        self.assertEqual(code, 0, text)
+        calls = st["calls"]
+        with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
+            sheet = json.load(f)
+        self.assertEqual((sheet["sign"], sheet["team"], sheet["electron"]), ("developer-id", TEAM, "45.6.0"))
+        for plat in ("mac-arm64", "mac-x64"):
+            part = sheet["builds"][plat]
+            self.assertEqual(set(part["notarized"]), {"app", "dmg"})
+            self.assertEqual(part["zip"]["name"], f"Hub-1.0.0-{plat}.zip")
+            self.assertEqual(part["dmg"]["name"], f"Hub-1.0.0-{plat}.dmg")
+            for ext in ("zip", "dmg"):
+                self.assertEqual(os.path.getsize(os.path.join(self.out, part[ext]["name"])), part[ext]["size"])
+            app_signed = [s for s in part["signed"] if s["path"] == "Hub.app"]
+            self.assertEqual(app_signed, [{"path": "Hub.app", "entitlements": APP_ENTS}])
+            self.assertEqual(part["signed"][-1]["path"], "Hub.app")
+        # every signature: the identity, the hardened runtime, a secure timestamp, the build's own keychain
+        signs = [c for c in calls if c[0] == "codesign" and "--sign" in c]
+        self.assertTrue(signs)
+        kc = os.path.join(self.root, "work", "signing.keychain-db")
+        for c in signs:
+            self.assertEqual(c[c.index("--sign") + 1], "AB" * 20)      # the identity by its hash, never by its name
+            self.assertIn("--timestamp", c)
+            self.assertEqual(c[c.index("--keychain") + 1], kc)
+            if not c[-1].endswith(".dmg"):
+                self.assertEqual(c[c.index("--options") + 1], "runtime")
+        # the keychain was made for the build, listed only while it signed, and is gone; the list is as it was
+        self.assertFalse(os.path.exists(kc))
+        self.assertEqual(st["lists"], ["/Users/x/Library/Keychains/login.keychain-db"])
+        self.assertIn(["security", "delete-keychain", kc], calls)
+        # the .p12's password is read by openssl from its file, never on a command line; nothing of it is left
+        self.assertFalse([c for c in calls if any("the-p12-password" in x for x in c)])
+        # locks itself after an hour, never on sleep (a notarization waits for hours)
+        self.assertIn(["security", "set-keychain-settings", "-u", "-t", "3600", kc], calls)
+        self.assertEqual(st["stdin"][0], "the-p12-password\n")      # read on stdin, the file's spaces and CR dropped
+        self.assertEqual(set(st["modes"]), {"0o600"})                # the unwrapped key is never readable by others
+        self.assertFalse([n for n in os.listdir(os.path.join(self.root, "work")) if n.startswith("identity.")])
+        # the app is stapled before the update's zip is made of it; the .dmg is signed, notarized and stapled
+        order = [" ".join(c[:3]) for c in calls]
+        arm = [i for i, c in enumerate(calls) if c[0] == "ditto" and c[-1].endswith("Hub-1.0.0-mac-arm64.zip")][0]
+        staple = [i for i, c in enumerate(calls) if c[:3] == ["xcrun", "stapler", "staple"] and
+                  c[-1].endswith(os.path.join("arm64", "Hub.app"))][0]
+        self.assertLess(staple, arm)
+        dmg = os.path.join(self.out, "Hub-1.0.0-mac-arm64.dmg")
+        self.assertIn(["xcrun", "stapler", "staple", dmg], calls)
+        self.assertTrue(any(c[:3] == ["xcrun", "notarytool", "submit"] and c[3] == dmg for c in calls))
+        self.assertTrue(any(c[0] == "spctl" for c in calls))
+        self.assertGreater(order.count("xcrun notarytool submit"), 3)
+
+    def test_a_refused_notarization_stops_the_build_with_apples_log_and_leaves_no_keychain(self):
+        with mock.patch.dict(os.environ, {"FAKE_NOTARY": "Invalid"}):
+            code, text, st = self.run_build("--arch", "arm64")
+        self.assertEqual(code, 1)
+        self.assertIn("notarization of Hub-1.0.0-mac-arm64.app: Invalid", text)
+        logs = [n for n in os.listdir(self.out) if n.startswith("notary-")]
+        self.assertEqual(len(logs), 1)
+        with open(os.path.join(self.out, logs[0])) as f:
+            self.assertIn("not signed", f.read())
+        self.assertFalse(os.path.exists(os.path.join(self.out, "desktop-1.0.0.json")))
+        self.assertEqual(st["lists"], ["/Users/x/Library/Keychains/login.keychain-db"])
+        self.assertFalse(os.path.exists(os.path.join(self.root, "work", "signing.keychain-db")))
+
+    def test_the_search_list_gets_back_what_it_held_less_an_earlier_builds_leftover(self):
+        own = ["/Users/x/Library/Keychains/login.keychain-db", "/Users/x/Library/Keychains/signing.keychain-db"]
+        left = "/private/var/folders/T/hub-desktop-build-old/signing.keychain-db"     # a killed build's
+        with mock.patch.dict(os.environ, {"FAKE_LIST": json.dumps(own[:1] + [left] + own[1:])}):
+            code, text, st = self.run_build("--arch", "arm64", "--no-notarize", "--no-dmg")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(st["lists"], own)
+
+    def test_notarytools_own_words_when_it_answers_no_json(self):
+        with mock.patch.dict(os.environ, {"FAKE_NOTARY": "auth"}):
+            code, text, _ = self.run_build("--arch", "arm64", "--no-dmg")
+        self.assertEqual(code, 1)
+        self.assertIn("Unable to authenticate", text)
+
+    def test_an_empty_search_list_is_never_touched(self):
+        # `security list-keychains -s` cannot write an empty list back: the build signs through --keychain alone
+        with mock.patch.dict(os.environ, {"FAKE_LIST": "[]"}):
+            code, text, st = self.run_build("--arch", "arm64", "--no-notarize", "--no-dmg")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(st["lists"], [])
+        self.assertFalse([c for c in st["calls"] if c[:2] == ["security", "list-keychains"] and "-s" in c])
+
+    def test_one_valid_identity_of_the_name_or_nothing_is_built(self):
+        for how, says in (("untrusted", "CSSMERR_TP_NOT_TRUSTED"), ("twice", "2 valid identities")):
+            with mock.patch.dict(os.environ, {"FAKE_IDENTITY": how}):
+                code, text, st = self.run_build("--arch", "arm64", "--no-notarize")
+            self.assertEqual(code, 1, how)
+            self.assertIn(says, text)
+            self.assertFalse([c for c in st["calls"] if c[0] == "codesign" and "--sign" in c], how)
+            self.assertEqual(st["lists"], ["/Users/x/Library/Keychains/login.keychain-db"])
+            self.assertFalse(os.path.exists(os.path.join(self.root, "work", "signing.keychain-db")))
+            os.unlink(self.state)
+
+    def test_an_entitlement_off_the_list_stops_the_build(self):
+        with mock.patch.dict(os.environ, {"FAKE_STRAY": '["com.apple.security.cs.disable-library-validation"]'}):
+            code, text, _ = self.run_build("--arch", "arm64", "--no-notarize")
+        self.assertEqual(code, 1)
+        self.assertIn("entitlements off the list", text)
+
+    def test_a_signature_that_does_not_verify_stops_the_build(self):
+        with mock.patch.dict(os.environ, {"FAKE_VERIFY": "3"}):
+            code, text, _ = self.run_build("--arch", "x64", "--no-notarize")
+        self.assertEqual(code, 1)
+        self.assertIn("codesign --verify", text)
+
+    def test_ad_hoc_signs_without_a_keychain_or_the_runtime(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = self.m.main(["--out", self.out, "--version", "1.0.0", "--arch", "arm64", "--keep-work"])
+        self.assertEqual(code, 0, out.getvalue())
+        with open(self.state) as f:
+            calls = json.load(f)["calls"]
+        signs = [c for c in calls if c[0] == "codesign" and "--sign" in c]
+        self.assertTrue(signs and all(c[c.index("--sign") + 1] == "-" and "--options" not in c for c in signs))
+        self.assertFalse([c for c in calls if c[0] in ("security", "xcrun")])
+        with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
+            self.assertEqual(json.load(f)["sign"], "adhoc")
+
+
+def real_cache():
+    """The build's cache of this machine's user (the tests' HOME is a temporary one)."""
+    try:
+        import pwd
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError):      # Windows: no Mac app is assembled there anyway
+        home = os.path.expanduser("~")
+    return os.path.join(home, ".cache", "hub-package")
+
+
+def electron_ready():
+    m = load()
+    nm = os.path.join(m.DESKTOP, "node_modules")
+    try:
+        with open(os.path.join(nm, "electron", "package.json")) as f:
+            version = json.load(f)["version"]
+    except (OSError, ValueError):
+        return False
+    return os.path.isdir(os.path.join(nm, "@electron", "packager")) and shutil.which("node") and os.path.isfile(
+        os.path.join(real_cache(), "electron", version, "arm64", f"electron-v{version}-darwin-arm64.zip"))
+
+
+@unittest.skipUnless(electron_ready(), "no desktop/node_modules (npm run setup in desktop/) or no Electron zip for "
+                                       "macOS in the build's cache (one desktop.py --assemble-only run fetches it)")
+class Assembled(unittest.TestCase):
+    """The real Hub.app for Apple Silicon from Electron's zip (unsigned: signing is a Mac's): Info.plist, app.asar
+    with only the app in it, the fuses read back as build/fuses.mjs has them."""
+
+    def test_the_app_is_assembled_as_planned(self):
+        m = load()
+        work = tempfile.mkdtemp(prefix="desktop-assemble-")
+        self.addCleanup(platforms.current.rmtree, work)
+        staged = m.stage(work, "1.2.3", npm=False)
+
+        def link(src, dst):     # what npm ci would install, as hard links (no network; Electron's own Linux build left out)
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+        shutil.copytree(os.path.join(m.DESKTOP, "node_modules"), os.path.join(staged, "node_modules"), symlinks=True,
+                        copy_function=link, ignore=lambda d, names: ["dist"] if d.endswith(os.sep + "electron") else [])
+        want = m.plan(staged, "team", "release")
+        zip_dir = m.electron_zip(staged, "arm64", real_cache())
+        app = m.assemble(staged, os.path.join(work, "app"), "arm64", "1.2.3", "team", "release", zip_dir)
+        self.assertEqual(m.check_bundle(app, want, "team", "1.2.3"), [])
+        self.assertEqual(m.check_fuses(m.fuses_of(staged, app), want["fuses"]), [])
+        with open(os.path.join(app, "Contents", "Resources", "ru.lproj", "InfoPlist.strings"), encoding="utf-8") as f:
+            self.assertIn("NSMicrophoneUsageDescription", f.read())
+        roles = {m.role(p) for p in m.sign_order(app)} - {None}
+        self.assertEqual(roles, {"app", "Helper", "Helper (Renderer)", "Helper (GPU)", "Helper (Plugin)"})
+        self.assertTrue(set(want["entitlements"]) <= roles)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -28,3 +28,11 @@ export const ENTITLEMENTS = {
   "com.apple.security.cs.allow-jit": "V8's JIT (the app and its Renderer and GPU helpers)",
   "com.apple.security.device.audio-input": "the microphone of the page's voice input",
 };
+
+// who is signed with which of them (tools/package/desktop.py signs, its check reads them back): the app all, the
+// Renderer and GPU helpers the JIT, every other program of the bundle none
+export const SIGNED_WITH = {
+  app: Object.keys(ENTITLEMENTS),
+  "Helper (Renderer)": ["com.apple.security.cs.allow-jit"],
+  "Helper (GPU)": ["com.apple.security.cs.allow-jit"],
+};
