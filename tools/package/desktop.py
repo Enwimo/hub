@@ -117,12 +117,19 @@ def platform_of(arch):
     return f"mac-{arch}"
 
 
-def base_name(version, flavor, arch):
-    return f"{NAME}-{version}{'-open' if flavor == 'open' else ''}-{platform_of(arch)}"
+def base_name(version, flavor, arch, check=False):
+    """A check build's files say so in their names: they never pass for a release's (desktop.py --only-hub)."""
+    return f"{NAME}-{version}{'-open' if flavor == 'open' else ''}{'-check' if check else ''}-{platform_of(arch)}"
 
 
-def sheet_name(version, flavor):
-    return f"desktop-{version}{'-open' if flavor == 'open' else ''}.json"
+def sheet_name(version, flavor, check=False):
+    return f"desktop-{version}{'-open' if flavor == 'open' else ''}{'-check' if check else ''}.json"
+
+
+def bundle_of(flavor, check=False):
+    """The app's identifier: a check build is another app (its own data, its own single-instance lock, its own place in
+    LaunchServices) — never the one a person may already have."""
+    return IDS[flavor] + (".check" if check else "")
 
 
 def package_version():
@@ -399,17 +406,39 @@ def seed_env(src, tag, flavor, arch):
     return archive, sheet
 
 
-def seed_claude(arch, cache):
-    """Claude Code of this release (core/version.py CLAUDE_TESTED) for the platform, from Anthropic's signed release
+def release_pins(env):
+    """(CLAUDE_TESTED, versions.json "chrome") of the release the environment archive carries (its code-seed): the seed
+    takes Claude Code and Chrome of that release, never of the checkout the build runs from."""
+    import tarfile
+    found = {}
+    try:
+        with tarfile.open(env, "r:gz") as tar:
+            for m in tar:
+                if m.isfile() and m.name.endswith(("/code-seed/core/version.py", "/code-seed/tools/package/versions.json")):
+                    found[m.name.rsplit("/", 1)[1]] = tar.extractfile(m).read().decode("utf-8")
+                if len(found) == 2:
+                    break
+    except (OSError, tarfile.TarError, UnicodeDecodeError) as e:
+        raise Refused(f"{env}: its code cannot be read ({e})") from None
+    m = re.search(r'^CLAUDE_TESTED\s*=\s*"([0-9][0-9A-Za-z.+-]*)"', found.get("version.py", ""), re.M)
+    try:
+        chrome = json.loads(found.get("versions.json", "")).get("chrome")
+    except (ValueError, AttributeError):
+        chrome = None
+    if not m or not isinstance(chrome, dict):
+        raise Refused(f"{env}: its code names no CLAUDE_TESTED or no Chrome pin")
+    return m.group(1), chrome
+
+
+def seed_claude(arch, cache, ver):
+    """Claude Code `ver` (the release's CLAUDE_TESTED, release_pins) for the platform, from Anthropic's signed release
     (core/claudeinstall): the manifest only after its signature checks out by the pinned key, the binary by its
     sha256 and size there. -> (binary, manifest bytes, signature bytes, entry)."""
     if REPO not in sys.path:
         sys.path.insert(0, REPO)
-    from core import claudeinstall, pgpsig, version
+    from core import claudeinstall, pgpsig
     from core import fetch as dl
-    ver, plat = version.CLAUDE_TESTED, CLAUDE_PLATFORMS[arch]
-    if not ver:
-        raise Refused("core/version.py names no CLAUDE_TESTED: the seed has no Claude Code to carry")
+    plat = CLAUDE_PLATFORMS[arch]
     base = f"{claudeinstall.root()}{claudeinstall.RELEASES}/{ver}"
 
     def need(url):
@@ -426,8 +455,11 @@ def seed_claude(arch, cache):
         pgpsig.verify(key, sig, raw, claudeinstall.FINGERPRINT)
     except pgpsig.Invalid as e:
         raise Refused(f"Claude Code {ver}: the manifest's signature does not check out ({e})") from None
-    data = json.loads(raw)
-    got = (data.get("platforms") or {}).get(plat) if data.get("version") == ver else None
+    try:
+        data = json.loads(raw)
+        got = (data.get("platforms") or {}).get(plat) if data.get("version") == ver else None
+    except (ValueError, AttributeError):
+        raise Refused(f"Claude Code {ver}: the signed manifest is not the form it should be") from None
     if not isinstance(got, dict) or not re.fullmatch(r"[0-9a-f]{64}", str(got.get("checksum"))) or \
             type(got.get("size")) is not int:
         raise Refused(f"Claude Code {ver}: the signed manifest has no {plat}")
@@ -446,11 +478,9 @@ def seed_claude(arch, cache):
                             "sha256": got["checksum"]}
 
 
-def seed_chrome(arch, cache):
-    """Chrome for Testing for the agents (versions.json "chrome", the one the first start downloads today), checked by
-    its pinned sha256 and size. -> (zip, entry)."""
-    versions = fetch.load()
-    item = versions.get("chrome") or {}
+def seed_chrome(arch, cache, item):
+    """Chrome for Testing for the agents (the release's versions.json "chrome", release_pins — the one its first start
+    downloads today), checked by its pinned sha256 and size. -> (zip, entry)."""
     pin = (item.get("files") or {}).get(platform_of(arch))
     if not pin:
         raise Refused(f"versions.json pins no Chrome for {platform_of(arch)}")
@@ -479,8 +509,9 @@ def make_seed(work, src, tag, flavor, arch, cache):
     shutil.rmtree(os.path.dirname(folder), ignore_errors=True)
     os.makedirs(folder)
     env, sheet = seed_env(src, tag, flavor, arch)
-    claude, raw, sig, centry = seed_claude(arch, cache)
-    chrome, chentry = seed_chrome(arch, cache)
+    claude_version, chrome_pin = release_pins(env)
+    claude, raw, sig, centry = seed_claude(arch, cache, claude_version)
+    chrome, chentry = seed_chrome(arch, cache, chrome_pin)
     place(env, os.path.join(folder, os.path.basename(env)))
     with open(os.path.join(folder, "environment.json"), "w") as f:
         json.dump(sheet, f, ensure_ascii=False, indent=1)
@@ -661,7 +692,7 @@ def plan(staged, flavor, mode):
     return node_json(staged, "plan", f"{flavor}:{mode}")
 
 
-def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, os_name="darwin"):
+def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, os_name="darwin", check=False):
     """Hub.app (unsigned, fuses flipped) by package.mjs, with install/install.sh (script: its bytes, install_script)
     among its resources; its path. os_name linux: the same app for Linux, only for the e2e of a packaged app."""
     microphone = texts()["en"][MIC]
@@ -671,7 +702,7 @@ def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, scrip
     with open(os.path.join(extra, "install", "install.sh"), "wb") as f:
         f.write(script if script is not None else install_script(flavor)[0])
     job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version, "platform": os_name,
-           "bundleId": IDS[flavor], "extra": [os.path.join(extra, "install")],
+           "bundleId": bundle_of(flavor, check), "extra": [os.path.join(extra, "install")],
            "flavor": flavor, "mode": mode, "zipDir": zip_dir, "icon": icon, "microphone": microphone}
     path = os.path.join(os.path.dirname(staged), f"job-{os_name}-{arch}.json")
     with open(path, "w") as f:
@@ -848,12 +879,12 @@ def info_of(app):
         return plistlib.load(f)
 
 
-def check_bundle(app, want, flavor, version, bound=False):
+def check_bundle(app, want, flavor, version, bound=False, check=False):
     """The checks no Mac is needed for: Info.plist, app.asar and its integrity, what the bundle must not hold.
     [problem]."""
     bad = []
     info = info_of(app)
-    expect = {"CFBundleIdentifier": IDS[flavor], "CFBundleExecutable": NAME, "CFBundleName": NAME,
+    expect = {"CFBundleIdentifier": bundle_of(flavor, check), "CFBundleExecutable": NAME, "CFBundleName": NAME,
               "CFBundleShortVersionString": version, "LSMinimumSystemVersion": want["min_macos"]}
     for k, v in expect.items():
         if info.get(k) != v:
@@ -1053,8 +1084,9 @@ def build_one(a, arch, staged, want, s, keychain, work):
         icon = os.path.join(work, "Hub.icns")
         if not os.path.exists(icon):
             macapp._deploy_app().make_icon(os.path.join(REPO, "modules", "web", "favicon.svg"), icon)
-    app = assemble(staged, out, arch, a.version, a.flavor, a.mode, zip_dir, icon, a.script)
-    bad = check_bundle(app, want, a.flavor, a.version, a.bound)
+    check = bool(a.only_hub)
+    app = assemble(staged, out, arch, a.version, a.flavor, a.mode, zip_dir, icon, a.script, check=check)
+    bad = check_bundle(app, want, a.flavor, a.version, a.bound, check=check)
     got = fuses_of(staged, app)
     bad += check_fuses(got, want["fuses"])
     part = {"platform": platform_of(arch), "fuses": got}
@@ -1078,7 +1110,7 @@ def build_one(a, arch, staged, want, s, keychain, work):
         size, files = tree(seeded or app)
         part.update({"app": {"disk": size, "files": files, "path": seeded or app}, "signed": None})
         return part
-    name = base_name(a.version, a.flavor, arch)
+    name = base_name(a.version, a.flavor, arch, check)
     copies = [("lean", app)] + ([("seeded", seeded)] if seeded else [])
     for label, path in copies:   # each copy signed, notarized, stapled and checked by itself (its own sums and ids)
         part.setdefault("signed", {})[label] = sign(path, a.sign, work, want["entitlements"],
@@ -1096,9 +1128,8 @@ def build_one(a, arch, staged, want, s, keychain, work):
         part["notarized"]["app"] = part["notarized"]["app-lean"]   # the update's (upload.py reads "app")
     part["signed"] = part["signed"]["lean"] if not seeded else part["signed"]
     size, files = tree(seeded or app)
-    sizes = {"app": size}
-    if seeded:
-        sizes["app_lean"] = tree(app)[0]
+    # each against its own limit: the seeded app and .dmg, the lean app and zip (and a lean .dmg when there is no seed)
+    sizes = {"app": size, "app_lean": tree(app)[0]} if seeded else {"app_lean": size}
     z = make_zip(app, os.path.join(a.out, name + ".zip"))
     part["zip"] = file_entry(z)
     sizes["zip"] = part["zip"]["size"]
@@ -1115,7 +1146,7 @@ def build_one(a, arch, staged, want, s, keychain, work):
         if bad:
             raise Refused("; ".join(bad))
         part["dmg"] = file_entry(d)
-        sizes["dmg"] = part["dmg"]["size"]
+        sizes["dmg" if seeded else "dmg_lean"] = part["dmg"]["size"]
     part["app"] = {"disk": size, "files": files}
     part["sizes"] = sizes
     part["budget"] = check_budget(sizes, arch)
@@ -1158,7 +1189,7 @@ def build(a):
         if s:
             keychain = Keychain(s, work)
         sheet = {"app": NAME, "version": a.version, "flavor": a.flavor, "mode": a.mode, "sign": a.sign,
-                 "bundle_id": IDS[a.flavor], "electron": version, **chromium_of(staged, version),
+                 "bundle_id": bundle_of(a.flavor, bool(a.only_hub)), "electron": version, **chromium_of(staged, version),
                  "commit": commit(), "built_at": datetime.datetime.now(datetime.timezone.utc).strftime(
                      "%Y-%m-%dT%H:%M:%SZ"), "team": s and s["team"],
                  "entitlements": want["entitlements"] if a.sign == "developer-id" else {},
@@ -1169,7 +1200,7 @@ def build(a):
         for arch in a.arch:
             sheet["builds"][platform_of(arch)] = build_one(a, arch, staged, want, s, keychain, work)
         if not a.assemble_only:
-            with open(os.path.join(a.out, sheet_name(a.version, a.flavor)), "w") as f:
+            with open(os.path.join(a.out, sheet_name(a.version, a.flavor, bool(a.only_hub))), "w") as f:
                 json.dump(sheet, f, ensure_ascii=False, indent=1)
         return sheet
     finally:
@@ -1259,7 +1290,7 @@ def main(argv=None):
                 line += f"; {part[k]['name']} {part[k]['size'] / 1e6:.1f} MB"
         print(line + (f"; signed {sheet['sign']}" if part.get("signed") else "; unsigned (assembled only)"))
     if not a.assemble_only:
-        print(f"sheet: {os.path.join(a.out, sheet_name(a.version, a.flavor))}")
+        print(f"sheet: {os.path.join(a.out, sheet_name(a.version, a.flavor, bool(a.only_hub)))}")
     return 0
 
 

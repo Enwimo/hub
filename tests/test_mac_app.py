@@ -194,6 +194,14 @@ class Desktop(unittest.TestCase):
             # nor does the line's own write of the agent name the app
             self.assertEqual(app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
                              ["AssociatedBundleIdentifiers"], ["com.hub-core"])
+        # an app that went in when it paired (a Developer ID app, replaced since by an ad hoc build) comes out
+        self.teams = {self.app: "ABCDE12345", self.launcher: "ABCDE12345"}
+        self.assertEqual(app.associate(self.state, home=self.home), "written")
+        self.teams = {self.app: None, self.launcher: "ABCDE12345"}
+        self.assertEqual(app.associate(self.state, home=self.home), "written")
+        with open(path, "rb") as f:
+            self.assertEqual(plistlib.load(f)["AssociatedBundleIdentifiers"], ["com.hub-core"])
+        self.assertEqual(app.associate(self.state, home=self.home), "unpaired")
 
     def test_associate_leaves_another_hubs_agent_and_a_missing_one_alone(self):
         self.assertEqual(app.associate(self.state, home=self.home), "none")

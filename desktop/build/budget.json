@@ -1,5 +1,5 @@
 {
- "_": "The size budget of a release, in bytes (tools/package/desktop.py): a file over it stops the release. Measured build plus 15%, rounded up to a megabyte; the .dmg never over the acceptance limit of 800 MB (spec §10.1). app — the .dmg's app with its seed, app_lean — the update's. Measured 2026-12-03, Electron 45.6.0, the seed of v1.13.0 with Claude Code 2.1.332 and Chrome 155: arm64 app 1042.1 MB, lean 264.8 MB, zip 120.6 MB, dmg 708.9 MB; x64 app 1080.4 MB, lean 271.2 MB, zip 126.9 MB, dmg 743.7 MB.",
- "mac-arm64": {"app": 1199000000, "app_lean": 305000000, "zip": 139000000, "dmg": 800000000},
- "mac-x64": {"app": 1243000000, "app_lean": 312000000, "zip": 146000000, "dmg": 800000000}
+ "_": "The size budget of a release, in bytes (tools/package/desktop.py): a file over it stops the release. Measured build plus 15%, rounded up to a megabyte; the .dmg never over the acceptance limit of 800 MB (spec §10.1). app and dmg — the self-contained .dmg's (with its seed); app_lean, zip — the update's; dmg_lean — a .dmg without a seed (a stand's). Measured 2026-12-03, Electron 45.6.0, the seed of v1.13.0 with Claude Code 2.1.332 and Chrome 155: arm64 app 1042.1 MB, lean 264.8 MB, zip 120.6 MB, dmg 708.9 MB, lean dmg 129.7 MB; x64 app 1080.4 MB, lean 271.2 MB, zip 126.9 MB, dmg 743.7 MB, lean dmg 137.3 MB.",
+ "mac-arm64": {"app": 1199000000, "app_lean": 305000000, "zip": 139000000, "dmg": 800000000, "dmg_lean": 150000000},
+ "mac-x64": {"app": 1243000000, "app_lean": 312000000, "zip": 146000000, "dmg": 800000000, "dmg_lean": 158000000}
 }

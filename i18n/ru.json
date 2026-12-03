@@ -37,6 +37,8 @@
  "agent_file.profile": "## Профиль",
  "agent_file.title": "# Агент {name}: {about}",
  "app.about.hub": "Хаб {version}",
+ "app.check.none": "Эта проверочная сборка ищет только хаб {names}, а на этом Mac его нет. Поставьте его экземпляром (install.sh --instance) и откройте приложение снова.",
+ "app.check.none_title": "Нет хаба для проверочной сборки",
  "app.cmd.cancel": "Отмена",
  "app.cmd.failed": "Не получилось выполнить команду для хаба {name}",
  "app.cmd.no_command": "Команда {name} не найдена в ~/.local/bin.",

@@ -194,7 +194,7 @@ class Pieces(unittest.TestCase):
         with open(self.m.BUDGET) as f:
             budget = json.load(f)
         for plat in ("mac-arm64", "mac-x64"):
-            self.assertEqual(set(budget[plat]), {"app", "app_lean", "zip", "dmg"})
+            self.assertEqual(set(budget[plat]), {"app", "app_lean", "zip", "dmg", "dmg_lean"})
             self.assertLessEqual(budget[plat]["dmg"], 800 * 10 ** 6)   # the acceptance limit (spec §10.1)
             self.assertTrue(all(isinstance(v, int) and v > 10 ** 7 for v in budget[plat].values()))
         over = budget["mac-arm64"]["dmg"] + 1
@@ -237,9 +237,10 @@ class Pieces(unittest.TestCase):
 
 
 def factory_out(root, tag="v1.13.0", archs=("arm64", "x64")):
-    """A factory's output folder as tools/package/factory.py leaves it: release.json, each platform's environment and
-    its sheet (small stand-in bytes)."""
+    """A factory's output folder as tools/package/factory.py leaves it: release.json, each platform's environment (a
+    tar.gz whose code-seed names the release's CLAUDE_TESTED 2.1.300 and its Chrome pin) and its sheet."""
     import hashlib
+    import tarfile
     out = os.path.join(root, "factory")
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "release.json"), "w") as f:
@@ -247,8 +248,14 @@ def factory_out(root, tag="v1.13.0", archs=("arm64", "x64")):
     for arch in archs:
         plat = f"mac-{arch}"
         name = f"agents-hub-{tag}-{plat}.tar.gz"
-        data = f"environment of {plat}".encode()
-        put(os.path.join(out, name), data)
+        top = os.path.join(root, f"env-{plat}", f"agents-hub-{tag}-{plat}")
+        put(os.path.join(top, "code-seed", "core", "version.py"), b'CLAUDE_TESTED = "2.1.300"\n')
+        put(os.path.join(top, "code-seed", "tools", "package", "versions.json"),
+            json.dumps({"chrome": {"version": "154.0.1 (Chrome for Testing)", "files": {}}}).encode())
+        with tarfile.open(os.path.join(out, name), "w:gz") as tar:
+            tar.add(top, arcname=os.path.basename(top))
+        with open(os.path.join(out, name), "rb") as f:
+            data = f.read()
         with open(os.path.join(out, f"agents-hub-{tag}-{plat}.json"), "w") as f:
             json.dump({"platform": plat, "tag": tag, "runtime": 2,
                        "archive": {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}}, f)
@@ -266,14 +273,15 @@ class Seed(unittest.TestCase):
         self.src = factory_out(self.root)
         claude = put(os.path.join(self.root, "cache", "claude-bin"), THIN + b"claude")
         chrome = put(os.path.join(self.root, "cache", "chrome-mac-arm64.zip"), b"chrome zip")
-        import hashlib
         sha = self.m.fetch.sha256
+        self.asked = []      # which Claude Code and which Chrome the seed asked for: the release's own
         for name, value in (
-                ("seed_claude", lambda arch, cache: (claude, b'{"version": "2.1.332"}', b"sig", {
-                    "version": "2.1.332", "platform": f"darwin-{arch}", "name": "claude",
+                ("seed_claude", lambda arch, cache, ver: self.asked.append(ver) or (claude, b'{}', b"sig", {
+                    "version": ver, "platform": f"darwin-{arch}", "name": "claude",
                     "size": os.path.getsize(claude), "sha256": sha(claude)})),
-                ("seed_chrome", lambda arch, cache: (chrome, {"version": "155", "name": "chrome-mac-arm64.zip",
-                                                              "size": os.path.getsize(chrome), "sha256": sha(chrome)}))):
+                ("seed_chrome", lambda arch, cache, item: self.asked.append(item["version"]) or (chrome, {
+                    "version": "154.0.1", "name": "chrome-mac-arm64.zip", "size": os.path.getsize(chrome),
+                    "sha256": sha(chrome)}))):
             p = mock.patch.object(self.m, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -282,6 +290,8 @@ class Seed(unittest.TestCase):
         folder, doc = self.m.make_seed(os.path.join(self.root, "work"), self.src, "v1.13.0", "team", "arm64",
                                        os.path.join(self.root, "cache"))
         self.assertEqual((doc["release"], doc["platform"], doc["environment"]["runtime"]), ("v1.13.0", "mac-arm64", 2))
+        # the release's pins (its code-seed), not the checkout's: Claude Code 2.1.300, Chrome 154
+        self.assertEqual(self.asked, ["2.1.300", "154.0.1 (Chrome for Testing)"])
         self.assertEqual(sorted(os.listdir(folder)), ["agents-hub-v1.13.0-mac-arm64.tar.gz", "chrome-mac-arm64.zip",
                                                       "claude", "environment.json", "seed.json"])
         self.assertEqual(sorted(os.listdir(os.path.join(folder, "claude"))), ["claude", "manifest.json", "manifest.json.sig"])
@@ -312,7 +322,7 @@ class Seed(unittest.TestCase):
         with mock.patch.object(dl, "small", return_value=(200, b'{"version": "2.1.332", "platforms": {}}')), \
                 mock.patch.object(pgpsig, "verify", side_effect=pgpsig.Invalid("bad signature")):
             with self.assertRaises(m.Refused) as e:
-                m.seed_claude("arm64", os.path.join(self.root, "c"))
+                m.seed_claude("arm64", os.path.join(self.root, "c"), "2.1.332")
         self.assertIn("signature", str(e.exception))
 
 
@@ -528,16 +538,24 @@ class DeveloperID(unittest.TestCase):
         os.makedirs(work)
         apps = os.path.join(self.root, "apps")
 
-        def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None):
+        def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, check=False):
             self.scripts.append(script)
-            return fake_app(os.path.join(apps, arch), version, flavor)
+            app_ = fake_app(os.path.join(apps, arch), version, flavor)
+            if check:   # a check build is its own app: its identifier says so
+                path = os.path.join(app_, "Contents", "Info.plist")
+                with open(path, "rb") as f:
+                    info = plistlib.load(f)
+                info["CFBundleIdentifier"] = self.m.bundle_of(flavor, True)
+                with open(path, "wb") as f:
+                    plistlib.dump(info, f)
+            return app_
         self.scripts = []
         self.seed_src = factory_out(self.root)
         cl, ch = put(os.path.join(self.root, "c", "claude"), THIN), put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
         entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
-        self.fake_claude = lambda arch, cache: (cl, b"{}", b"s", entry(cl, version="2.1.332", platform=f"darwin-{arch}",
+        self.fake_claude = lambda arch, cache, ver: (cl, b"{}", b"s", entry(cl, version=ver, platform=f"darwin-{arch}",
                                                                         name="claude"))
-        self.fake_chrome = lambda arch, cache: (ch, entry(ch, version="155", name="chrome.zip"))
+        self.fake_chrome = lambda arch, cache, item: (ch, entry(ch, version="155", name="chrome.zip"))
         self.key = put(os.path.join(self.root, "build.key"), b"a-build-key\n")
         os.chmod(self.key, 0o600)
 
@@ -663,9 +681,9 @@ class DeveloperID(unittest.TestCase):
         claude = put(os.path.join(self.root, "c", "claude"), THIN)
         chrome = put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
         entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
-        with mock.patch.object(self.m, "seed_claude", lambda arch, cache: (claude, b"{}", b"s", entry(
+        with mock.patch.object(self.m, "seed_claude", lambda arch, cache, ver: (claude, b"{}", b"s", entry(
                 claude, version="2.1.332", platform="darwin-arm64", name="claude"))), \
-                mock.patch.object(self.m, "seed_chrome", lambda arch, cache: (chrome, entry(chrome, version="155",
+                mock.patch.object(self.m, "seed_chrome", lambda arch, cache, item: (chrome, entry(chrome, version="155",
                                                                                            name="chrome.zip"))):
             code, text, st = self.run_build("--arch", "arm64", "--seed-from", src)
         self.assertEqual(code, 0, text)
@@ -691,8 +709,12 @@ class DeveloperID(unittest.TestCase):
             code = self.m.main(["--out", self.out, "--version", "1.0.0", "--arch", "arm64", "--only-hub", "hubapp",
                                 "--keep-work"])
         self.assertEqual(code, 0, out.getvalue())
-        with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
-            self.assertEqual(json.load(f)["only"], ["hubapp"])
+        # its own app and its own names: it never passes for a release's files
+        with open(os.path.join(self.out, "desktop-1.0.0-check.json")) as f:
+            sheet = json.load(f)
+        self.assertEqual((sheet["only"], sheet["bundle_id"]), (["hubapp"], "com.icons8.hub.desktop.check"))
+        self.assertEqual(sorted(n for n in os.listdir(self.out) if n.startswith("Hub-")),
+                         ["Hub-1.0.0-check-mac-arm64.dmg", "Hub-1.0.0-check-mac-arm64.zip"])
 
     def test_a_developer_id_build_without_its_seed_is_refused_before_building(self):
         out = io.StringIO()

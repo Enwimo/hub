@@ -299,8 +299,9 @@ def associate(state, label=LABEL, home=None):
     if not isinstance(owner, str) or os.path.realpath(owner) != os.path.realpath(state):
         return "foreign"
     own = launcher_id(agent)
-    if desktop_app(state) and not paired(launcher_bundle(agent), state):
-        return "unpaired"   # an app of another Team ID, or an ad hoc pair: the service's file is never touched for it
+    unpaired = bool(desktop_app(state)) and not paired(launcher_bundle(agent), state)
+    # an app of another Team ID, or an ad hoc pair, never goes in; one that went in earlier (another app since, or one
+    # re-signed) comes out — the launcher's own entry stays
     ids = with_desktop([own] if own else [], state, launcher_bundle(agent))
     new = dict(agent)
     if ids:
@@ -308,7 +309,7 @@ def associate(state, label=LABEL, home=None):
     else:
         new.pop("AssociatedBundleIdentifiers", None)
     if new == agent:
-        return "same"
+        return "unpaired" if unpaired else "same"
     with open(path + ".part", "wb") as f:
         plistlib.dump(new, f)
     os.replace(path + ".part", path)

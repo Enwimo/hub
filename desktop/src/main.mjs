@@ -40,6 +40,12 @@ const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0
 const E2E_KNOBS = !app.isPackaged || platforms.buildMode(ROOT) === "e2e";
 // a check build (desktop.py --only-hub): the hubs it may see, by name; null — all of this machine's
 const ONLY = app.isPackaged ? platforms.buildOnly(ROOT) : null;
+// a check build is another app (its own identifier, tools/package/desktop.py): its data, log and single-instance lock
+// apart too — a person's own Hub on that machine keeps its windows, settings and lock, and nothing of it is trashed
+if (ONLY && !process.env.HUB_DESKTOP_USER_DATA) {
+  app.setPath("userData", path.join(app.getPath("appData"), "Hub Check"));
+  app.setAppLogsPath(path.join(app.getPath("userData"), "logs"));
+}
 if (!E2E_KNOBS) for (const k of ["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"]) delete process.env[k];
 
 // a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
@@ -213,7 +219,7 @@ class Hub {
     if (platform.traits.services && this.entry.name === hubs.MAIN && !this.entry.guess) {
       const found = hubs.mainHub();
       this.entry = { ...this.entry, service: found?.service ?? null };
-      if (!this.entry.service && fs.existsSync(this.entry.state)) return "missing";
+      if (!this.entry.service && hubs.hubIn(this.entry.state)) return "missing";   // a bare folder is no hub to repair
     }
     return now - this.downSince >= STUCK_MS ? "stuck" : "down";
   }
@@ -722,8 +728,15 @@ function linkIn(argv) {
 function openAll({ quiet = false } = {}) {
   const found = present();
   if (!found.length) log("no hub on this machine");
+  if (!found.length && !mainAllowed()) {   // a check build installs no hub: its own is put in place by hand
+    if (!quiet) {
+      dialog.showMessageBox({ type: "info", buttons: [tr("app.update.ok")], message: tr("app.check.none_title"),
+        detail: tr("app.check.none", { names: ONLY.join(", ") }) });
+    }
+    return;
+  }
   if (!found.length && platform.traits.install) {
-    if (quiet || !mainAllowed()) return;   // a check build installs no main hub: its own is put in place by hand
+    if (quiet) return;
     if (setup.busy() || setup.course.status === "failed") appui.openSetup(setup);
     else if (removed || forgotten.read().length) setup.idle();
     else setup.start("install");
