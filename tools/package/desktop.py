@@ -30,6 +30,12 @@ the build stops and says why:
 In <out>: Hub-<version>[-open]-mac-<arch>.zip and .dmg, and desktop-<version>[-open].json — the sheet: Electron,
 Chromium and Node, sizes and sha256, the fuses, the entitlements, the signature, the notarization's ids.
 
+The app carries the line's own install.sh of this release (Contents/Resources/install/; the setup screen runs it) and
+the core's files its screens show (desktop/src/ui.mjs CORE_FILES, inside app.asar). The team's install.sh gets the
+delivery server and the build key written in (--deliver-url, --deliver-key: a 0600 file), the open one its pages
+(--pages); without them the script stays unbound — it says it names no server — and such an app goes only to a stand:
+a Developer ID build is refused without them.
+
 The signing settings (--signing, ~/.config/hub-core/sign-mac.json by default; never in a repository):
   {"identity": "Developer ID Application: <name> (<TEAM>)", "team": "<TEAM>",
    "p12": "<file>", "p12_password_file": "<file, 0600>",   the certificate with its key, imported into a keychain of
@@ -301,7 +307,63 @@ def texts(lang_dir=os.path.join(REPO, "i18n")):
     return out
 
 
-def stage(work, version, npm=True):
+def core_files(staged):
+    """{name beside the screens: the core's file} of desktop/src/ui.mjs CORE_FILES (read from the source: one list)."""
+    with open(os.path.join(staged, "src", "ui.mjs"), encoding="utf-8") as f:
+        m = re.search(r"CORE_FILES\s*=\s*Object\.freeze\((\{[^}]*\})\)", f.read())
+    if not m:
+        raise Refused("desktop/src/ui.mjs names no CORE_FILES")
+    files = json.loads(m.group(1))
+    for name, rel in files.items():
+        if "/" in name or not os.path.isfile(os.path.join(REPO, rel)):
+            raise Refused(f"CORE_FILES {name}: {rel} is not a file of the core")
+    return files
+
+
+INSTALL_URL, INSTALL_KEY = b"@@HUB_DELIVER_URL@@", b"@@HUB_DELIVER_KEY@@"
+SCRIPT_TEXT = re.compile(rb"[\t\r\n\x20-\x7e]+")
+
+
+def install_script(flavor, deliver_url=None, deliver_key=None, pages=None):
+    """The line's own install.sh of this release (deploy/oneline/install.sh) as the app carries it: the team's with the
+    delivery server and the build key written in (upload.py script and the server do the same), the open one with its
+    pages and the open flavor (tools/package/pages.py). (bytes, bound): unbound — the marks stay and the script itself
+    says it names no server; such an app only goes to a stand."""
+    with open(os.path.join(REPO, "deploy", "oneline", "install.sh"), "rb") as f:
+        data = f.read().replace(b"\r\n", b"\n")
+    bound = False
+    if flavor == "open" and pages:
+        import pages as pages_mod
+        data, bound = pages_mod.open_script("install.sh", data, pages.rstrip("/")), True
+    elif flavor == "team" and deliver_url and deliver_key:
+        if data.count(INSTALL_URL) != 1 or data.count(INSTALL_KEY) != 1:
+            raise Refused("deploy/oneline/install.sh: not one server mark and one key mark")
+        data, bound = data.replace(INSTALL_URL, deliver_url.rstrip("/").encode("ascii")) \
+            .replace(INSTALL_KEY, deliver_key.encode("ascii")), True
+    if not SCRIPT_TEXT.fullmatch(data):
+        raise Refused("install.sh: not printable ASCII")
+    return data, bound
+
+
+def deliver_of(a):
+    """(url, key) of --deliver-url and --deliver-key (a 0600 file), or (None, None); Stop on a wrong one."""
+    if not a.deliver_url and not a.deliver_key:
+        return None, None
+    if not (a.deliver_url and a.deliver_key):
+        raise Stop("--deliver-url and --deliver-key go together")
+    if not re.fullmatch(r"https://[A-Za-z0-9.:\-]+/?|http://(127\.0\.0\.1|localhost)(:\d+)?/?", a.deliver_url):
+        raise Stop(f"--deliver-url {a.deliver_url}: https:// and a host (http only on this machine: a stand)")
+    import deliver_send
+    try:
+        key = deliver_send.read_key(a.deliver_key)
+    except deliver_send.Stop as e:
+        raise Stop(str(e)) from None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key):
+        raise Stop(f"{a.deliver_key}: not a build key")
+    return a.deliver_url.rstrip("/"), key
+
+
+def stage(work, version, npm=True, mode="release"):
     """desktop/ as the build takes it: its package files, src/ and build/, the version written in, the app.* texts."""
     dst = os.path.join(work, "stage")
     shutil.rmtree(dst, ignore_errors=True)
@@ -314,6 +376,7 @@ def stage(work, version, npm=True):
     with open(os.path.join(dst, "package.json")) as f:
         pkg = json.load(f)
     pkg["version"] = version          # app.getVersion() reads it
+    pkg["hubBuild"] = {"mode": mode}  # src/platform/index.mjs buildMode: only an e2e build takes the e2e's platform
     with open(os.path.join(dst, "package.json"), "w") as f:
         json.dump(pkg, f, indent=2)
         f.write("\n")
@@ -321,6 +384,12 @@ def stage(work, version, npm=True):
     for lang, own in texts().items():
         with open(os.path.join(dst, "i18n", f"{lang}.json"), "w", encoding="utf-8") as f:
             json.dump(own, f, ensure_ascii=False, indent=1, sort_keys=True)
+    # the core's files the app's screens show (desktop/src/ui.mjs CORE_FILES): a checkout reads them beside desktop/,
+    # the app.asar has no core — a copy beside the screens
+    for name, rel in core_files(dst).items():
+        target = os.path.join(dst, "src", "ui", name)
+        if not os.path.exists(target):
+            shutil.copy2(os.path.join(REPO, rel), target)
     if npm:
         npm_path = shutil.which("npm")
         if not npm_path:
@@ -341,14 +410,15 @@ def electron_of(staged):
         return got, json.load(f)
 
 
-def electron_zip(staged, arch, cache, opener=urllib.request.urlopen):
-    """The folder holding electron-v<V>-darwin-<arch>.zip, checked by its sha256 (the locked package's checksums)."""
+def electron_zip(staged, arch, cache, opener=urllib.request.urlopen, os_name="darwin"):
+    """The folder holding electron-v<V>-<os>-<arch>.zip, checked by its sha256 (the locked package's checksums).
+    os_name: darwin for the app; linux only for the test that runs the e2e on a packaged app."""
     version, sums = electron_of(staged)
-    name = f"electron-v{version}-darwin-{arch}.zip"
+    name = f"electron-v{version}-{os_name}-{arch}.zip"
     digest = sums.get(name)
     if not digest or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise Refused(f"the electron package names no sum for {name}")
-    folder = os.path.join(cache, "electron", version, arch)
+    folder = os.path.join(cache, "electron", version, arch if os_name == "darwin" else f"{os_name}-{arch}")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name)
     if os.path.exists(path) and fetch.sha256(path) == digest:
@@ -389,17 +459,24 @@ def plan(staged, flavor, mode):
     return node_json(staged, "plan", f"{flavor}:{mode}")
 
 
-def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None):
-    """Hub.app (unsigned, fuses flipped) by package.mjs; its path."""
+def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, os_name="darwin"):
+    """Hub.app (unsigned, fuses flipped) by package.mjs, with install/install.sh (script: its bytes, install_script)
+    among its resources; its path. os_name linux: the same app for Linux, only for the e2e of a packaged app."""
     microphone = texts()["en"][MIC]
-    job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version,
-           "bundleId": IDS[flavor],
+    extra = os.path.join(os.path.dirname(staged), f"extra-{os_name}-{arch}")
+    shutil.rmtree(extra, ignore_errors=True)
+    os.makedirs(os.path.join(extra, "install"))
+    with open(os.path.join(extra, "install", "install.sh"), "wb") as f:
+        f.write(script if script is not None else install_script(flavor)[0])
+    job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version, "platform": os_name,
+           "bundleId": IDS[flavor], "extra": [os.path.join(extra, "install")],
            "flavor": flavor, "mode": mode, "zipDir": zip_dir, "icon": icon, "microphone": microphone}
-    path = os.path.join(os.path.dirname(staged), f"job-{arch}.json")
+    path = os.path.join(os.path.dirname(staged), f"job-{os_name}-{arch}.json")
     with open(path, "w") as f:
         json.dump(job, f)
     app = node_json(staged, "package", path, timeout=1800)["app"]
-    localize(app)
+    if os_name == "darwin":
+        localize(app)
     return app
 
 
@@ -527,6 +604,21 @@ def notarize(path, s, out_dir, label):
 
 def asar_header_hash(path):
     """sha256 of app.asar's header (what ElectronAsarIntegrity names): a pickle of the header's JSON text."""
+    return hashlib.sha256(asar_header(path)).hexdigest()
+
+
+def asar_has(path, rel):
+    """Is the file rel ("src/ui/logo.svg") in app.asar?"""
+    node = json.loads(asar_header(path))
+    for part in rel.split("/"):
+        node = (node.get("files") or {}).get(part) if isinstance(node, dict) else None
+        if node is None:
+            return False
+    return "files" not in node
+
+
+def asar_header(path):
+    """The JSON text of app.asar's header (the pickle @electron/asar writes)."""
     with open(path, "rb") as f:
         head = f.read(8)
         if len(head) < 8:
@@ -540,7 +632,7 @@ def asar_header_hash(path):
     if len(text) != length:
         raise Refused(f"{path}: its header is cut short")
     json.loads(text)
-    return hashlib.sha256(text).hexdigest()
+    return text
 
 
 def info_of(app):
@@ -548,7 +640,7 @@ def info_of(app):
         return plistlib.load(f)
 
 
-def check_bundle(app, want, flavor, version):
+def check_bundle(app, want, flavor, version, bound=False):
     """The checks no Mac is needed for: Info.plist, app.asar and its integrity, what the bundle must not hold.
     [problem]."""
     bad = []
@@ -574,6 +666,29 @@ def check_bundle(app, want, flavor, version):
     for extra in ("app", "default_app.asar", "app.asar.unpacked"):
         if os.path.exists(os.path.join(res, extra)):
             bad.append(f"Contents/Resources/{extra}: the code is only the checked app.asar")
+    return bad + check_carried(res, bound)
+
+
+def check_carried(res, bound):
+    """What the app's screens need beside its code (res: the resources folder): the line's install.sh of this release
+    (bound: the server or pages written in — a release; False: a stand's, its marks left), and the core's files the
+    screens show, inside app.asar. [problem]."""
+    bad = []
+    script = os.path.join(res, "install", "install.sh")
+    try:
+        with open(script, "rb") as f:
+            data = f.read()
+    except OSError:
+        return ["no Resources/install/install.sh: the setup screen would have no installer"]
+    if not SCRIPT_TEXT.fullmatch(data) or not data.startswith(b"#!"):
+        bad.append("Resources/install/install.sh is not the line's script")
+    elif bound and (INSTALL_URL in data or INSTALL_KEY in data):
+        bad.append("Resources/install/install.sh names no server: a release's script has one written in")
+    asar = os.path.join(res, "app.asar")
+    if os.path.isfile(asar):
+        for name in core_files(DESKTOP):
+            if not asar_has(asar, f"src/ui/{name}"):
+                bad.append(f"app.asar has no src/ui/{name}: the screens would show none")
     return bad
 
 
@@ -730,8 +845,8 @@ def build_one(a, arch, staged, want, s, keychain, work):
         icon = os.path.join(work, "Hub.icns")
         if not os.path.exists(icon):
             macapp._deploy_app().make_icon(os.path.join(REPO, "modules", "web", "favicon.svg"), icon)
-    app = assemble(staged, out, arch, a.version, a.flavor, a.mode, zip_dir, icon)
-    bad = check_bundle(app, want, a.flavor, a.version)
+    app = assemble(staged, out, arch, a.version, a.flavor, a.mode, zip_dir, icon, a.script)
+    bad = check_bundle(app, want, a.flavor, a.version, a.bound)
     got = fuses_of(staged, app)
     bad += check_fuses(got, want["fuses"])
     part = {"platform": platform_of(arch), "fuses": got}
@@ -787,11 +902,18 @@ def build(a):
     if sys.platform != "darwin" and not a.assemble_only:
         raise Refused("the app is signed and packed only on a Mac (codesign, ditto, hdiutil): elsewhere --assemble-only")
     s = settings(a.signing, notarize=not a.no_notarize) if a.sign == "developer-id" and not a.assemble_only else None
+    url, key = deliver_of(a)
+    if a.flavor == "team" and a.pages or a.flavor == "open" and url:
+        raise Stop("--pages is the open build's, --deliver-url the team's")
+    a.script, a.bound = install_script(a.flavor, url, key, a.pages)
+    if s and not a.bound:
+        raise Stop("a Developer ID build goes to people: its install.sh needs the delivery server and the build key "
+                   "(--deliver-url, --deliver-key)")
     os.makedirs(a.out, exist_ok=True)
     work = tempfile.mkdtemp(prefix="hub-desktop-build-")
     keychain = None
     try:
-        staged = stage(work, a.version)
+        staged = stage(work, a.version, mode=a.mode)
         want = plan(staged, a.flavor, a.mode)
         version, _ = electron_of(staged)
         if s:
@@ -801,6 +923,8 @@ def build(a):
                  "commit": commit(), "built_at": datetime.datetime.now(datetime.timezone.utc).strftime(
                      "%Y-%m-%dT%H:%M:%SZ"), "team": s and s["team"],
                  "entitlements": want["entitlements"] if a.sign == "developer-id" else {},
+                 "install": {"bound": a.bound, **({"server": url} if url else {}),
+                             **({"pages": a.pages.rstrip("/")} if a.pages else {})},
                  "builds": {}}
         for arch in a.arch:
             sheet["builds"][platform_of(arch)] = build_one(a, arch, staged, want, s, keychain, work)
@@ -831,7 +955,8 @@ def check(a):
     try:
         staged = stage(work, a.version)
         want = plan(staged, a.flavor, a.mode)
-        bad = check_bundle(app, want, a.flavor, a.version) + check_fuses(fuses_of(staged, app), want["fuses"])
+        bad = check_bundle(app, want, a.flavor, a.version, a.sign == "developer-id") + \
+            check_fuses(fuses_of(staged, app), want["fuses"])
         if sys.platform == "darwin":
             bad += check_signature(app, a.sign, want["entitlements"], want["reasons"], s and s["team"])
             if a.sign == "developer-id":
@@ -855,6 +980,9 @@ def main(argv=None):
         ap.add_argument("--no-notarize", action="store_true")
         ap.add_argument("--assemble-only", action="store_true")
         ap.add_argument("--keep-work", action="store_true")
+        ap.add_argument("--deliver-url", help="the team's delivery server, written into the app's install.sh")
+        ap.add_argument("--deliver-key", help="a 0600 file with the build key, written in beside it")
+        ap.add_argument("--pages", help="the open build's pages, written into its install.sh")
     ap.add_argument("--flavor", choices=("team", "open"), default="team")
     ap.add_argument("--mode", choices=("release", "e2e"), default="release")
     ap.add_argument("--sign", choices=("adhoc", "developer-id"), default="adhoc")

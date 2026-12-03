@@ -15,7 +15,13 @@ import { _electron as electron } from "playwright";
 import { FakeHub, freePort } from "./fakehub.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const EXE = path.join(ROOT, "node_modules", "electron", "dist",
+// HUB_DESKTOP_E2E_EXE: the program of a built app (its e2e build, tests/test_package_desktop.py) — the same screens from
+// its app.asar and its own install/install.sh; else Electron of node_modules runs this checkout
+const PACKAGED = process.env.HUB_DESKTOP_E2E_EXE || "";
+// a test that steers the app by a knob only a checkout takes (a built app never reads them; a Linux build is no .app):
+// skipped on a built one, with the knob named
+const checkoutOnly = (knob) => (PACKAGED ? `a checkout's knob, a built app ignores it: ${knob}` : false);
+const EXE = PACKAGED || path.join(ROOT, "node_modules", "electron", "dist",
   process.platform === "darwin" ? "Electron.app/Contents/MacOS/Electron" : "electron");
 const OS_SANDBOX_OFF = process.platform === "linux" ? ["--no-sandbox"] : [];
 const DELIVER = path.join(ROOT, "..", "deliver", "server.py");
@@ -38,7 +44,8 @@ function env(h, extra = {}) {
 }
 
 async function launch(h, extra) {
-  return electron.launch({ executablePath: EXE, args: [ROOT, ...OS_SANDBOX_OFF], env: env(h, extra), timeout: 30000 });
+  return electron.launch({ executablePath: EXE, args: [...(PACKAGED ? [] : [ROOT]), ...OS_SANDBOX_OFF],
+    env: env(h, extra), timeout: 30000 });
 }
 
 async function until(fn, ms = 15000) {
@@ -138,7 +145,8 @@ test("no hub on the machine: the install screen runs the line's script, shows it
   assert.ok(await until(async () => !app.windows().some((w) => w.url().startsWith("hubapp://setup"))), "the install screen stays");
   const [run] = runs(hub);
   assert.ok(run.argv.includes("--no-open") && run.argv.includes("--yes"), run.argv.join(" "));
-  assert.equal(run.app, ROOT);   // a checkout names its own folder: no bundle, nothing linked
+  // a checkout names its own folder, a built app its own: no bundle (not a Mac), nothing linked
+  assert.equal(run.app, PACKAGED ? path.dirname(PACKAGED) : ROOT);
   assert.equal(fs.existsSync(path.join(hub.state, "desktop.json")), false);
 });
 
@@ -181,7 +189,7 @@ test("a main hub's folder with no service: Repair runs the same install for that
   assert.equal(runs(hub)[0].state, null);   // the default folder: no HUB_STATE_DIR of anyone's
 });
 
-test("a hub whose service does not bring it up: after the wait, its log and Start the hub (`hub on`)", async () => {
+test("a hub whose service does not bring it up: after the wait, its log and Start the hub (`hub on`)", { skip: checkoutOnly("HUB_DESKTOP_STUCK_MS") }, async () => {
   hub = await new FakeHub().start();   // the registry's "maps"
   hub.close();                          // and nobody answers on its ports
   const bin = path.join(hub.home, ".local", "bin");
@@ -204,7 +212,7 @@ function fakeBundle(home, id = "com.icons8.hub.desktop") {
   return bundle;
 }
 
-test("a hub that proves itself is linked to the app: desktop.json once, and the service's file through --associate", async () => {
+test("a hub that proves itself is linked to the app: desktop.json once, and the service's file through --associate", { skip: checkoutOnly("HUB_DESKTOP_APP_PATH") }, async () => {
   hub = await new FakeHub().start();
   const bundle = fakeBundle(hub.home);
   app = await launch(hub, { HUB_DESKTOP_APP_PATH: bundle });
@@ -220,7 +228,7 @@ test("a hub that proves itself is linked to the app: desktop.json once, and the 
   assert.deepEqual(runs(hub), []);   // nothing installed
 });
 
-test("Remove the hub…: the sheets, `hub uninstall --yes`, the app lets go of it; other hubs stay", async () => {
+test("Remove the hub…: the sheets, `hub uninstall --yes`, the app lets go of it; other hubs stay", { skip: checkoutOnly("HUB_DESKTOP_APP_PATH") }, async () => {
   hub = await new FakeHub().start();
   const other = await new FakeHub().start();   // a second hub of the same machine: "notes" in this home's registry
   fs.writeFileSync(path.join(hub.home, ".config", "agents-hub", "hubs", "notes.json"), JSON.stringify({
@@ -284,7 +292,7 @@ test("Remove the main hub, its data kept: it does not come back as a repair; ins
   assert.equal(runs(hub).length, 1);
 });
 
-test("Remove the last hub with its data: the second sheet, `--purge`, then the app offers the Trash and quits", async () => {
+test("Remove the last hub with its data: the second sheet, `--purge`, then the app offers the Trash and quits", { skip: checkoutOnly("HUB_DESKTOP_APP_PATH") }, async () => {
   hub = await new FakeHub().start();
   const bin = path.join(hub.home, ".local", "bin");
   fs.mkdirSync(bin, { recursive: true });

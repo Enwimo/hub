@@ -104,6 +104,18 @@ test("platform files: the Mac's own, the others empty; the Mac's file is asked f
   for (const n of platforms.NAMES) assert.ok(fs.existsSync(path.join(UI, "..", "platform", `${n}.mjs`)), n);
 });
 
+test("the build's mode, as the build wrote it: only an e2e build lets its e2e ask for the Mac's file", () => {
+  const read = (doc) => () => JSON.stringify(doc);
+  assert.equal(platforms.buildMode("/x", read({ hubBuild: { mode: "e2e" } })), "e2e");
+  assert.equal(platforms.buildMode("/x", read({ hubBuild: { mode: "release" } })), "release");
+  assert.equal(platforms.buildMode("/x", read({ hubBuild: { mode: "debug" } })), null);
+  assert.equal(platforms.buildMode("/x", read({ name: "hub-desktop" })), null);     // a checkout
+  assert.equal(platforms.buildMode("/x", () => { throw new Error("no file"); }), null);
+  // main.mjs: a built app takes the e2e's platform only when its build is an e2e one
+  const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
+  assert.match(main, /platforms\.choose\(process\.platform, process\.env,\s*app\.isPackaged && platforms\.buildMode\(ROOT\) !== "e2e"\)/);
+});
+
 test("policy.ownPageOk: the hub's own page in the browser, and only that", () => {
   const entry = { web: "http://127.0.0.1:8787", files: "http://127.0.0.1:8788" };
   assert.equal(policy.ownPageOk("http://127.0.0.1:8787/", entry), true);

@@ -94,7 +94,8 @@ const windows = {
 };
 
 // what is of one OS only (spec §14): darwin.mjs has the Mac's menus, Dock, menu bar icon; the others are empty for now
-const platform = { darwin, win32, linux }[platforms.choose(process.platform, process.env, app.isPackaged)];
+const platform = { darwin, win32, linux }[platforms.choose(process.platform, process.env,
+  app.isPackaged && platforms.buildMode(ROOT) !== "e2e")];
 let native = null;       // the running platform file (platform.install), or null
 let appSettings = null;  // the app's own settings in effect (appsettings.mjs)
 let appui = null;        // the settings window and the find bar (appui.mjs)

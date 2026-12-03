@@ -20,8 +20,9 @@ export const MIN_MACOS = "13.5";
 // what the app never carries: its tests, its build, the stand-in hubs of e2e, the docs
 export const IGNORE = [/^\/test(\/|$)/, /^\/e2e(\/|$)/, /^\/build(\/|$)/, /^\/README\.md$/, /^\/\.[^/]*$/];
 
+// the app's program: Hub.app/Contents/MacOS/Hub, or <folder>/Hub of a Linux build (only for the e2e of a packaged app)
 function binary(app) {
-  return path.join(app, "Contents", "MacOS", NAME);
+  return app.endsWith(".app") ? path.join(app, "Contents", "MacOS", NAME) : path.join(app, NAME);
 }
 
 // the fuses of an app as {name: true|false|"default"}: the wire's state by its option's name
@@ -74,7 +75,8 @@ export async function build(job) {
     out: job.out,
     name: NAME,
     executableName: NAME,
-    platform: "darwin",
+    platform: job.platform || "darwin",
+    extraResource: job.extra || [],       // install/install.sh of this release: Contents/Resources/install/
     arch: job.arch,
     electronVersion: electron.version,
     electronZipDir: job.zipDir,          // the zip desktop.py fetched and checked; packager downloads nothing
@@ -97,7 +99,7 @@ export async function build(job) {
     usageDescription: { Microphone: job.microphone },
     extendInfo: { LSMinimumSystemVersion: MIN_MACOS, NSHumanReadableCopyright: "Icons8" },
   });
-  const app = path.join(made, `${NAME}.app`);
+  const app = (job.platform || "darwin") === "darwin" ? path.join(made, `${NAME}.app`) : made;
   if (!fs.existsSync(binary(app))) throw new Error(`packager made no ${binary(app)}`);
   const got = await flip(app, job.flavor, job.mode);
   return { app, fuses: got, electron: electron.version };

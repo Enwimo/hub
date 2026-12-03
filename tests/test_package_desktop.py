@@ -66,8 +66,10 @@ def fake_app(root, version="1.0.0", flavor="team"):
     app = os.path.join(root, "Hub.app")
     c = os.path.join(app, "Contents")
     put(os.path.join(c, "MacOS", "Hub"), THIN)
-    data = asar({"package.json": {"size": 2, "offset": "0"}})
+    data = asar({"package.json": {"size": 2, "offset": "0"},
+                 "src": {"files": {"ui": {"files": {"logo.svg": {"size": 0, "offset": "2"}}}}}})
     put(os.path.join(c, "Resources", "app.asar"), data + b"{}")
+    put(os.path.join(c, "Resources", "install", "install.sh"), b"#!/bin/bash\nHUB_INSTALL_SERVER='https://x'\n")
     fw = os.path.join(c, "Frameworks", "Electron Framework.framework")
     put(os.path.join(fw, "Versions", "A", "Electron Framework"), THIN)
     put(os.path.join(fw, "Versions", "A", "Libraries", "libffmpeg.dylib"), THIN)
@@ -136,6 +138,31 @@ class Pieces(unittest.TestCase):
         bad = self.m.check_bundle(app, PLAN, "team", "1.0.0")
         self.assertTrue(any("ElectronAsarIntegrity" in b for b in bad), bad)
         self.assertTrue(any("default_app.asar" in b for b in bad), bad)
+
+    def test_the_app_carries_its_install_script_and_the_screens_core_files(self):
+        app = fake_app(self.root)
+        res = os.path.join(app, "Contents", "Resources")
+        self.assertEqual(self.m.check_carried(res, True), [])
+        put(os.path.join(res, "install", "install.sh"), b"#!/bin/bash\nHUB_INSTALL_SERVER='@@HUB_DELIVER_URL@@'\n")
+        self.assertEqual(self.m.check_carried(res, False), [])          # a stand's app: the marks may stay
+        self.assertEqual(len(self.m.check_carried(res, True)), 1)       # a release's: a server written in
+        os.unlink(os.path.join(res, "install", "install.sh"))
+        self.assertIn("no installer", self.m.check_carried(res, False)[0])
+        with open(os.path.join(res, "app.asar"), "wb") as f:
+            f.write(asar({"package.json": {"size": 2, "offset": "0"}}) + b"{}")
+        put(os.path.join(res, "install", "install.sh"), b"#!/bin/bash\n")
+        self.assertEqual(self.m.check_carried(res, False), ["app.asar has no src/ui/logo.svg: the screens would show none"])
+
+    def test_the_install_script_of_each_flavor(self):
+        team, bound = self.m.install_script("team", "https://deliver.example.test/", "k-1")
+        self.assertTrue(bound)
+        self.assertIn(b"HUB_INSTALL_SERVER='https://deliver.example.test'", team)
+        self.assertEqual((self.m.install_script("team")[1], b"@@HUB_DELIVER_URL@@" in self.m.install_script("team")[0]),
+                         (False, True))
+        opened, bound = self.m.install_script("open", pages="https://example.github.io/hub")
+        self.assertTrue(bound)
+        self.assertIn(b"\nHUB_INSTALL_FLAVOR=open\n", opened)
+        self.assertIn(b"https://example.github.io/hub", opened)
 
     def test_the_scheme_and_the_microphone_reason_are_checked(self):
         app = fake_app(self.root)
@@ -420,13 +447,17 @@ class DeveloperID(unittest.TestCase):
         os.makedirs(work)
         apps = os.path.join(self.root, "apps")
 
-        def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None):
+        def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None):
+            self.scripts.append(script)
             return fake_app(os.path.join(apps, arch), version, flavor)
+        self.scripts = []
+        self.key = put(os.path.join(self.root, "build.key"), b"a-build-key\n")
+        os.chmod(self.key, 0o600)
 
         def make_dmg(app, target, cache, flavor):
             return put(target, b"dmg of " + app.encode())
 
-        for name, value in (("stage", lambda w, v, npm=True: os.path.join(w, "stage")),
+        for name, value in (("stage", lambda w, v, npm=True, mode="release": os.path.join(w, "stage")),
                             ("plan", lambda s, f, mo: PLAN), ("electron_of", lambda s: ("45.6.0", {})),
                             ("electron_zip", lambda s, a, c: c), ("assemble", assemble),
                             ("fuses_of", lambda s, a: dict(PLAN["fuses"])), ("make_dmg", make_dmg),
@@ -451,7 +482,8 @@ class DeveloperID(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = self.m.main(["--out", self.out, "--sign", "developer-id", "--signing", self.signing,
-                                "--version", "1.0.0", "--keep-work", *extra])
+                                "--version", "1.0.0", "--keep-work", "--deliver-url", "https://deliver.example.test",
+                                "--deliver-key", self.key, *extra])
         with open(self.state) as f:
             return code, out.getvalue() + err.getvalue(), json.load(f)
 
@@ -504,6 +536,25 @@ class DeveloperID(unittest.TestCase):
         self.assertTrue(any(c[:3] == ["xcrun", "notarytool", "submit"] and c[3] == dmg for c in calls))
         self.assertTrue(any(c[0] == "spctl" for c in calls))
         self.assertGreater(order.count("xcrun notarytool submit"), 3)
+
+    def test_the_apps_install_script_names_the_delivery_server_and_the_key(self):
+        code, text, _ = self.run_build("--arch", "arm64", "--no-notarize", "--no-dmg")
+        self.assertEqual(code, 0, text)
+        script = self.scripts[-1]
+        self.assertIn(b"HUB_INSTALL_SERVER='https://deliver.example.test'", script)
+        self.assertIn(b"HUB_INSTALL_KEY_IN='a-build-key'", script)
+        self.assertNotIn(b"@@HUB_DELIVER_", script)
+        with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
+            self.assertEqual(json.load(f)["install"], {"bound": True, "server": "https://deliver.example.test"})
+
+    def test_a_developer_id_build_without_its_server_is_refused_before_building(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = self.m.main(["--out", self.out, "--sign", "developer-id", "--signing", self.signing,
+                                "--version", "1.0.0"])
+        self.assertEqual(code, 2)
+        self.assertIn("--deliver-url", out.getvalue())
+        self.assertEqual(self.scripts, [])
 
     def test_a_refused_notarization_stops_the_build_with_apples_log_and_leaves_no_keychain(self):
         with mock.patch.dict(os.environ, {"FAKE_NOTARY": "Invalid"}):
@@ -628,6 +679,48 @@ class Assembled(unittest.TestCase):
         roles = {m.role(p) for p in m.sign_order(app)} - {None}
         self.assertEqual(roles, {"app", "Helper", "Helper (Renderer)", "Helper (GPU)", "Helper (Plugin)"})
         self.assertTrue(set(want["entitlements"]) <= roles)
+
+
+def linux_zip_ready():
+    m = load()
+    try:
+        with open(os.path.join(m.DESKTOP, "node_modules", "electron", "package.json")) as f:
+            version = json.load(f)["version"]
+    except (OSError, ValueError):
+        return False
+    return electron_ready() and sys.platform.startswith("linux") and shutil.which("xvfb-run") and os.path.isfile(
+        os.path.join(real_cache(), "electron", version, "linux-x64", f"electron-v{version}-linux-x64.zip"))
+
+
+@unittest.skipUnless(linux_zip_ready(), "no Electron zip for Linux in the build's cache, no Xvfb, or not Linux: the "
+                                        "first run's e2e on a built app needs them")
+class BuiltFirstRun(unittest.TestCase):
+    """The first run on a built app, not a checkout (D4's e2e, desktop/e2e/install.e2e.mjs): the setup screen runs the
+    install.sh the app carries in its resources and shows the logo from its app.asar. The same build as the Mac's (its
+    e2e mode: the inspector Playwright needs), made for Linux — a Mac's window needs a screen the bridge has not."""
+
+    def test_the_setup_screen_installs_with_the_apps_own_script(self):
+        m = load()
+        work = tempfile.mkdtemp(prefix="desktop-built-")
+        self.addCleanup(platforms.current.rmtree, work)
+        staged = m.stage(work, "1.2.3", npm=False, mode="e2e")
+
+        def link(src, dst):
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+        shutil.copytree(os.path.join(m.DESKTOP, "node_modules"), os.path.join(staged, "node_modules"), symlinks=True,
+                        copy_function=link, ignore=lambda d, names: ["dist"] if d.endswith(os.sep + "electron") else [])
+        zip_dir = m.electron_zip(staged, "x64", real_cache(), os_name="linux")
+        app = m.assemble(staged, os.path.join(work, "out"), "x64", "1.2.3", "team", "e2e", zip_dir, os_name="linux")
+        self.assertEqual(m.check_carried(os.path.join(app, "resources"), False), [])
+        import subprocess
+        r = subprocess.run(["xvfb-run", "-a", "node", "--test", "--test-concurrency=1", "e2e/install.e2e.mjs"],
+                           cwd=m.DESKTOP, env={**os.environ, "HUB_DESKTOP_E2E_EXE": os.path.join(app, "Hub")},
+                           capture_output=True, text=True, timeout=900)
+        self.assertEqual(r.returncode, 0, r.stdout[-6000:] + r.stderr[-2000:])
+        self.assertIn("# pass 4", r.stdout)
 
 
 if __name__ == "__main__":
