@@ -2994,6 +2994,7 @@ class Web:
                 marker = "<!-- plugin-styles -->\n"
                 # a page without the marker (files from before it under this server) takes them before </head>, as before
                 page = page.replace(marker, links, 1) if marker in page else page.replace("</head>", links + "</head>", 1)
+                self.script_hashes = " ".join(pagecache.inline_hashes(page))   # the desktop app's policy (send)
                 return self.send(200, page, "text/html; charset=utf-8", "no-cache", tag)
 
             def local_host(self):
@@ -3129,6 +3130,12 @@ class Web:
                     self.send_header("Vary", "Accept-Encoding")
                 if etag:
                     self.send_header("ETag", etag)
+                # the inline scripts of the page (send_page): the desktop app allows them by hash in its window's
+                # policy; a browser ignores the header. Sent with the page even when empty: "this page names its
+                # inline scripts" (an older server sends none, and the app then only reports)
+                hashes, self.script_hashes = getattr(self, "script_hashes", None), None
+                if hashes is not None:
+                    self.send_header("X-Hub-Script-Hashes", hashes)
                 once, self.cookie_once = getattr(self, "cookie_once", None), None
                 if once:
                     self.send_header("Set-Cookie", once)

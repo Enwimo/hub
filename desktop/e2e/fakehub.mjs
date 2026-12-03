@@ -91,6 +91,13 @@ export class FakeHub {
       return this.end(res, 200, "text/plain", "hello");
     }
     if (url.pathname === "/api/x") return this.end(res, 200, "application/json", '{"ok":true}');
+    if (url.pathname === "/csp-probe.html") {   // what a careless plugin might do: an inline script, a foreign one
+      // a hub of this version names its own inline scripts (none here); ?old — a page server older than that
+      if (!url.searchParams.has("old")) res.setHeader("X-Hub-Script-Hashes", "");
+      return this.end(res, 200, "text/html; charset=utf-8", `<!doctype html><title>probe</title><h1 id="h">probe</h1>
+<script>document.title = "inline ran";</script><script src="https://cdn.example.test/x.js"></script>
+<img id="ok" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`);
+    }
     return this.end(res, 200, "text/html; charset=utf-8", part === "web" ? PAGE : "<!doctype html><title>Files</title><p id=f>files</p>");
   }
 

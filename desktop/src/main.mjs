@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { AppSettings } from "./appsettings.mjs";
 import { AppUi } from "./appui.mjs";
+import * as csp from "./csp.mjs";
 import * as ctxmenu from "./ctxmenu.mjs";
 import * as hubcmd from "./hubcmd.mjs";
 import * as hubs from "./hubs.mjs";
@@ -26,6 +27,7 @@ import * as hubwindow from "./hubwindow.mjs";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
 const RETRY_MS = 2000;
 const RETRY_MAX_MS = 15000;
+const DENIED_MAX = 50;
 // a hub whose service is there and that has not answered this long is "stuck" (spec §6.1: up to 2 min, then its log and a
 // start); the app's e2e asks for less (HUB_DESKTOP_STUCK_MS), a built app never
 const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0 ? Number(process.env.HUB_DESKTOP_STUCK_MS) : 120000;
@@ -117,6 +119,7 @@ class Hub {
     this.timer = null;
     this.wait = RETRY_MS;
     this.asking = null;   // the hello on its way: one at a time
+    this.denied = new Map();   // what the window's content policy blocked: source -> the first report
     this.waiting = 0;     // the questions waiting for the owner: the page's own count, from its title "(N) name"
     this.quiet = false;   // the window is made but not shown (the app started by the login)
     this.downSince = null;   // since when nobody answers on its port (stuck after STUCK_MS)
@@ -134,6 +137,16 @@ class Hub {
       if (!this.entry.service && fs.existsSync(this.entry.state)) return "missing";
     }
     return now - this.downSince >= STUCK_MS ? "stuck" : "down";
+  }
+
+  // a violation of the window's content policy (csp.violation): logged once per source, at most DENIED_MAX sources
+  // (any script of the page can post a report: it must not fill the log or the memory)
+  blocked(v) {
+    if (!v) return;
+    const source = csp.blockedSource(v);
+    if (this.denied.has(source) || this.denied.size >= DENIED_MAX) return;
+    this.denied.set(source, v);
+    log(`blocked in ${this.entry.name}'s window: ${v.directive} ${source} (${v.source}:${v.line ?? "?"})`);
   }
 
   // a window opened before the main hub was installed: where it lives may only now be known (its agent, its folder)
@@ -639,7 +652,8 @@ function start() {
     const atLogin = !!native?.startedAtLogin();
     const urls = [...coldLinks.splice(0), linkIn(process.argv)].filter(Boolean);
     const shown = urls.map((u) => link(u)).filter(Boolean).length;   // every link: each `hub open` waits for its ack
-    if (!shown) openAll({ quiet: atLogin });
+    // started by the login with "keep the hub ready" off: no page behind a hidden window, the menu bar icon is the door
+    if (!shown && !(atLogin && !keepWarm())) openAll({ quiet: atLogin });
     if (atLogin) native.settled();   // with no window shown, the Dock has no place for the app
     else native?.offerMove();
   });
