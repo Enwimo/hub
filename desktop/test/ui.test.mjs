@@ -136,6 +136,21 @@ test("the hub the setup screen installs: the main one; a check build's one insta
   assert.match(main, /if \(!found\.length && !OWN\) \{/);   // the "no hub for this build" sheet only with nothing to install
 });
 
+test("the offer to move into Applications comes before any hub is opened or installed; a moved app stops there", () => {
+  const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
+  const ready = main.slice(main.indexOf("app.whenReady().then(async () => {"));
+  assert.ok(ready.length < main.length, "the ready handler awaits");
+  const move = ready.indexOf("if (!atLogin && await native?.offerMove()) return;");
+  assert.ok(move > 0, "the offer is awaited and a move ends the run");
+  for (const after of ["openAll(", "link(u)"]) assert.ok(ready.indexOf(after) > move, `${after} only after the offer`);
+  // the login item is never put on from the dmg's place or App Translocation's copy
+  assert.match(ready, /appSettings\.start\(\{ transient: install\.transient\(appBundle\(\)\) \}\)/);
+  const settings = fs.readFileSync(path.join(UI, "..", "appsettings.mjs"), "utf8");
+  assert.match(settings, /if \(!s\.loginDefaultApplied && !transient && this\.loginReal\(\)\)/);
+  const darwin = fs.readFileSync(path.join(UI, "..", "platform", "darwin.mjs"), "utf8");
+  assert.match(darwin, /return app\.moveToApplicationsFolder\(\{[^\n]*\}\) === true;/);
+});
+
 test("the build's mode, as the build wrote it: only an e2e build lets its e2e ask for the Mac's file", () => {
   const read = (doc) => () => JSON.stringify(doc);
   assert.equal(platforms.buildMode("/x", read({ hubBuild: { mode: "e2e" } })), "e2e");

@@ -222,10 +222,10 @@ class Native {
   }
 
   // an app that runs from a dmg or from Downloads (App Translocation) offers to move into Applications: the hub's
-  // service must not be tied to a path that disappears
+  // service must not be tied to a path that disappears. -> true when it moved (the app quits and starts again from there)
   async offerMove() {
     const store = this.ctx.settings.store;
-    if (!app.isPackaged || app.isInApplicationsFolder?.() !== false || !store.get().moveNotice) return;
+    if (!app.isPackaged || app.isInApplicationsFolder?.() !== false || !store.get().moveNotice) return false;
     const tr = (k) => this.ctx.tr(k);
     const { response, checkboxChecked } = await dialog.showMessageBox({
       type: "question",
@@ -237,11 +237,12 @@ class Native {
       checkboxLabel: tr("app.move.never"),
     });
     if (checkboxChecked) store.set({ moveNotice: false });
-    if (response !== 0) return;
+    if (response !== 0) return false;
     try {
-      app.moveToApplicationsFolder({ conflictHandler: (type) => type === "exists" });   // replace an old copy, never a running one
+      return app.moveToApplicationsFolder({ conflictHandler: (type) => type === "exists" }) === true;   // replace an old copy, never a running one
     } catch (e) {
       this.ctx.log(`move to Applications: ${e.message}`);
+      return false;
     }
   }
 

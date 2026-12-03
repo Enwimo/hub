@@ -28,6 +28,13 @@ test("the script's words after --from-app: the app's copy, and a check build's o
   assert.deepEqual(install.argsFor({ instance: "hubapp" }), ["--instance", "hubapp"]);
 });
 
+test("a place that goes away: the dmg and App Translocation's copy, never Applications or a folder of the person's", () => {
+  assert.equal(install.transient("/Volumes/Hub/Hub.app"), true);
+  assert.equal(install.transient("/private/var/folders/88/x/T/AppTranslocation/FEB09BDC-1A2B/d/Hub.app"), true);
+  for (const p of ["/Applications/Hub.app", "/Users/x/Applications/Hub.app", "/Users/x/Tools/Hub.app", "/VolumesHub.app", null, undefined, 5])
+    assert.equal(install.transient(p), false, String(p));
+});
+
 test("where the script is and which path the app names: never the development Electron", () => {
   assert.equal(install.installerPath({ packaged: true, resources: "/A/Hub.app/Contents/Resources", root: "/r", env: { HUB_DESKTOP_INSTALLER: "/x" } }),
     "/A/Hub.app/Contents/Resources/install/install.sh");   // a built app never takes it from the environment

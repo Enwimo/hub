@@ -804,7 +804,7 @@ function start() {
     // app lives on without a window (the Mac's menu bar icon: its platform file says so) it stays; elsewhere it quits
     if (!platform.traits.keepWarm) app.quit();
   });
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     nativeTheme.themeSource = "system";
     log(`start ${app.getVersion()} electron ${process.versions.electron}`);
     appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log,
@@ -830,13 +830,18 @@ function start() {
       appBundle,
       trashApp,
     });
-    if (native) appSettings.start();   // the shortcut and the login item are the Mac's for now: Windows and Linux have no quiet start or menu bar icon yet
+    // the shortcut and the login item are the Mac's for now: Windows and Linux have no quiet start or menu bar icon yet.
+    // A run from a place that goes away (the dmg, App Translocation's copy) puts no login item there
+    if (native) appSettings.start({ transient: install.transient(appBundle()) });
     const atLogin = !!native?.startedAtLogin();
+    // the offer to move into Applications comes before anything is opened or installed (spec §6): a hub installed and
+    // linked from the dmg's place would be tied to a path that is gone at the next start. Moved — the app starts again
+    // from Applications and this run ends here
+    if (!atLogin && await native?.offerMove()) return;
     const urls = [...coldLinks.splice(0), linkIn(process.argv)].filter(Boolean);
     const shown = urls.map((u) => link(u)).filter(Boolean).length;   // every link: each `hub open` waits for its ack
     // started by the login with "keep the hub ready" off: no page behind a hidden window, the menu bar icon is the door
     if (!shown && !(atLogin && !keepWarm())) openAll({ quiet: atLogin });
     if (atLogin) native.settled();   // with no window shown, the Dock has no place for the app
-    else native?.offerMove();
   });
 }

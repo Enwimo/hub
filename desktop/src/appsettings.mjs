@@ -25,9 +25,11 @@ export class AppSettings {
     return app.isPackaged || process.env.HUB_DESKTOP_LOGIN_ITEM === "1";
   }
 
-  start() {
+  // transient — the app runs from a place that goes away (install.transient): the default waits for a start from where
+  // it stays, so the login item never names the dmg or App Translocation's copy
+  start({ transient = false } = {}) {
     const s = this.store.get();
-    if (!s.loginDefaultApplied && this.loginReal()) {   // the first launch of an installed app: on, as the spec has it
+    if (!s.loginDefaultApplied && !transient && this.loginReal()) {   // the first launch of an installed app: on, as the spec has it
       this.setLogin(s.openAtLogin);
       this.store.set({ loginDefaultApplied: true });
     }

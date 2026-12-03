@@ -56,6 +56,12 @@ export function appPath({ packaged, execPath, platform = process.platform, env =
   return path.dirname(execPath);
 }
 
+// does the app run from a place that goes away: a mounted image (/Volumes/…, the dmg) or the random read-only copy macOS
+// starts a quarantined app from (App Translocation, …/AppTranslocation/<id>/d/Hub.app) — gone at the next start
+export function transient(app) {
+  return typeof app === "string" && (app.startsWith("/Volumes/") || app.includes("/AppTranslocation/"));
+}
+
 // the bundle's identifier from its Info.plist (the XML a build writes), or null
 export function bundleId(app, { read = (f) => fs.readFileSync(f, "utf8") } = {}) {
   if (!app || !app.endsWith(".app")) return null;
