@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import platforms
 
@@ -116,6 +117,10 @@ class Desktop(unittest.TestCase):
         self.home = os.path.join(self.tmp, "home")
         self.app = fake_bundle(os.path.join(self.tmp, "Applications"), "com.icons8.hub.desktop")
         self.launcher = fake_bundle(self.state, "com.hub-core", "Agents Hub")
+        self.teams = {self.app: "ABCDE12345", self.launcher: "ABCDE12345"}   # one Team ID: the pair the service carries
+        team = mock.patch.object(app, "team_of", lambda bundle: self.teams.get(bundle))
+        team.start()
+        self.addCleanup(team.stop)
 
     def write_agent(self, agent):
         path = app.agent_path(home=self.home)
@@ -135,9 +140,9 @@ class Desktop(unittest.TestCase):
             self.assertEqual(json.load(f), {"bundle_id": "com.icons8.hub.desktop", "path": self.app})
         agent = app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
         self.assertEqual(agent["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", "com.hub-core"])
-        # Python run directly: the app alone names the service
-        self.assertEqual(app.agent_plist("/py/python3", "/repo", self.state)["AssociatedBundleIdentifiers"],
-                         ["com.icons8.hub.desktop"])
+        # Python run directly: no signed launcher to pair the app with — the service names nothing
+        self.assertNotIn("AssociatedBundleIdentifiers", app.agent_plist("/py/python3", "/repo", self.state))
+        self.teams["/Applications/Agents Hub.app"] = "ABCDE12345"
         self.assertEqual(app.app_agent_plist("/state/code", self.state, "/Applications/Agents Hub.app")
                          ["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", app.APP_ID])
 
@@ -174,6 +179,21 @@ class Desktop(unittest.TestCase):
         platforms.current.rmtree(self.app)   # the app went to the Trash: the service is the launcher's again
         self.assertEqual(app.associate(self.state, home=self.home), "written")
         self.assertEqual(self.agent()["AssociatedBundleIdentifiers"], ["com.hub-core"])
+
+    def test_an_ad_hoc_pair_or_another_team_is_never_written(self):
+        # a hub of a checkout (its launcher ad hoc, no Team ID) next to the app: its service's file stays as it is
+        before = app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
+        path = self.write_agent(before)
+        app.write_desktop(self.state, self.app)
+        for teams in ({self.app: "ABCDE12345", self.launcher: None}, {self.app: "ABCDE12345", self.launcher: "ZZZZZ99999"},
+                      {self.app: None, self.launcher: None}):
+            self.teams = teams
+            self.assertEqual(app.associate(self.state, home=self.home), "unpaired", teams)
+            with open(path, "rb") as f:
+                self.assertEqual(plistlib.load(f), before)
+            # nor does the line's own write of the agent name the app
+            self.assertEqual(app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
+                             ["AssociatedBundleIdentifiers"], ["com.hub-core"])
 
     def test_associate_leaves_another_hubs_agent_and_a_missing_one_alone(self):
         self.assertEqual(app.associate(self.state, home=self.home), "none")

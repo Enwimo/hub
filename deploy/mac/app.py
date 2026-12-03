@@ -163,7 +163,7 @@ def agent_plist(python, repo, state, bundle=None, label=LABEL, env=None):
         agent["ProgramArguments"] = [executable(bundle)] + run
     # "Login Items" (macOS 13+) show the agent under the app — with its name and icon from Info.plist;
     # the agent and the bundle are signed by one command (tried: the hub icon shows)
-    ids = with_desktop([bundle_id(bundle) or LABEL] if bundle else [], state)
+    ids = with_desktop([bundle_id(bundle) or LABEL] if bundle else [], state, bundle)
     if ids:
         agent["AssociatedBundleIdentifiers"] = ids
     return agent
@@ -229,10 +229,46 @@ def write_desktop(state, app):
     return bid
 
 
-def with_desktop(ids, state):
-    """The agent's AssociatedBundleIdentifiers: the desktop app's first (desktop_app), then the launcher's (ids)."""
+def team_of(bundle):
+    """The Team ID a bundle is signed by (codesign), None: ad hoc, unsigned, or no codesign here (not a Mac)."""
+    try:
+        r = subprocess.run(["codesign", "-dv", bundle], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"^TeamIdentifier=(\S+)$", r.stderr or "", re.M)
+    return m.group(1) if m and m.group(1) != "not set" else None
+
+
+def paired(launcher, state):
+    """Do the agent's launcher (a bundle path) and the desktop app desktop.json names carry one Team ID? Only such a
+    pair shares the service's entry in Login Items: an ad hoc pair (no Team ID — a hub of a checkout, the open build) is
+    never rewritten for an app, whatever app it is."""
+    try:
+        with open(os.path.join(state, DESKTOP), encoding="utf-8") as f:
+            path = json.loads(f.read(64 * 1024)).get("path")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not launcher or not _app_bundle(path):
+        return False
+    mine = team_of(launcher)
+    return bool(mine) and team_of(path) == mine
+
+
+def with_desktop(ids, state, launcher=None):
+    """The agent's AssociatedBundleIdentifiers: the desktop app's first (desktop_app) when it pairs with the agent's
+    launcher (paired: one Team ID), then the launcher's (ids)."""
     app = desktop_app(state)
+    if app and not paired(launcher, state):
+        app = None
     return ([app] if app and app not in ids else []) + list(ids)
+
+
+def launcher_bundle(agent):
+    """The bundle the agent runs (<bundle>/Contents/MacOS/<program>), or None: it runs Python itself."""
+    args = agent.get("ProgramArguments") if isinstance(agent, dict) else None
+    first = args[0] if isinstance(args, list) and args and isinstance(args[0], str) else ""
+    m = re.fullmatch(r"(/.+?\.app)/Contents/MacOS/[^/]+", first)
+    return m.group(1) if m else None
 
 
 def launcher_id(agent):
@@ -263,7 +299,9 @@ def associate(state, label=LABEL, home=None):
     if not isinstance(owner, str) or os.path.realpath(owner) != os.path.realpath(state):
         return "foreign"
     own = launcher_id(agent)
-    ids = with_desktop([own] if own else [], state)
+    if desktop_app(state) and not paired(launcher_bundle(agent), state):
+        return "unpaired"   # an app of another Team ID, or an ad hoc pair: the service's file is never touched for it
+    ids = with_desktop([own] if own else [], state, launcher_bundle(agent))
     new = dict(agent)
     if ids:
         new["AssociatedBundleIdentifiers"] = ids
@@ -285,7 +323,7 @@ def app_agent_plist(repo, state, app):
     # the state folder, not the code: launchd does not start a job whose folder is missing, and the shell is what
     # brings the code back from the seed (it goes into the code itself)
     agent["WorkingDirectory"] = state
-    agent["AssociatedBundleIdentifiers"] = with_desktop([APP_ID], state)
+    agent["AssociatedBundleIdentifiers"] = with_desktop([APP_ID], state, app)
     env = agent["EnvironmentVariables"]
     env["PATH"] += ":/usr/sbin:/sbin"
     return agent

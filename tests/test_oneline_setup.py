@@ -1405,6 +1405,7 @@ class Mac(Base):
     def mac_stub(self, src=None, flavor="team"):
         """deploy/mac/app.py of this tree, signatures taken as checked; the seed carries the bundle src (this tree's)."""
         real = load("hub_test_mac_app", os.path.join(ROOT, "deploy", "mac", "app.py"))
+        real.team_of = lambda bundle: "ABCDE12345"   # the launcher and the app of one Team ID (their pairing, app.py paired)
         stub = mock.Mock(wraps=real)
         stub.NAME, stub.NAMES, stub.LSREGISTER, stub.agent_plist = real.NAME, real.NAMES, real.LSREGISTER, real.agent_plist
         stub.verified = lambda bundle: True
