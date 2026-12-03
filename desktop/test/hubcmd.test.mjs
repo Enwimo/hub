@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import * as hubcmd from "../src/hubcmd.mjs";
+import * as install from "../src/install.mjs";
 
 test("the command of a hub: hub for the main one, hub-<name> for a further one, nothing for an odd name", () => {
   assert.equal(hubcmd.commandName("main"), "hub");
@@ -34,6 +35,22 @@ test("the environment: a bare PATH of a GUI app gets the command's folders, the 
   // the main hub at its default place: nothing said either
   const dflt = hubcmd.envFor({ name: "main", state: "/home/x/.hub-core" }, { home: "/home/x", env: other });
   assert.deepEqual([dflt.HUB_STATE_DIR, dflt.HUB_CONFIG_DIR], [undefined, undefined]);
+});
+
+test("an app started from a shell of a hub's session hands its commands nothing of that session or hub", () => {
+  // `open` from such a shell gives the app the shell's environment: the command of the app's own hub would take the press
+  // for that session's and refuse it («another hub of this computer … hub bus»), or act on the session's hub
+  const session = { PATH: "/usr/bin", HOME: "/home/x", HUB_SESSION: "maps", HUB_STATE_DIR: "/home/x/.hub-other",
+    HUB_CONFIG_DIR: "/home/x/.config/hub-other", HUB_ACCOUNT: "a1", HUB_TREE: "9", HUB_UP_CHILD: "1", HUB_AGENT_FILE: "/x",
+    HUB_NESTED_DENY: "1", HUB_REAL_CLAUDE: "/x/claude", HUB_INSTANCE: "other", HUB_INSTALL: "--move",
+    HUB_DESKTOP_E2E: "1", HUB_DELIVER_URL: "https://deliver.example.test", HUB_INSTALL_PROGRESS: "fast" };
+  for (const e of [hubcmd.envFor({ name: "maps", state: "/home/x/.hub-maps" }, { home: "/home/x", env: session }),
+    install.envFor({ env: session, home: "/home/x" })]) {
+    const hubs = Object.keys(e).filter((k) => k.startsWith("HUB_")).sort();
+    assert.deepEqual(hubs.filter((k) => !["HUB_INSTALL_LOOK"].includes(k)),
+      ["HUB_DELIVER_URL", "HUB_DESKTOP_E2E", "HUB_INSTALL_PROGRESS"]);   // the app's own knobs only
+    assert.equal(e.HOME, "/home/x");
+  }
 });
 
 test("run: a fixed list of words, no shell, the result with the end of the output", async () => {

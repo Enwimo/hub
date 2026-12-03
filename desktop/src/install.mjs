@@ -9,6 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { personsEnv } from "./hubcmd.mjs";
+
 export const BASH = "/bin/bash";
 export const LINK = "desktop.json";
 // the steps the app's screen shows, in order: the machine and the release, the environment (its download and unpack),
@@ -94,12 +96,10 @@ export function bundleId(app, { read = (f) => fs.readFileSync(f, "utf8") } = {})
   return m && ID.test(m[1]) ? m[1] : null;
 }
 
-// the environment of the script: a GUI app starts with a bare PATH; a hub's own folders never come from whoever started
-// the app; state — the hub's folder when it is not the default one (a repair or a link of that hub)
+// the environment of the script: a GUI app starts with a bare PATH; a hub's variables never come from whoever started
+// the app (hubcmd.personsEnv); state — the hub's folder when it is not the default one (a repair or a link of that hub)
 export function envFor({ env = process.env, home = os.homedir(), state = null } = {}) {
-  const out = { ...env, PATH: ["/usr/bin", "/bin", "/usr/sbin", "/sbin", env.PATH || ""].filter(Boolean).join(":") };
-  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_CONFIG", "HUB_INSTALL", "HUB_SESSION", "HUB_INSTANCE", "HUB_WEB_PORT",
-    "HUB_FILES_PORT"]) delete out[k];
+  const out = { ...personsEnv(env), PATH: ["/usr/bin", "/bin", "/usr/sbin", "/sbin", env.PATH || ""].filter(Boolean).join(":") };
   if (state && path.resolve(state) !== path.join(home, ".hub-core")) out.HUB_STATE_DIR = state;
   out.HUB_INSTALL_LOOK = "plain";
   return out;
