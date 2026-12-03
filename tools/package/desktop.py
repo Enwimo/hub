@@ -359,6 +359,27 @@ def source_into(staged, url, key, pages, sign):
     return path
 
 
+def report_into(staged, a):
+    """report.json beside the app's code: the Sentry DSN crash reports go to (desktop/src/report.mjs) — the team's build
+    only, from --report-dsn (a file; ~/.config/hub-core/sentry-dsn is where the delivery's lives). None: no reports."""
+    if not a.report_dsn:
+        return None
+    if a.flavor == "open":
+        raise Stop("--report-dsn is the team's build's: the open one reports nothing")
+    try:
+        with open(os.path.expanduser(a.report_dsn)) as f:
+            dsn = f.read().strip()
+    except OSError as e:
+        raise Stop(f"--report-dsn {a.report_dsn}: {e.strerror}") from None
+    if not re.fullmatch(r"https://[0-9a-f]{16,64}@[A-Za-z0-9.-]+(:\d+)?/\d{1,20}", dsn):
+        raise Stop(f"--report-dsn {a.report_dsn}: not a Sentry DSN (https://<key>@<host>/<project>)")
+    os.makedirs(staged, exist_ok=True)
+    path = os.path.join(staged, "report.json")
+    with open(path, "w") as f:
+        json.dump({"dsn": dsn, "environment": "team"}, f)
+    return path
+
+
 def deliver_of(a):
     """(url, key) of --deliver-url and --deliver-key (a 0600 file), or (None, None); Stop on a wrong one."""
     if not a.deliver_url and not a.deliver_key:
@@ -929,6 +950,7 @@ def build(a):
     try:
         staged = stage(work, a.version, mode=a.mode)
         source_into(staged, url, key, a.pages, a.sign)
+        report_into(staged, a)
         want = plan(staged, a.flavor, a.mode)
         version, _ = electron_of(staged)
         if s:
@@ -998,6 +1020,7 @@ def main(argv=None):
         ap.add_argument("--deliver-url", help="the team's delivery server, written into the app's install.sh")
         ap.add_argument("--deliver-key", help="a 0600 file with the build key, written in beside it")
         ap.add_argument("--pages", help="the open build's pages, written into its install.sh")
+        ap.add_argument("--report-dsn", help="a file with the Sentry DSN of the team's build's crash reports")
     ap.add_argument("--flavor", choices=("team", "open"), default="team")
     ap.add_argument("--mode", choices=("release", "e2e"), default="release")
     ap.add_argument("--sign", choices=("adhoc", "developer-id"), default="adhoc")

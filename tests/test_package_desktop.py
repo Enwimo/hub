@@ -550,6 +550,20 @@ class DeveloperID(unittest.TestCase):
         with open(os.path.join(self.root, "work", "stage", "deliver.json")) as f:
             self.assertEqual(json.load(f), {"url": "https://deliver.example.test", "key": "a-build-key",
                                             "sign": "developer-id"})
+        self.assertFalse(os.path.exists(os.path.join(self.root, "work", "stage", "report.json")))   # no DSN given
+
+    def test_crash_reports_only_with_the_teams_dsn(self):
+        dsn = put(os.path.join(self.root, "dsn"), b"https://0123456789abcdef0123456789abcdef@o1.ingest.example.test/42\n")
+        code, text, _ = self.run_build("--arch", "arm64", "--no-notarize", "--no-dmg", "--report-dsn", dsn)
+        self.assertEqual(code, 0, text)
+        with open(os.path.join(self.root, "work", "stage", "report.json")) as f:
+            self.assertEqual(json.load(f), {"dsn": "https://0123456789abcdef0123456789abcdef@o1.ingest.example.test/42",
+                                            "environment": "team"})
+        put(dsn, b"not a dsn")
+        self.assertEqual(self.run_build("--arch", "arm64", "--no-notarize", "--report-dsn", dsn)[0], 2)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(self.m.main(["--out", self.out, "--flavor", "open", "--report-dsn", dsn, "--keep-work"]), 2)
 
     def test_a_developer_id_build_without_its_server_is_refused_before_building(self):
         out = io.StringIO()

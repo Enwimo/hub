@@ -1,6 +1,6 @@
 // The hub's desktop app (desktop/README.md): a window over each hub's own page on 127.0.0.1. The hub lives without it —
 // its service, sessions and Telegram run with every window closed or the app gone; the app only shows.
-import { BrowserWindow, Notification, app, autoUpdater, dialog, nativeTheme, net, protocol, shell } from "electron";
+import { BrowserWindow, Notification, app, autoUpdater, crashReporter, dialog, nativeTheme, net, protocol, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,7 @@ import { Store } from "./settings.mjs";
 import * as waiting from "./waiting.mjs";
 import * as hubwindow from "./hubwindow.mjs";
 import * as updates from "./update.mjs";
+import * as report from "./report.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
 const RETRY_MS = 2000;
@@ -38,6 +39,12 @@ const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0
 // its ports the e2e of a built app would ask the machine's own hub
 const E2E_KNOBS = !app.isPackaged || platforms.buildMode(ROOT) === "e2e";
 if (!E2E_KNOBS) for (const k of ["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"]) delete process.env[k];
+
+// crash reports of the team's build only (report.mjs; its DSN comes with the build), before anything can crash
+if (app.isPackaged) {
+  report.start(report.settings(ROOT), { release: app.getVersion(), crashReporter, fetch: (u, o) => net.fetch(u, o),
+    log: (line) => log(line) });   // written when a report fails, long after userData is set
+}
 
 // a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
 if (process.env.HUB_DESKTOP_USER_DATA) {
