@@ -61,18 +61,22 @@ export class Share {
     this.settings = settings;
     this.who = who;
     this.offered = new Map();   // id -> the source the picker showed: only these can be chosen
+    this.listed = false;        // the sources were asked for once: the system has put its question to the person
     this.finished = false;
     this.done = new Promise((resolve) => { this.resolve = resolve; });
   }
 
   // what the picker shows now: "denied" with no sources (the right is not given — the system's question has been
-  // answered no, or it never came), "none" (nothing to share), "ready" with the sources
+  // answered no), "none" (nothing to share), "ready" with the sources
   async view() {
     if (this.finished) return { state: "gone", who: this.who, sources: [] };
     this.offered.clear();
-    if (accessOf(await this.access()) === "denied") return { state: "denied", who: this.who, sources: [] };
+    // "denied" before the first list may only be a right never asked for (the system's question and the app's entry in
+    // System Settings come with the first capture): ask once, then believe it
+    if (this.listed && accessOf(await this.access()) === "denied") return { state: "denied", who: this.who, sources: [] };
     let sources = [];
     try {
+      this.listed = true;
       sources = await this.list();   // the first call is the system's own question to the person
     } catch {
       sources = [];

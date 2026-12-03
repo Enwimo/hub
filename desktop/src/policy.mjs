@@ -113,7 +113,7 @@ export function permission(name, { requestingUrl, isMainFrame = true, mediaTypes
 
 // the permission check (session.setPermissionCheckHandler): the same rule, by origin
 export function permissionCheck(name, origin, entry) {
-  if (!GRANTED.has(name)) return false;
+  if (!GRANTED.has(name) || name === "display-capture") return false;   // (the screen is asked, never checked: a frame is not told "granted")
   return parse(origin || "")?.origin === parse(entry.web)?.origin;
 }
 

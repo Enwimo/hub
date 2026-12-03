@@ -76,6 +76,7 @@ test("permissions: three kinds, only the hub's page, only its main frame, the mi
   assert.equal(policy.permission("display-capture", { ...page, isMainFrame: false }, HUB), false);
   assert.equal(policy.permission("display-capture", { requestingUrl: "http://127.0.0.1:8788/", isMainFrame: true }, HUB), false);
   assert.equal(policy.permissionCheck("display-capture", "https://example.test", HUB), false);
+  assert.equal(policy.permissionCheck("display-capture", "http://127.0.0.1:8787", HUB), false);   // asked, never "granted" to a check
   assert.equal(policy.permission("notifications", { ...page, isMainFrame: false }, HUB), false);
   assert.equal(policy.permission("notifications", { requestingUrl: "http://127.0.0.1:8788/", isMainFrame: true }, HUB), false);
   assert.equal(policy.permission("notifications", { requestingUrl: "https://example.test/", isMainFrame: true }, HUB), false);

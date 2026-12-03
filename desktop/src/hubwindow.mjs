@@ -53,7 +53,7 @@ export function harden(ses, hub, { log = () => {}, onForeign = () => {}, share =
       log(`screen refused: ${request?.securityOrigin || ""}`);
       return callback({});
     }
-    Promise.resolve(share(request)).then(
+    Promise.resolve().then(() => share(request)).then(   // (a throw in share is a no, not a page left waiting)
       (source) => callback(source ? { video: { id: source.id, name: source.name } } : {}),
       (e) => {
         log(`screen: ${e?.message}`);

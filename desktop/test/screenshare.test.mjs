@@ -99,10 +99,12 @@ test("cancel answers no, and a no stays no", async () => {
   assert.equal(s.choose("screen:0:0"), false);
 });
 
-test("the right is denied: no sources are even asked for, the picker says so, Settings open once pressed", async () => {
+test("the right is denied: the sources are asked for once (the system's question may never have come), then not again; Settings open once pressed", async () => {
   const { s, calls } = make({ status: "denied" });
   const v = await s.view();
-  assert.deepEqual([v.state, v.sources.length, calls.list], ["denied", 0, 0]);
+  assert.deepEqual([v.state, v.sources.length, calls.list], ["denied", 0, 1]);
+  assert.equal((await s.view()).state, "denied");
+  assert.equal(calls.list, 1);
   assert.equal(s.choose("screen:0:0"), false);
   s.openSettings();
   assert.equal(calls.settings, 1);

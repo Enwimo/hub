@@ -206,7 +206,7 @@ export class AppUi {
     ipcMain.handle("app:screen:fit", (e, height) => {
       const pick = this.pickOf(e) || refuse("screen:fit");
       if (Number.isFinite(height)) pick.win.setContentSize(PICK.width, Math.round(Math.max(PICK.min, Math.min(height, PICK.max))));
-      if (!pick.win.isVisible()) pick.win.show();   // the first fit: the sheet has its words and its height
+      if (!pick.win.isVisible() && !pick.share.finished) pick.win.show();   // the first fit: the sheet has its words and its height
     });
     ipcMain.handle("app:screen:settings", (e) => (this.pickOf(e) || refuse("screen:settings")).share.openSettings());
     ipcMain.handle("app:setup:get", (e) => (this.setupOk(e) ? this.setup?.view() ?? null : refuse("setup:get")));
@@ -240,7 +240,7 @@ export class AppUi {
     contents?.on("did-start-navigation", away);
     contents?.once("render-process-gone", gone);
     // shown at its first fit; a page slow to say (the system's own question is being answered) shows its "looking" words
-    const late = setTimeout(() => { if (!win.isDestroyed() && !win.isVisible()) win.show(); }, 1500);
+    const late = setTimeout(() => { if (!win.isDestroyed() && !win.isVisible() && !share.finished) win.show(); }, 1500);
     win.on("closed", () => {
       clearTimeout(late);
       contents?.removeListener("did-start-navigation", away);
@@ -249,6 +249,7 @@ export class AppUi {
       share.cancel();   // closed by its own corner: no
     });
     share.done.then(() => {
+      if (this.pick?.win === win) this.pick = null;   // the slot is free at once: an ask right after is not turned away
       if (!win.isDestroyed()) win.destroy();
     });
     win.loadURL("hubapp://screenpick/").catch((e) => {

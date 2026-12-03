@@ -98,8 +98,11 @@ function show(v) {
   hubApp.fit(Math.ceil(document.querySelector("main").getBoundingClientRect().height + document.querySelector("footer").getBoundingClientRect().height));   // the sheet is as tall as what it says (one screen: a short one)
 }
 
+let seq = 0;
 async function load() {
-  show(await hubApp.get());
+  const mine = ++seq;
+  const v = await hubApp.get();
+  if (mine === seq) show(v);   // a slower, older answer does not overwrite a newer one
 }
 
 function go() {
@@ -121,7 +124,7 @@ document.addEventListener("keydown", (e) => {
     hubApp.cancel();
     return;
   }
-  if (e.key === "Enter" && chosen && document.activeElement?.tagName !== "BUTTON") {
+  if (e.key === "Enter" && chosen && !document.activeElement?.closest("#cancel, #settings, #tabs")) {
     e.preventDefault();
     go();
     return;
@@ -131,7 +134,8 @@ document.addEventListener("keydown", (e) => {
   if (i < 0 || !["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) return;
   e.preventDefault();
   const rtl = document.dir === "rtl";
-  const step = e.key === "ArrowRight" ? (rtl ? -1 : 1) : e.key === "ArrowLeft" ? (rtl ? 1 : -1) : e.key === "ArrowDown" ? 2 : -2;
+  const cols = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+  const step = e.key === "ArrowRight" ? (rtl ? -1 : 1) : e.key === "ArrowLeft" ? (rtl ? 1 : -1) : e.key === "ArrowDown" ? cols : -cols;
   const next = radios[Math.max(0, Math.min(radios.length - 1, i + step))];
   next.focus();
   pick(next.dataset.id);
