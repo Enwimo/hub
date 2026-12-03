@@ -153,3 +153,11 @@ test("the picker's page: its controls, texts through tr, the data: pictures only
   assert.equal(ui.route("hubapp://screenpick/screenpick.js", {}).file, "screenpick.js");
   assert.equal(ui.route("hubapp://screenpick/", { screenpick: () => "<x>" }).kind, "html");
 });
+
+test("two looks at once (the window came back to the front while the system's question is open) are one look", async () => {
+  const { s, calls } = make({ status: "not-determined" });
+  const [a, b] = await Promise.all([s.view(), s.view()]);
+  assert.equal(calls.list, 1);
+  assert.equal(a, b);
+  assert.equal(s.choose("screen:0:0"), true);   // what both showed can be chosen
+});

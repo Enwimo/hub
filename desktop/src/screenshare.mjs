@@ -68,7 +68,13 @@ export class Share {
 
   // what the picker shows now: "denied" with no sources (the right is not given — the system's question has been
   // answered no), "none" (nothing to share), "ready" with the sources
-  async view() {
+  view() {
+    // one look at a time: a second ask while the system's question is open (the window came back to the front) shares it
+    this.looking ??= this.look().finally(() => { this.looking = null; });
+    return this.looking;
+  }
+
+  async look() {
     if (this.finished) return { state: "gone", who: this.who, sources: [] };
     this.offered.clear();
     // "denied" before the first list may only be a right never asked for (the system's question and the app's entry in

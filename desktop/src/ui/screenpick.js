@@ -101,7 +101,12 @@ function show(v) {
 let seq = 0;
 async function load() {
   const mine = ++seq;
-  const v = await hubApp.get();
+  let v;
+  try {
+    v = await hubApp.get();
+  } catch {
+    return;   // the sheet is closing
+  }
   if (mine === seq) show(v);   // a slower, older answer does not overwrite a newer one
 }
 

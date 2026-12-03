@@ -117,6 +117,7 @@ export class AppUi {
     this.windowsChanged = windowsChanged;
     this.system = screencap.system(knobs);
     this.pick = null;             // the screen picker on the screen: {win, share}
+    this.closing = null;          // the one just answered, until its window is gone
     this.ses = null;
     this.settingsWin = null;
     this.setupWin = null;
@@ -172,8 +173,9 @@ export class AppUi {
   }
 
   pickOf(event) {
-    const pick = this.pick;
-    const mine = !!pick && !pick.win.isDestroyed() && event.sender === pick.win.webContents;
+    // a sheet just answered (this.closing) may still have a call of its page in flight: it is told "gone", not refused
+    const pick = [this.pick, this.closing].find((p) => p && !p.win.isDestroyed() && event.sender === p.win.webContents) || null;
+    const mine = !!pick;
     return pick && ui.senderOk({ url: event.senderFrame?.url, isMainFrame: !!event.senderFrame && event.senderFrame === event.sender.mainFrame, mine }, "screenpick") ? pick : null;
   }
 
@@ -246,10 +248,14 @@ export class AppUi {
       contents?.removeListener("did-start-navigation", away);
       contents?.removeListener("render-process-gone", gone);
       if (this.pick?.win === win) this.pick = null;
+      if (this.closing?.win === win) this.closing = null;
       share.cancel();   // closed by its own corner: no
     });
     share.done.then(() => {
-      if (this.pick?.win === win) this.pick = null;   // the slot is free at once: an ask right after is not turned away
+      if (this.pick?.win === win) {   // the slot is free at once: an ask right after is not turned away
+        this.closing = this.pick;
+        this.pick = null;
+      }
       if (!win.isDestroyed()) win.destroy();
     });
     win.loadURL("hubapp://screenpick/").catch((e) => {
