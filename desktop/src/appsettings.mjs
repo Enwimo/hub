@@ -15,6 +15,7 @@ export class AppSettings {
     this.onChange = onChange;
     this.log = log;
     this.status = "off";   // the shortcut: "off" (none), "ok" (ours), "busy" (another app holds it)
+    this.paused = false;   // the shortcut is let go while the screen records a new one
   }
 
   // a login item is made for an installed app only: a copy run from a checkout or from the tests must not put itself
@@ -60,6 +61,20 @@ export class AppSettings {
     return this.status;
   }
 
+  // while the settings screen waits for a new key the one in force is let go: the system would take that key for itself
+  // and the screen would never see it (the natural thing to press is the current combination)
+  pause(on) {
+    const accel = this.store.get().shortcut;
+    if (on) {
+      if (this.paused || this.status !== "ok") return;
+      this.paused = true;
+      globalShortcut.unregister(accel);
+    } else if (this.paused) {
+      this.paused = false;
+      if (accel && !globalShortcut.isRegistered(accel)) this.register(accel);
+    }
+  }
+
   state() {
     const s = this.store.get();
     let login = s.openAtLogin;
@@ -90,6 +105,7 @@ export class AppSettings {
   // ev — a keydown of the screen, or null (no shortcut). {result: "ok" | "invalid" | "busy", state}: a refused key leaves
   // the shortcut that was there working
   setShortcut(ev) {
+    this.paused = false;   // the answer below decides what is registered
     const prev = this.store.get().shortcut;
     if (ev === null) {
       if (prev) globalShortcut.unregister(prev);
@@ -99,7 +115,7 @@ export class AppSettings {
     }
     const accel = shortcut.fromKeyEvent(ev);
     if (!accel) return { result: "invalid", state: this.state() };
-    if (accel === prev && this.status === "ok") return { result: "ok", state: this.state() };
+    if (accel === prev && this.status === "ok" && globalShortcut.isRegistered(prev)) return { result: "ok", state: this.state() };
     if (prev) globalShortcut.unregister(prev);
     if (this.register(accel) === "ok") {
       this.store.set({ shortcut: accel });

@@ -114,6 +114,7 @@ function hubMenu(model, tr) {
 
 function windowMenu(model, tr) {
   const items = [
+    { label: tr("app.menu.close"), role: "close" },   // ⌘W: hides a hub's window (the page stays), closes the settings
     { label: tr("app.menu.minimize"), role: "minimize" },
     { label: tr("app.menu.zoom"), role: "zoom" },
   ];

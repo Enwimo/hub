@@ -167,6 +167,7 @@ export class AppUi {
       if (!this.settingsOk(e)) return refuse("settings:fit");
       if (Number.isFinite(height)) this.settingsWin.setContentSize(480, Math.round(Math.max(200, Math.min(height, 720))));
     });
+    ipcMain.handle("app:settings:recording", (e, on) => (this.settingsOk(e) ? this.settings.pause(on === true) : refuse("settings:recording")));
     ipcMain.handle("app:settings:option", (e, key, value) => (this.settingsOk(e) ? this.settings.setOption(String(key), value === true) : refuse("settings:option")));
     ipcMain.handle("app:settings:shortcut", (e, ev) => (this.settingsOk(e) ? this.settings.setShortcut(ev === null ? null : ev) : refuse("settings:shortcut")));
     ipcMain.handle("app:find:query", (e, text, forward, next) => {
@@ -198,6 +199,7 @@ export class AppUi {
     for (const ev of ["show", "hide", "closed"]) win.on(ev, () => this.windowsChanged());
     win.on("closed", () => {
       if (this.settingsWin === win) this.settingsWin = null;
+      this.settings.pause(false);   // closed while waiting for a key: the shortcut comes back
     });
     win.loadURL("hubapp://settings/").catch((e) => this.log(`settings: ${e.message}`));
     return win;

@@ -88,6 +88,7 @@ test("the menu bar: the app, Edit with what ⌘C and ⌘V need, View, Hub, Windo
   assert.deepEqual(hubMenu, [["Open in browser", true], ["Update the hub…", true], ["Restart the hub", true], ["Turn the hub off", true],
     ["Show the log", true], ["Open the hub's folder", true]]);
   assert.ok(items[4].items.some((i) => i.label === "Maps" && i.type === "checkbox"), JSON.stringify(items[4].items));
+  assert.equal(items[4].items[0].role, "close");   // ⌘W
   assert.deepEqual(items[5].items.map((i) => i.label), ["Documentation", "Report a problem"]);
 });
 
@@ -164,6 +165,26 @@ test("the Hub menu: restart, turn off (after a question) and turn on are the hub
   assert.ok(fs.readFileSync(log, "utf8").split("\n").every((l) => !l || l.endsWith("state=")));
 });
 
+test("a hello that finds the page already in place leaves it alone: its route and its state stay", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  await win.evaluate(() => { window.__keep = 7; location.hash = "#/s/alpha"; });
+  await app.evaluate(() => { const h = globalThis.__hubDesktop.ctx.hubs()[0]; h.wait = 2000; return h.connect(); });
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(await win.evaluate(() => window.__keep), 7);
+  assert.equal(new URL(win.url()).hash, "#/s/alpha");
+  // and a window that was on the status screen does get the page
+  await app.evaluate(() => { const h = globalThis.__hubDesktop.ctx.hubs()[0]; h.state = "down"; h.wait = 2000; return h.connect(); });
+  assert.ok(await until(async () => {
+    try {
+      return (await win.evaluate(() => window.__keep)) === undefined && new URL(win.url()).hash === "";   // loaded anew, at the root
+    } catch {
+      return false;   // in the middle of the navigation
+    }
+  }));
+});
+
 test("the Hub menu: a command that is not there says so and runs nothing", async () => {
   hub = await new FakeHub().start();
   app = await launch(hub);
@@ -182,6 +203,12 @@ test("Open in the browser: the hub's own page, only while the hub proves itself"
   await app.evaluate(() => globalThis.__hubDesktop.run("openBrowser"));
   assert.ok(await until(async () => (await app.evaluate(() => globalThis.__opened)).length === 1));
   assert.deepEqual(await app.evaluate(() => globalThis.__opened), [`${hub.webUrl}/`]);
+  // the state still says "ok" but the port is another program's by now: the live hello decides, nothing is opened
+  hub.mode = "foreign";
+  await app.evaluate(() => globalThis.__hubDesktop.run("openBrowser"));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal((await app.evaluate(() => globalThis.__opened)).length, 1);
+  hub.mode = "honest";
   await app.evaluate(() => { globalThis.__hubDesktop.ctx.hubs()[0].state = "foreign"; });
   await app.evaluate(() => globalThis.__hubDesktop.run("openBrowser"));
   await new Promise((r) => setTimeout(r, 300));
@@ -250,7 +277,7 @@ test("the settings screen: its own bridge of four calls; a change is kept and ta
   assert.ok(win, "no settings window");
   await win.waitForSelector("#sc");
   assert.deepEqual(await win.evaluate(() => ({ app: Object.keys(window.hubApp).sort(), require: typeof require, process: typeof process })),
-    { app: ["fit", "get", "setOption", "setShortcut"], require: "undefined", process: "undefined" });
+    { app: ["fit", "get", "recording", "setOption", "setShortcut"], require: "undefined", process: "undefined" });
   assert.equal(await win.locator("#sc").innerText(), "⌥⇧Space");
   assert.equal(await win.locator("#warm").isChecked(), true);
   // an inline script of the page is refused by its policy
@@ -258,7 +285,14 @@ test("the settings screen: its own bridge of four calls; a change is kept and ta
   assert.equal(await win.evaluate(() => window.__inline), undefined);
   // a request out of the page goes nowhere
   assert.equal(await win.evaluate(async (u) => { try { await fetch(u, { mode: "no-cors" }); return "read"; } catch { return "blocked"; } }, hub.webUrl + "/api/x"), "blocked");
-  // recording a key
+  // recording a key: the one in force is let go meanwhile (the system would take it before the page saw it), and back after Escape
+  const held = () => app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered("Alt+Shift+Space"));
+  assert.equal(await held(), true);
+  await win.click("#sc");
+  assert.ok(await until(async () => (await held()) === false));
+  await win.keyboard.press("Escape");
+  assert.ok(await until(held), "the shortcut did not come back");
+  assert.equal(await win.locator("#sc").innerText(), "⌥⇧Space");
   await win.click("#sc");
   assert.equal(await win.locator("#sc").innerText(), "Press the keys…");
   await win.keyboard.press("Control+Alt+KeyM");
@@ -360,11 +394,15 @@ test("the context menu: a link out opens in the browser, one of the hub's own on
   assert.equal((await app.evaluate(() => globalThis.__menus)).length, before);
 });
 
-test("⌘Q once: the sheet says the hub goes on; Cancel keeps the app, the second ⌘Q quits; 'don't show again' is kept", async () => {
+test("⌘Q: the sheet says the hub goes on, holds every ⌘Q while it is open, Cancel keeps the app; 'don't show again' is kept", async () => {
   hub = await new FakeHub().start();
   app = await launch(hub, { HUB_DESKTOP_QUIT_NOTICE: "" });
   await hubPage();
-  await app.evaluate(({ dialog }) => { globalThis.__sheets = []; globalThis.__pick = { response: 1, checkboxChecked: false }; dialog.showMessageBox = async (...a) => { globalThis.__sheets.push(a.at(-1)); return globalThis.__pick; }; });
+  // a sheet that stays open until the test answers it
+  await app.evaluate(({ dialog }) => {
+    globalThis.__sheets = [];
+    dialog.showMessageBox = (...a) => new Promise((resolve) => { globalThis.__sheets.push(a.at(-1)); globalThis.__answer = resolve; });
+  });
   const exited = new Promise((r) => app.process().once("exit", () => r(true)));
   await app.evaluate(({ app: a }) => a.quit());
   assert.ok(await until(async () => (await app.evaluate(() => globalThis.__sheets)).length === 1));
@@ -372,13 +410,19 @@ test("⌘Q once: the sheet says the hub goes on; Cancel keeps the app, the secon
   assert.equal(sheet.message, "The hub keeps running");
   assert.deepEqual(sheet.buttons, ["Quit", "Cancel"]);
   assert.equal(sheet.checkboxLabel, "Don't show this again");
-  // Cancel: the app is still there and so is the window's page
+  // a second ⌘Q with the sheet open neither quits nor opens a second sheet
+  await app.evaluate(({ app: a }) => a.quit());
+  assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 1000))]), false);
+  assert.equal((await app.evaluate(() => globalThis.__sheets)).length, 1);
+  // Cancel: the app is still there, and the next ⌘Q asks again (nobody said "don't show again")
+  await app.evaluate(() => globalThis.__answer({ response: 1, checkboxChecked: false }));
   assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 1000))]), false);
   assert.equal((await app.windows()).length >= 1, true);
-  // the second ⌘Q of the same run quits at once (no sheet again)
   await app.evaluate(({ app: a }) => a.quit());
+  assert.ok(await until(async () => (await app.evaluate(() => globalThis.__sheets)).length === 2));
+  await app.evaluate(() => globalThis.__answer({ response: 0, checkboxChecked: false }));   // Quit
   assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 10000))]), true);
-  assert.equal(await Promise.resolve(fs.existsSync(path.join(hub.home, "app-data", "app-settings.json"))), false);
+  assert.equal(fs.existsSync(path.join(hub.home, "app-data", "app-settings.json")), false);
   // a new run: "Quit" with "don't show again" kept
   app = await launch(hub, { HUB_DESKTOP_QUIT_NOTICE: "" });
   await hubPage();

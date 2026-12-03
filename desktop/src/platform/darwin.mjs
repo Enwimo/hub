@@ -11,6 +11,7 @@ import * as hubcmd from "../hubcmd.mjs";
 import * as links from "../links.mjs";
 import * as menus from "../menus.mjs";
 import * as policy from "../policy.mjs";
+import { hello } from "../proof.mjs";
 import * as waiting from "../waiting.mjs";
 
 export const traits = Object.freeze({ keepWarm: true });
@@ -32,7 +33,7 @@ class Native {
     this.keys = {};          // the last spec of each menu: a menu is rebuilt only when it changed
     this.applied = {};       // what was put on the screen last (the e2e reads it)
     this.pending = false;
-    this.noticed = false;    // the quit sheet was shown in this run
+    this.sheetOpen = false;  // the quit sheet is on the screen
     this.policy = null;
   }
 
@@ -168,12 +169,14 @@ class Native {
     this.activate();
   }
 
-  // ⌘Q once: the sheet says the hub goes on. true — the quit is held (the sheet decides)
+  // ⌘Q: the sheet says the hub goes on, until the person ticks "don't show again". true — the quit is held: while the
+  // sheet is open every further ⌘Q is held too, and Cancel leaves the app running
   beforeQuit(event) {
     const store = this.ctx.settings.store;
-    if (this.noticed || process.env.HUB_DESKTOP_QUIT_NOTICE === "0" || !store.get().quitNotice) return false;
-    this.noticed = true;
+    if (process.env.HUB_DESKTOP_QUIT_NOTICE === "0" || !store.get().quitNotice) return false;
     event.preventDefault();
+    if (this.sheetOpen) return true;
+    this.sheetOpen = true;
     const front = BrowserWindow.getFocusedWindow();
     const tr = (k) => this.ctx.tr(k);
     dialog.showMessageBox(front && front.isVisible() ? front : undefined, {
@@ -185,9 +188,13 @@ class Native {
       cancelId: 1,
       checkboxLabel: tr("app.quit.never"),
     }).then(({ response, checkboxChecked }) => {
+      this.sheetOpen = false;
       if (checkboxChecked) store.set({ quitNotice: false });
       if (response === 0) this.ctx.quit();
-    }).catch(() => this.ctx.quit());
+    }).catch(() => {
+      this.sheetOpen = false;
+      this.ctx.quit();
+    });
     return true;
   }
 
@@ -274,7 +281,9 @@ class Native {
       });
       return;
     }
-    // the window finds out what happened: the status screen after "off", the page again after "on" and "restart"
+    // the window finds out what happened: the status screen after "off", the page after "on". After "restart" it is left
+    // alone: the page reconnects by itself and keeps its route and its draft (the new token is read on the first mismatch)
+    if (verb === "restart") return;
     for (const ms of [1500, 6000]) setTimeout(() => { hub.wait = 2000; hub.connect(); }, ms).unref?.();
   }
 
@@ -302,9 +311,18 @@ const ACTIONS = {
   updateHub() {
     this.hub()?.go({ hub: this.current(), hash: "#/updates" });
   },
-  openBrowser() {
+  async openBrowser() {
     const hub = this.hub();
-    if (!hub || hub.state !== "ok") return;   // a hub that has not just proved itself would hand its cookie to whatever answers
+    if (!hub || hub.state !== "ok") return;
+    // the state was true when the page loaded: ask now. Another program may hold the port by this time, and the browser
+    // would hand it the hub's cookie
+    const got = await hello(hub.entry, hub.token);
+    if (got.state !== "ok") {
+      this.ctx.log(`not opened in the browser: ${hub.name} answered ${got.state}`);
+      hub.wait = 2000;
+      hub.connect();   // the window says what is on the port
+      return;
+    }
     const url = `${hub.entry.web}/`;
     if (policy.ownPageOk(url, hub.entry)) shell.openExternal(url);
   },

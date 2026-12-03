@@ -104,6 +104,7 @@ test("Window: the hubs' windows, the current one checked, the number of those wh
   assert.deepEqual(rows.map((i) => i.checked), [false, true]);
   assert.deepEqual(rows.map((i) => i.label), ["Hub", "MAPS (3)"]);
   assert.ok(win.some((i) => i.role === "minimize") && win.some((i) => i.role === "front"));
+  assert.equal(win[0].role, "close");   // ⌘W: there is no File menu, so no other way to the key
 });
 
 test("Help: the documentation and the report", () => {

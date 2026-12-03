@@ -182,6 +182,10 @@ class Hub {
     this.quiet = false;
     const win = this.window();
     native?.willShow();   // a Mac app with no window is out of the Dock: it must be back in it before the window shows
+    const saved = this.saved;   // the place it had: applied once, at the first show
+    this.saved = null;
+    if (saved?.maximized) win.maximize();
+    if (saved?.fullscreen) win.setFullScreen(true);
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -204,11 +208,15 @@ class Hub {
     if (!this.alive()) return;   // closed (or quitting) while hello was on its way
     if (this.win !== win) return this.connect();   // a new window came meanwhile: its own hello
     if (got.state === "ok") {
+      // a window already on the hub's page (the hub still answered, or came back with the page alive) is left alone: a
+      // reload would take its route, its draft and its scroll away
+      const staying = this.state === "ok" && !this.pending && policy.isHub(win.webContents.getURL(), this.entry);
       this.info = got.info;
       this.entry = { ...this.entry, files: hubs.filesFrom(got.info, this.entry.files) };
       this.state = "ok";
       changed();
       this.wait = RETRY_MS;
+      if (staying) return;
       const route = this.pending;
       this.pending = null;
       const url = route?.files && this.entry.files ? `${this.entry.files}/` : `${this.entry.web}/${route?.hash || ""}`;
@@ -416,7 +424,7 @@ function start() {
       quit: quitNow,
       markQuitting: () => { quitting = true; },
     });
-    appSettings.start();
+    if (native) appSettings.start();   // the shortcut and the login item are the Mac's for now: Windows and Linux have no quiet start or menu bar icon yet
     const atLogin = !!native?.startedAtLogin();
     const urls = [...coldLinks.splice(0), linkIn(process.argv)].filter(Boolean);
     const shown = urls.map((u) => link(u)).filter(Boolean).length;   // every link: each `hub open` waits for its ack

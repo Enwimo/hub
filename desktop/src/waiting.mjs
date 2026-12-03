@@ -20,11 +20,6 @@ export function trayTitle(n) {
   return n > 99 ? "99+" : String(n);
 }
 
-// the Dock badge's text: the same rule
-export function badgeText(n) {
-  return trayTitle(n);
-}
-
 // Dock only with a window: with a window shown or minimized (a minimized one lives in the Dock) the app is "regular";
 // with none it is "accessory" — out of the Dock and the app switcher, the menu bar icon is its door
 export function activationFor(windows) {

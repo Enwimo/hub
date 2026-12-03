@@ -57,6 +57,7 @@
  "app.find.title": "Find",
  "app.menu.about": "About {name}",
  "app.menu.app_settings": "App settings…",
+ "app.menu.close": "Close window",
  "app.menu.copy": "Copy",
  "app.menu.cut": "Cut",
  "app.menu.devtools": "Developer tools",

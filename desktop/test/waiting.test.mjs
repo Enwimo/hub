@@ -29,7 +29,6 @@ test("the sum over the hubs, and the text beside the menu bar icon", () => {
   assert.equal(waiting.trayTitle(7), "7");
   assert.equal(waiting.trayTitle(99), "99");
   assert.equal(waiting.trayTitle(100), "99+");
-  assert.equal(waiting.badgeText(3), "3");
 });
 
 test("the Dock: with a window shown or minimized the app is regular, with none it is accessory", () => {

@@ -57,6 +57,7 @@
  "app.find.title": "Поиск",
  "app.menu.about": "О программе {name}",
  "app.menu.app_settings": "Настройки приложения…",
+ "app.menu.close": "Закрыть окно",
  "app.menu.copy": "Скопировать",
  "app.menu.cut": "Вырезать",
  "app.menu.devtools": "Инструменты разработчика",

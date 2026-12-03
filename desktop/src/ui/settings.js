@@ -22,11 +22,14 @@ function show(s, problem) {
 function stop() {
   if (!recording) return;
   recording = false;
+  hubApp.recording(false);   // the shortcut in force comes back
   if (state) show(state);
 }
 
 sc.addEventListener("click", () => {
+  if (recording) return;
   recording = true;
+  hubApp.recording(true);    // the shortcut in force is let go: pressing it would never reach this page
   show(state);
 });
 sc.addEventListener("blur", stop);
