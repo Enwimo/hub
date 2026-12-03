@@ -87,6 +87,8 @@ class Native {
       appVersion: app.getVersion(),
       hubs: this.ctx.hubs().map((h) => ({ name: h.name, title: h.title(), waiting: h.waiting, state: h.state, installed: !h.entry.guess })),
       current: this.current(),
+      // the app's own update, where the app has somewhere to ask (a built app: update.mjs)
+      appUpdate: this.ctx.updater?.d.src ? this.ctx.updater.view() : undefined,
     };
   }
 
@@ -389,6 +391,15 @@ const ACTIONS = {
   },
   updateHub() {
     this.hub()?.go({ hub: this.current(), hash: "#/updates" });
+  },
+  checkAppUpdate() {
+    this.ctx.updater?.check({ quiet: false });
+  },
+  installAppUpdate() {
+    this.ctx.updater?.install();
+  },
+  downloadAppUpdate() {
+    this.ctx.updater?.download();
   },
   async openBrowser() {
     const hub = this.hub();

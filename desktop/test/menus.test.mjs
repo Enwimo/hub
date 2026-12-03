@@ -23,6 +23,23 @@ function walk(items, out = []) {
 }
 const byLabel = (items, key) => walk(items).find((i) => i.label === `<${key}>` || i.label?.startsWith(`<${key}:`));
 
+test("the app's own update in its menu: check, the offer, the download, the .dmg after a failure; none in a checkout", () => {
+  const with_ = (appUpdate) => ({ ...model([hub("main")]), appUpdate });
+  const app = (m) => menus.menuBar(m, tr)[0].submenu;
+  assert.equal(byLabel(app(model([hub("main")])), "app.update.check"), undefined);
+  assert.deepEqual(byLabel(app(with_({ state: "idle" })), "app.update.check").action, ["checkAppUpdate"]);
+  assert.equal(byLabel(app(with_({ state: "checking" })), "app.update.checking").enabled, false);
+  const offer = byLabel(app(with_({ state: "available", version: "1.3.0", how: "squirrel" })), "app.update.install");
+  assert.deepEqual([offer.label, offer.action], ['<app.update.install:{"version":"1.3.0"}>', ["installAppUpdate"]]);
+  assert.deepEqual(byLabel(app(with_({ state: "available", version: "1.3.0", how: "dmg" })), "app.update.download").action, ["installAppUpdate"]);
+  assert.equal(byLabel(app(with_({ state: "downloading", version: "1.3.0" })), "app.update.downloading").enabled, false);
+  assert.deepEqual(byLabel(app(with_({ state: "error", version: "1.3.0" })), "app.update.download").action, ["downloadAppUpdate"]);
+  // the menu bar icon's menu shows it only when there is one to take
+  assert.equal(byLabel(menus.trayMenu(with_({ state: "idle" }), tr), "app.update.check"), undefined);
+  assert.deepEqual(byLabel(menus.trayMenu(with_({ state: "available", version: "1.3.0", how: "squirrel" }), tr), "app.update.install").action,
+    ["installAppUpdate"]);
+});
+
 test("the menu bar: the app, Edit, View, Hub, Window, Help — in the Mac's order", () => {
   const bar = menus.menuBar(model([hub("main")]), tr);
   assert.deepEqual(bar.map((m) => m.label), ["Hub", "<app.menu.edit>", "<app.menu.view>", "<app.menu.hub>", "<app.menu.window>", "<app.menu.help>"]);

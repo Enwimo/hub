@@ -1,6 +1,6 @@
 // The hub's desktop app (desktop/README.md): a window over each hub's own page on 127.0.0.1. The hub lives without it —
 // its service, sessions and Telegram run with every window closed or the app gone; the app only shows.
-import { BrowserWindow, app, nativeTheme, protocol, shell } from "electron";
+import { BrowserWindow, Notification, app, autoUpdater, dialog, nativeTheme, net, protocol, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,7 @@ import * as screens from "./screens.mjs";
 import { Store } from "./settings.mjs";
 import * as waiting from "./waiting.mjs";
 import * as hubwindow from "./hubwindow.mjs";
+import * as updates from "./update.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
 const RETRY_MS = 2000;
@@ -111,6 +112,45 @@ const open = new Map();   // hub name -> Hub
 
 function changed(opts) {
   native?.changed(opts);
+}
+
+// The app's own update (update.mjs): only a built app that names its delivery server (or the open build's pages) asks;
+// a new release is told once, a release below the minimum (the server's or a hub's hello) asks once per run
+let updater = null;
+let askedBelow = false;
+function startUpdates() {
+  const src = app.isPackaged ? updates.source(ROOT) : null;
+  const u = new updates.Updater({
+    src, version: app.getVersion(), platform: updates.platformOf(), appPath: install.appPath({ packaged: app.isPackaged, execPath: process.execPath }),
+    fetch: (url, opts) => net.fetch(url, { ...opts, cache: "no-store" }), autoUpdater, log,
+    openExternal: (url) => shell.openExternal(url),
+    lang: () => uiLang(), hubMins: () => [...open.values()].map((h) => h.info?.desktop_min),
+    changed: () => { changed(); belowMin(u); },
+    notify: (o) => {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({ title: tr("app.update.notify_title", { version: o.latest }), body: o.notes || tr("app.update.notify_body") });
+      n.on("click", () => u.install());   // a press, as in the menu: nothing downloads before one
+      n.show();
+    },
+  });
+  if (src) {
+    setTimeout(() => u.check(), 60 * 1000);   // not at the start: the window first
+    setInterval(() => u.check(), updates.EVERY_MS).unref?.();
+  }
+  return u;
+}
+
+// below the minimum: once per run, the app asks to update itself (the hub's page goes on working meanwhile)
+async function belowMin(u) {
+  const v = u.view();
+  if (!v.below || askedBelow || v.state !== "available") return;
+  askedBelow = true;
+  const { response } = await dialog.showMessageBox({
+    type: "warning", message: tr("app.update.below_title"), detail: tr("app.update.below_detail", { min: v.min, version: app.getVersion() }),
+    buttons: [tr(v.version && v.how === "squirrel" ? "app.update.below_install" : "app.update.below_download"), tr("app.update.later")],
+    defaultId: 0, cancelId: 1,
+  });
+  if (response === 0) u.install();
 }
 
 class Hub {
@@ -698,8 +738,9 @@ function start() {
     log(`start ${app.getVersion()} electron ${process.versions.electron}`);
     appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log });
     appui = new AppUi({ root: ROOT, tr, lang: uiLang, settings: appSettings, log, windowsChanged: () => changed({ windows: true }) });
+    updater = startUpdates();
     native = platform.install({
-      root: ROOT, log, settings: appSettings, appui, tr, e2e: E2E_KNOBS,
+      root: ROOT, log, settings: appSettings, appui, tr, e2e: E2E_KNOBS, updater,
       hubs: () => [...open.values()],
       hubFor,
       hubOfContents: hubOf,

@@ -546,6 +546,10 @@ class DeveloperID(unittest.TestCase):
         self.assertNotIn(b"@@HUB_DELIVER_", script)
         with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
             self.assertEqual(json.load(f)["install"], {"bound": True, "server": "https://deliver.example.test"})
+        # where the app asks for its own update: beside its code, with how it is signed (Squirrel needs a Developer ID)
+        with open(os.path.join(self.root, "work", "stage", "deliver.json")) as f:
+            self.assertEqual(json.load(f), {"url": "https://deliver.example.test", "key": "a-build-key",
+                                            "sign": "developer-id"})
 
     def test_a_developer_id_build_without_its_server_is_refused_before_building(self):
         out = io.StringIO()

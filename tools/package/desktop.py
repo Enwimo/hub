@@ -345,6 +345,20 @@ def install_script(flavor, deliver_url=None, deliver_key=None, pages=None):
     return data, bound
 
 
+def source_into(staged, url, key, pages, sign):
+    """deliver.json beside the app's code (in app.asar): where the app asks for its own update (desktop/src/update.mjs)
+    — the team's server and build key and how the app is signed (Squirrel.Mac replaces only a Developer ID app), or the
+    open build's pages. None of them — no file: the app never asks."""
+    doc = {"url": url, "key": key, "sign": sign} if url and key else {"pages": pages.rstrip("/")} if pages else None
+    if doc is None:
+        return None
+    os.makedirs(staged, exist_ok=True)
+    path = os.path.join(staged, "deliver.json")
+    with open(path, "w") as f:
+        json.dump(doc, f)
+    return path
+
+
 def deliver_of(a):
     """(url, key) of --deliver-url and --deliver-key (a 0600 file), or (None, None); Stop on a wrong one."""
     if not a.deliver_url and not a.deliver_key:
@@ -914,6 +928,7 @@ def build(a):
     keychain = None
     try:
         staged = stage(work, a.version, mode=a.mode)
+        source_into(staged, url, key, a.pages, a.sign)
         want = plan(staged, a.flavor, a.mode)
         version, _ = electron_of(staged)
         if s:

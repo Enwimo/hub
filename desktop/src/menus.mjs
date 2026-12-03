@@ -4,11 +4,25 @@
 // test reads them). Every text is an app.* key through tr(key, params).
 //
 // model: {appName, appVersion, hubs: [{name, title, waiting, state}], current: <name of the hub the menus act on> | null,
-// updateReady?}. state is the hub's own (main.mjs Hub.state): "ok", "busy", "old", "starting", "foreign", "down",
-// "stuck", "missing"; installed: false — the window of a hub not installed yet (nothing to remove).
+// appUpdate?}. state is the hub's own (main.mjs Hub.state): "ok", "busy", "old", "starting", "foreign", "down",
+// "stuck", "missing"; installed: false — the window of a hub not installed yet (nothing to remove). appUpdate: the app's
+// own update (update.mjs Updater.view: {state, version, how, why}), absent where the app has nowhere to ask.
 import * as waiting from "./waiting.mjs";
 
 const SEP = { type: "separator" };
+
+// the app's own update in its menu: check, "Update Hub to X" (or "Download Hub X" where the app cannot replace itself),
+// the download under way, or the .dmg after a failure; null — the app has nowhere to ask (a checkout)
+export function updateItem(model, tr) {
+  const u = model.appUpdate;
+  if (!u) return null;
+  if (u.state === "downloading" || u.state === "ready") return { label: tr("app.update.downloading", { version: u.version }), enabled: false };
+  if (u.state === "error") return { label: tr("app.update.download", { version: u.version }), action: ["downloadAppUpdate"] };
+  if (u.state === "available" && u.version) {
+    return { label: tr(u.how === "squirrel" ? "app.update.install" : "app.update.download", { version: u.version }), action: ["installAppUpdate"] };
+  }
+  return { label: tr(u.state === "checking" ? "app.update.checking" : "app.update.check"), enabled: u.state !== "checking", action: ["checkAppUpdate"] };
+}
 
 export function currentOf(model) {
   return model.hubs.find((h) => h.name === model.current) || null;
@@ -39,6 +53,7 @@ function appMenu(model, tr) {
     label: model.appName,
     submenu: [
       { label: tr("app.menu.about", { name: model.appName }), action: ["about"] },
+      ...[updateItem(model, tr)].filter(Boolean),
       SEP,
       { label: tr("app.menu.hub_settings"), accelerator: "Command+,", enabled: !!currentOf(model), action: ["hubSettings"] },
       { label: tr("app.menu.app_settings"), action: ["appSettings"] },
@@ -170,7 +185,10 @@ export function trayMenu(model, tr) {
     items.push(SEP);
     for (const h of model.hubs) items.push({ label: hubLabel(h), action: ["reveal", h.name] });
   }
-  items.push(SEP, { label: tr("app.menu.app_settings"), action: ["appSettings"] }, SEP, { label: tr("app.menu.quit", { name: model.appName }), action: ["quit"] });
+  // a release waiting for the press: in the menu bar icon's menu too, where an app without a window is reached
+  const up = model.appUpdate?.state === "available" && model.appUpdate.version ? updateItem(model, tr) : null;
+  items.push(SEP, ...(up ? [up] : []), { label: tr("app.menu.app_settings"), action: ["appSettings"] }, SEP,
+    { label: tr("app.menu.quit", { name: model.appName }), action: ["quit"] });
   return items;
 }
 
