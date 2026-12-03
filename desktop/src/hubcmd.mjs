@@ -25,11 +25,13 @@ export function find(hubName, { home = os.homedir(), exists = (p) => { try { fs.
   return exists(file) ? file : null;
 }
 
-// the environment of the command: a GUI app starts with a bare PATH; the main hub whose service names another state
-// folder (its agent's variables) gets it said, as the command takes it from the environment
+// the environment of the command: a GUI app starts with a bare PATH; a hub's own folders are never taken from whoever
+// started the app (a shell that exports another hub's), and the main hub whose service names another state folder than
+// the default (its agent's variables) gets it said, as the command takes it from the environment
 export function envFor(entry, { home = os.homedir(), env = process.env } = {}) {
   const out = { ...env, PATH: [path.join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", env.PATH || "/usr/bin:/bin"].join(":") };
-  if (entry.name === "main" && entry.state) out.HUB_STATE_DIR = entry.state;
+  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_CONFIG"]) delete out[k];
+  if (entry.name === "main" && entry.state && path.resolve(entry.state) !== path.join(home, ".hub-core")) out.HUB_STATE_DIR = entry.state;
   return out;
 }
 

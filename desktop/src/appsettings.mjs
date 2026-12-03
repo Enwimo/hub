@@ -105,6 +105,7 @@ export class AppSettings {
   // ev — a keydown of the screen, or null (no shortcut). {result: "ok" | "invalid" | "busy", state}: a refused key leaves
   // the shortcut that was there working
   setShortcut(ev) {
+    const wasPaused = this.paused;
     this.paused = false;   // the answer below decides what is registered
     const prev = this.store.get().shortcut;
     if (ev === null) {
@@ -114,7 +115,10 @@ export class AppSettings {
       return { result: "ok", state: this.state() };
     }
     const accel = shortcut.fromKeyEvent(ev);
-    if (!accel) return { result: "invalid", state: this.state() };
+    if (!accel) {   // a key that cannot be one: the one let go for the recording comes back
+      if (wasPaused && prev && !globalShortcut.isRegistered(prev)) this.register(prev);
+      return { result: "invalid", state: this.state() };
+    }
     if (accel === prev && this.status === "ok" && globalShortcut.isRegistered(prev)) return { result: "ok", state: this.state() };
     if (prev) globalShortcut.unregister(prev);
     if (this.register(accel) === "ok") {

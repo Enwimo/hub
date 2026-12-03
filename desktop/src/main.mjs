@@ -143,6 +143,7 @@ class Hub {
     const win = hubwindow.create(this, ses, windows.read()[this.entry.name]);
     this.win = win;
     this.state = "starting";   // a new window knows nothing yet: a route asked now waits for hello (go)
+    this.revealed = false;
     win.webContents.on("page-title-updated", (event, title) => {
       win.setTitle(this.title());
       const n = waiting.fromTitle(title);
@@ -152,7 +153,7 @@ class Hub {
       }
     });
     win.on("close", (event) => {
-      windows.save(this.entry.name, win);
+      if (this.revealed) windows.save(this.entry.name, win);   // a window never shown holds the default place, not the person's
       if (quitting || !keepWarm()) return;
       event.preventDefault();   // closing hides: the page stays alive behind it, the next open is at once
       win.hide();
@@ -181,6 +182,7 @@ class Hub {
   reveal() {
     this.quiet = false;
     const win = this.window();
+    this.revealed = true;
     native?.willShow();   // a Mac app with no window is out of the Dock: it must be back in it before the window shows
     const saved = this.saved;   // the place it had: applied once, at the first show
     this.saved = null;
@@ -276,8 +278,9 @@ class Hub {
 }
 
 // closing a window hides it where the app stays reachable without one: the Dock and the menu bar of a Mac. Elsewhere
-// (no tray yet) closing the last window quits, or the app would run on with nothing to bring it back
-// (the person's "keep the hub ready in the background" setting says no: windows close for real)
+// (no tray yet) closing the last window quits, or the app would run on with nothing to bring it back.
+// The person's "keep the hub ready in the background" setting says no: windows close for real (no page behind them, no
+// notifications until the next open), and the app stays, as an accessory with its menu bar icon — that icon is its door
 function keepWarm() {
   const set = process.env.HUB_DESKTOP_KEEP_WARM;
   if (set === "1") return true;

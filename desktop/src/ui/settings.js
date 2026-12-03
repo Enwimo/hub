@@ -27,7 +27,7 @@ function stop() {
 }
 
 sc.addEventListener("click", () => {
-  if (recording) return;
+  if (recording || !state) return;   // (the first state has not come yet)
   recording = true;
   hubApp.recording(true);    // the shortcut in force is let go: pressing it would never reach this page
   show(state);
