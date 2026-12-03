@@ -192,7 +192,7 @@ test("the context menu: only what is allowed is in it", () => {
     assert.deepEqual(contextmenu.items({ linkURL: own }, entry, tr).map((i) => i.action?.[0]), ["copyLink"], own);
   }
   // other schemes: nothing about them at all
-  for (const odd of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "agentshub://open", "https://u:p@example.test/"]) {
+  for (const odd of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "icons8-hub://open", "https://u:p@example.test/"]) {
     const got = contextmenu.items({ linkURL: odd }, entry, tr).map((i) => i.action?.[0]);
     assert.ok(!got.includes("openLink"), odd);
   }

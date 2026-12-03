@@ -47,6 +47,7 @@ export class FakeHub {
     if (!bare) {
       fs.mkdirSync(this.state, { recursive: true });
       fs.writeFileSync(path.join(this.state, "page-local"), JSON.stringify({ token: this.token }), { mode: 0o600 });
+      fs.writeFileSync(path.join(this.state, "journal.jsonl"), "");   // a hub lives here (hubs.mjs hubIn)
     }
     this.web = await listen((req, res) => this.serve("web", req, res), ports.web);
     this.files = await listen((req, res) => this.serve("files", req, res), ports.files);

@@ -268,7 +268,7 @@ test("a second start with a link: the same window goes to the session, and `hub 
   app = await launch(hub);
   const win = await hubPage();
   const ack = "0123456789abcdef0123456789abcdef";
-  const second = spawn(EXE, [ROOT, ...OS_SANDBOX_OFF, `agentshub://open?hub=maps&to=s/alpha/q7&ack=${ack}`],
+  const second = spawn(EXE, [ROOT, ...OS_SANDBOX_OFF, `icons8-hub://open?hub=maps&to=s/alpha/q7&ack=${ack}`],
     { env: env(hub), stdio: "ignore" });
   const code = await new Promise((r) => second.on("exit", r));
   assert.equal(code, 0);

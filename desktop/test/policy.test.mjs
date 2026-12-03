@@ -8,7 +8,7 @@ const HUB = { name: "main", web: "http://127.0.0.1:8787", files: "http://127.0.0
 test("the browser gets only http, https and mailto, short, without a user in the address", () => {
   const ok = ["https://example.test/a?b=c", "http://example.test", "mailto:x@example.test", "https://xn--e1afmkfd.example/"];
   const bad = [
-    "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "hubapp://status", "agentshub://open",
+    "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "hubapp://status", "icons8-hub://open",
     "https://user:pw@example.test/", "https://bank.example@evil.example/", "smb://host/share", "ftp://example.test",
     // this machine: the browser would give the program on that port the hub's cookie
     "http://127.0.0.1:9000/", "http://localhost:8787/", "http://[::1]:1/", "http://x.localhost/",
@@ -85,16 +85,16 @@ test("downloads only from the hub", () => {
 });
 
 test("a link of the app only navigates; anything odd in it is refused whole", () => {
-  assert.deepEqual(policy.deepLink("agentshub://open"), { hub: "main", hash: "#/" });
-  assert.deepEqual(policy.deepLink("agentshub://open?hub=maps&to=s/maps/q42"), { hub: "maps", hash: "#/s/maps/q42" });
-  assert.deepEqual(policy.deepLink("agentshub://open?to=settings"), { hub: "main", hash: "#/settings" });
-  assert.deepEqual(policy.deepLink("agentshub://open?to=files"), { hub: "main", hash: "#/", files: true });
-  assert.deepEqual(policy.deepLink("agentshub://open?to=s/%CE%B1%CE%B2"), { hub: "main", hash: "#/s/%CE%B1%CE%B2" });
+  assert.deepEqual(policy.deepLink("icons8-hub://open"), { hub: "main", hash: "#/" });
+  assert.deepEqual(policy.deepLink("icons8-hub://open?hub=maps&to=s/maps/q42"), { hub: "maps", hash: "#/s/maps/q42" });
+  assert.deepEqual(policy.deepLink("icons8-hub://open?to=settings"), { hub: "main", hash: "#/settings" });
+  assert.deepEqual(policy.deepLink("icons8-hub://open?to=files"), { hub: "main", hash: "#/", files: true });
+  assert.deepEqual(policy.deepLink("icons8-hub://open?to=s/%CE%B1%CE%B2"), { hub: "main", hash: "#/s/%CE%B1%CE%B2" });
   const ack = "0123456789abcdef0123456789abcdef";
-  assert.equal(policy.deepLink(`agentshub://open?ack=${ack}`).ack, ack);
-  for (const u of ["agentshub://run?cmd=x", "agentshub://open?hub=Main", "agentshub://open?hub=../x",
-    "agentshub://open?to=s/../../etc", "agentshub://open?to=s/a/b", "agentshub://open?to=javascript:x",
-    "agentshub://open?ack=xyz", "https://open", "agentshub:open?to=s/%2F", "x"]) {
+  assert.equal(policy.deepLink(`icons8-hub://open?ack=${ack}`).ack, ack);
+  for (const u of ["icons8-hub://run?cmd=x", "icons8-hub://open?hub=Main", "icons8-hub://open?hub=../x",
+    "icons8-hub://open?to=s/../../etc", "icons8-hub://open?to=s/a/b", "icons8-hub://open?to=javascript:x",
+    "icons8-hub://open?ack=xyz", "https://open", "icons8-hub:open?to=s/%2F", "x"]) {
     assert.equal(policy.deepLink(u), null, u);
   }
 });

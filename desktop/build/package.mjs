@@ -15,7 +15,7 @@ import { FuseV1Options, FuseVersion, flipFuses, getCurrentFuseWire } from "@elec
 import { ENTITLEMENTS, SIGNED_WITH, fuses } from "./fuses.mjs";
 
 export const NAME = "Hub";
-export const SCHEME = "agentshub";
+export const SCHEME = "icons8-hub";
 export const MIN_MACOS = "13.5";
 // what the app never carries: its tests, its build, the stand-in hubs of e2e, the docs
 export const IGNORE = [/^\/test(\/|$)/, /^\/e2e(\/|$)/, /^\/build(\/|$)/, /^\/README\.md$/, /^\/\.[^/]*$/];

@@ -77,8 +77,15 @@ export function mainHub({ home = os.homedir(), platform = process.platform, env 
       ports.files = port(env.HUB_FILES_PORT) || ports.files;
     } catch { /* no agent: the state folder decides */ }
   }
-  if (!service && !fs.existsSync(state)) return null;
+  if (!service && !hubIn(state)) return null;
   return entry(MAIN, state, ports, null, service);
+}
+
+// a hub lives in the folder: its supervisor's file or its journal — a bare ~/.hub-core (a folder other tools keep, an
+// install that never finished) is no hub to repair, the machine gets a new one
+export const HUB_MARKS = Object.freeze(["hub-up.json", "journal.jsonl"]);
+export function hubIn(state) {
+  return HUB_MARKS.some((name) => fs.existsSync(path.join(state, name)));
 }
 
 // the instances of the registry, sorted by name; a broken file or a gone state folder is skipped

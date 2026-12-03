@@ -26,6 +26,10 @@ test("the main hub: by its launchd agent on a Mac (its state folder and ports), 
   const h = home();
   assert.equal(hubs.mainHub({ home: h, platform: "linux" }), null);
   fs.mkdirSync(path.join(h, ".hub-core"));
+  // a bare folder (other tools keep one, an install that never finished) is no hub: the machine gets a new one
+  fs.mkdirSync(path.join(h, ".hub-core", "bin"));
+  assert.equal(hubs.mainHub({ home: h, platform: "linux" }), null);
+  fs.writeFileSync(path.join(h, ".hub-core", "journal.jsonl"), "");
   const plain = hubs.mainHub({ home: h, platform: "linux" });
   assert.equal(plain.web, "http://127.0.0.1:8787");
   assert.equal(plain.files, "http://127.0.0.1:8788");
@@ -41,6 +45,7 @@ test("the main hub: by its launchd agent on a Mac (its state folder and ports), 
 test("the main hub's ports never come from the app's own environment: a terminal of another hub exports its own", () => {
   const h = home();
   fs.mkdirSync(path.join(h, ".hub-core"));
+  fs.writeFileSync(path.join(h, ".hub-core", "hub-up.json"), "{}");
   const other = { HUB_WEB_PORT: "8790", HUB_FILES_PORT: "8791" };   // an instance's terminal started the app
   for (const platform of ["linux", "darwin"]) {
     const got = hubs.mainHub({ home: h, platform, env: other });

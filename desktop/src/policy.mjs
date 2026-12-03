@@ -130,14 +130,14 @@ export function downloadOk(url, entry) {
   return isHub(url, entry);
 }
 
-// the hub's route a link of the app leads to: agentshub://open[?hub=<name>][&to=s/<session>[/qN]|settings|files]
+// the hub's route a link of the app leads to: icons8-hub://open[?hub=<name>][&to=s/<session>[/qN]|settings|files]
 // [&ack=<32 hex>]. Navigation only, never an action: any site can open such a link. Anything else in it is dropped.
 const SESSION = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u;
 const HUB_NAME = /^(main|[a-z][a-z0-9-]{1,15})$/;
 export function deepLink(url) {
   const u = parse(url);
-  if (!u || u.protocol !== "agentshub:") return null;
-  // agentshub://open?… — the host is the verb; a WHATWG parser keeps it as the host of a non-special scheme
+  if (!u || u.protocol !== "icons8-hub:") return null;
+  // icons8-hub://open?… — the host is the verb; a WHATWG parser keeps it as the host of a non-special scheme
   const verb = (u.host || u.pathname.replace(/^\/+/, "")).toLowerCase();
   if (verb !== "open") return null;
   const out = { hub: "main", hash: "#/" };

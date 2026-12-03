@@ -14,7 +14,7 @@ the build stops and says why:
    install script runs;
 2. Electron's zip for macOS, its sha256 from the checksums of the locked `electron` package: nothing unchecked goes in;
 3. Hub.app by desktop/build/package.mjs (@electron/packager, no signing): app.asar with its integrity in Info.plist,
-   the agentshub: scheme, the microphone's reason (InfoPlist.strings of each language that has it), macOS 13.5+;
+   the icons8-hub: scheme, the microphone's reason (InfoPlist.strings of each language that has it), macOS 13.5+;
    then the fuses of desktop/build/fuses.mjs;
 4. the signature from the inside out — every program and library, each framework and helper, the app last: ad hoc
    (`-`), or the Developer ID of the signing settings with the hardened runtime, a secure timestamp and the

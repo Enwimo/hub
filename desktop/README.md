@@ -67,7 +67,7 @@ What decides is in plain modules with their own tests (`menus`, `contextmenu`, `
   page and its "Files", images from anywhere over https. The hub sends no policy itself, so the page in a browser is
   unchanged. A violation is reported to `/api/app/csp`, which the app takes for itself and writes to its log.
   `tests/test_desktop.py PageUnderPolicy` walks the real page under it.
-- **Links.** `agentshub://open[?hub=<name>][&to=s/<session>[/qN]|settings|files][&ack=<32 hex>]` navigates and does
+- **Links.** `icons8-hub://open[?hub=<name>][&to=s/<session>[/qN]|settings|files][&ack=<32 hex>]` navigates and does
   nothing else; anything odd in it refuses it whole.
 
 Electron's [security checklist](https://www.electronjs.org/docs/latest/tutorial/security) is followed item by item;

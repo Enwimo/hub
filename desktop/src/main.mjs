@@ -704,7 +704,7 @@ function link(url) {
 }
 
 function linkIn(argv) {
-  return (argv || []).find((a) => typeof a === "string" && a.startsWith("agentshub:"));
+  return (argv || []).find((a) => typeof a === "string" && a.startsWith("icons8-hub:"));
 }
 
 // with no link: every hub of the machine gets its window; none at all — the main one's, which says so
@@ -749,7 +749,7 @@ function start() {
     const url = linkIn(argv);
     if (!(url && link(url))) showAll();
   });
-  app.on("open-url", (event, url) => {   // macOS: agentshub:// links
+  app.on("open-url", (event, url) => {   // macOS: icons8-hub:// links
     event.preventDefault();
     if (app.isReady()) link(url);
     else coldLinks.push(url);

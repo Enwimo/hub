@@ -34,7 +34,7 @@ APP_ENTS = ["com.apple.security.cs.allow-jit", "com.apple.security.device.audio-
 JIT = ["com.apple.security.cs.allow-jit"]
 PLAN = {"fuses": {"RunAsNode": False, "OnlyLoadAppFromAsar": True},
         "entitlements": {"app": APP_ENTS, "Helper (Renderer)": JIT, "Helper (GPU)": JIT},
-        "reasons": {e: "why" for e in APP_ENTS}, "name": "Hub", "scheme": "agentshub", "min_macos": "13.5"}
+        "reasons": {e: "why" for e in APP_ENTS}, "name": "Hub", "scheme": "icons8-hub", "min_macos": "13.5"}
 
 
 def load():
@@ -84,7 +84,7 @@ def fake_app(root, version="1.0.0", flavor="team"):
         put(os.path.join(c, "Frameworks", helper + ".app", "Contents", "MacOS", helper), THIN)
     info = {"CFBundleIdentifier": m.IDS[flavor], "CFBundleExecutable": "Hub", "CFBundleName": "Hub",
             "CFBundleShortVersionString": version, "LSMinimumSystemVersion": "13.5",
-            "CFBundleURLTypes": [{"CFBundleURLName": "Hub", "CFBundleURLSchemes": ["agentshub"]}],
+            "CFBundleURLTypes": [{"CFBundleURLName": "Hub", "CFBundleURLSchemes": ["icons8-hub"]}],
             "NSMicrophoneUsageDescription": "the microphone",
             "ElectronAsarIntegrity": {"Resources/app.asar": {"algorithm": "SHA256",
                                                              "hash": m.asar_header_hash(
@@ -194,7 +194,8 @@ class Pieces(unittest.TestCase):
         with open(self.m.BUDGET) as f:
             budget = json.load(f)
         for plat in ("mac-arm64", "mac-x64"):
-            self.assertEqual(set(budget[plat]), {"app", "zip", "dmg"})
+            self.assertEqual(set(budget[plat]), {"app", "app_lean", "zip", "dmg"})
+            self.assertLessEqual(budget[plat]["dmg"], 800 * 10 ** 6)   # the acceptance limit (spec §10.1)
             self.assertTrue(all(isinstance(v, int) and v > 10 ** 7 for v in budget[plat].values()))
         over = budget["mac-arm64"]["dmg"] + 1
         self.assertEqual(len(self.m.check_budget({"dmg": over, "zip": 1}, "arm64")), 1)

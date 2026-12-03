@@ -306,7 +306,7 @@ class AppRelease(Folder):
 
 
 class OpenTheApp(unittest.TestCase):
-    """core/desktop.open_app: the app's window by agentshub://open, acknowledged by the app in <state>/desktop-open.ack."""
+    """core/desktop.open_app: the app's window by icons8-hub://open, acknowledged by the app in <state>/desktop-open.ack."""
     def setUp(self):
         self.state = tempfile.mkdtemp(prefix="apphello-open-")
         self.addCleanup(current.rmtree, self.state)
@@ -352,9 +352,9 @@ class OpenTheApp(unittest.TestCase):
         (cmd,) = self.calls
         self.assertEqual(cmd[:3], ["open", "-a", self.app])
         url = cmd[3]
-        self.assertRegex(url, r"^agentshub://open\?hub=main&ack=[0-9a-f]{32}$")
+        self.assertRegex(url, r"^icons8-hub://open\?hub=main&ack=[0-9a-f]{32}$")
         self.assertEqual(self.opened(name="maps"), desktop.OPENED)
-        self.assertRegex(self.calls[-1][3], r"^agentshub://open\?hub=maps&ack=[0-9a-f]{32}$")
+        self.assertRegex(self.calls[-1][3], r"^icons8-hub://open\?hub=maps&ack=[0-9a-f]{32}$")
         self.assertNotEqual(self.calls[0][3], self.calls[1][3])   # a new nonce each time
 
     def test_silence_or_a_stale_ack_is_the_browser(self):

@@ -174,6 +174,7 @@ test("the install stops: its words, its log, and Try again runs it once more", {
 test("a main hub's folder with no service: Repair runs the same install for that folder, then its page", { skip: needsStand() }, async () => {
   hub = await mainHub();
   fs.mkdirSync(hub.state, { recursive: true });   // the data stayed, the service went
+  fs.writeFileSync(path.join(hub.state, "journal.jsonl"), "");   // a hub's data: its journal (a bare folder is no hub)
   app = await launch(hub, ports(hub));
   const win = await app.firstWindow();
   await win.waitForSelector('main[data-state="missing"]', { timeout: 20000 });

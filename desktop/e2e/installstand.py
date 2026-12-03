@@ -52,6 +52,8 @@ os.makedirs(state, exist_ok=True)
 fd = os.open(os.path.join(state, "page-local"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
     json.dump({"token": os.environ["STUB_TOKEN"]}, f)
+with open(os.path.join(state, "hub-up.json"), "w") as f:   # what the started service writes: a hub lives here
+    json.dump({"pid": os.getpid()}, f)
 say(step="service", ok=True)
 say(step="start")
 time.sleep(0.2)

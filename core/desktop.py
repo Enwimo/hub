@@ -1,9 +1,9 @@
 """The desktop app of the hub (spec of the Mac app §8): what the core knows of it — the app writes <state>/desktop.json
-(its id and path) when it is there; `hub open` opens the app's window of this hub through agentshub://open and waits up
+(its id and path) when it is there; `hub open` opens the app's window of this hub through icons8-hub://open and waits up
 to WAIT s for the app to acknowledge it in <state>/desktop-open.ack (the nonce of the link, one line). No app, the app
 did not answer, not a Mac — False, and `hub open` opens the browser, as before.
 
-The link only navigates (the app drops what it does not know): a site can open agentshub:// too."""
+The link only navigates (the app drops what it does not know): a site can open icons8-hub:// too."""
 import json
 import os
 import plistlib
@@ -95,7 +95,7 @@ def open_app(state_dir, name=None, run=subprocess.run, os_name=None, wait=WAIT, 
         return None
     end = time.monotonic() + wait
     nonce = secrets.token_hex(16)
-    url = f"agentshub://open?hub={name or 'main'}&ack={nonce}"
+    url = f"icons8-hub://open?hub={name or 'main'}&ack={nonce}"
     try:
         if run(["open", "-a", path, url], capture_output=True, timeout=wait).returncode != 0:
             return FAILED
