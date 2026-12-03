@@ -254,7 +254,7 @@ question or a failure never meets half of the picture. The closing screen is the
 | `--keys-from <user>` | — | with `--server`: that user's SSH keys reach the hub's user too |
 | `--server --remove` | — | take off what `--server` put on |
 | `--dry-run` | — | the checks and `releases.json` only: what would be installed, nothing changed |
-| `--from-app <path> [--associate]` | — | the desktop app's own run (below) |
+| `--from-app <path> [--associate \| --seed <folder>]` | — | the desktop app's own run (below) |
 
 ## From the desktop app: `--from-app`
 
@@ -275,6 +275,19 @@ difference in that field alone rewrites the file without restarting the hub.
 network, no lock, no launchctl — the hub's own `deploy/mac/app.py associate <state> <label>` puts the identifier into
 the agent's file (or takes it out: no app at the path any more); launchd reads it at the next sign-in. A hub not of
 this install (no `<state>/bin/python3` and `<state>/code`) and a machine other than a Mac: said, nothing done.
+
+`--from-app <path> --seed <folder>` is the self-contained app's install of a new hub with no network
+(`Contents/Resources/seed`, written by `tools/package/desktop.py`): `install.json` there — one flat object of the form
+of a `releases.json` entry plus `platform` and `flavor` — takes the place of `releases.json`; the environment's archive
+is checked by its size and sha256 where it lies and unpacked from there (it stays in the app); another platform or
+build, or a damaged copy, is refused in one line ("download the app again"). The folder reaches setup.py as
+`HUB_INSTALL_SEED`: no hand-over to a newer release and no `releases.json` (the hub's own update asks once it is up),
+and the `seed` step puts Claude Code (`seed/claude`: the binary, `manifest.json`, its signature and `key.asc` — the
+manifest checked by the fingerprint pinned in `core/claudeinstall.py`, the binary by its sum there:
+`core/ownclaude.from_seed`) into `<state>/claude-code/<version>/`, and Chrome's archive into the download's
+`<state>/downloads/chrome-<version>.zip.part` (its sum checked when the hub's own download ends) — each only when it
+is the one the layer names (`CLAUDE_TESTED`, the Chrome pin of `tools/package/versions.json`); what is not is left to
+the hub, as without a seed. The app passes `--seed` for a new hub only, never for a repair.
 
 `HUB_INSTALL="--channel main --move"` gives the same words (either spelling on Windows); the command line wins: its
 `--channel`, `--instance` and its `--move` or `--stay` over those of `HUB_INSTALL` (`--yes` and `--no-open` add up).

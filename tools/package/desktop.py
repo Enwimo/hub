@@ -434,7 +434,8 @@ def release_pins(env):
 def seed_claude(arch, cache, ver):
     """Claude Code `ver` (the release's CLAUDE_TESTED, release_pins) for the platform, from Anthropic's signed release
     (core/claudeinstall): the manifest only after its signature checks out by the pinned key, the binary by its
-    sha256 and size there. -> (binary, manifest bytes, signature bytes, entry)."""
+    sha256 and size there. -> (binary, manifest bytes, signature bytes, the key's bytes, entry): the install checks
+    the manifest again with the key from the seed (the pinned fingerprint is the core's), no network."""
     if REPO not in sys.path:
         sys.path.insert(0, REPO)
     from core import claudeinstall, pgpsig
@@ -475,8 +476,8 @@ def seed_claude(arch, cache, ver):
                         "desktop.py again")
         except dl.Failed as e:
             raise Refused(f"Claude Code {ver} {plat}: {e}") from None
-    return dest, raw, sig, {"version": ver, "platform": plat, "name": name, "size": got["size"],
-                            "sha256": got["checksum"]}
+    return dest, raw, sig, key, {"version": ver, "platform": plat, "name": name, "size": got["size"],
+                                 "sha256": got["checksum"]}
 
 
 def seed_chrome(arch, cache, item):
@@ -506,14 +507,15 @@ def place(src, dst):
 
 def make_seed(work, src, tag, flavor, arch, cache):
     """The first install's seed of one platform (spec §10.1): a folder with the environment (its layer inside), Claude
-    Code with its signed manifest, Chrome for the agents, and seed.json naming each by size and sha256 — what
-    `install.sh --seed` takes instead of the network. -> (folder, seed.json's document)."""
+    Code with its signed manifest and the key, Chrome for the agents, and seed.json naming each by size and sha256 —
+    what `install.sh --seed` takes instead of the network; install.json is the environment's entry for that script
+    (one flat object, the form of a releases.json entry: a shell script reads it). -> (folder, seed.json's document)."""
     folder = os.path.join(work, f"seed-{arch}", SEED)
     shutil.rmtree(os.path.dirname(folder), ignore_errors=True)
     os.makedirs(folder)
     env, sheet = seed_env(src, tag, flavor, arch)
     claude_version, chrome_pin = release_pins(env)
-    claude, raw, sig, centry = seed_claude(arch, cache, claude_version)
+    claude, raw, sig, key, centry = seed_claude(arch, cache, claude_version)
     chrome, chentry = seed_chrome(arch, cache, chrome_pin)
     place(env, os.path.join(folder, os.path.basename(env)))
     with open(os.path.join(folder, "environment.json"), "w") as f:
@@ -524,14 +526,20 @@ def make_seed(work, src, tag, flavor, arch, cache):
         f.write(raw)
     with open(os.path.join(folder, "claude", "manifest.json.sig"), "wb") as f:
         f.write(sig)
+    with open(os.path.join(folder, "claude", "key.asc"), "wb") as f:
+        f.write(key)
     place(chrome, os.path.join(folder, chentry["name"]))
     doc = {"v": 1, "release": tag, "platform": platform_of(arch), "flavor": flavor,
            "environment": {**sheet["archive"], "runtime": sheet["runtime"], "sheet": "environment.json"},
            "claude": {**centry, "path": f"claude/{centry['name']}", "manifest": "claude/manifest.json",
-                      "signature": "claude/manifest.json.sig"},
+                      "signature": "claude/manifest.json.sig", "key": "claude/key.asc"},
            "chrome": chentry}
     with open(os.path.join(folder, "seed.json"), "w") as f:
         json.dump(doc, f, indent=1)
+    with open(os.path.join(folder, "install.json"), "w") as f:
+        json.dump({"platform": doc["platform"], "flavor": flavor, "name": sheet["archive"]["name"],
+                   "size": sheet["archive"]["size"], "sha256": sheet["archive"]["sha256"],
+                   "runtime": sheet["runtime"]}, f)
     return folder, doc
 
 
@@ -552,9 +560,20 @@ def check_seed(res):
             bad.append(f"Resources/seed: no {key} ({rel})")
         elif os.path.getsize(path) != entry.get("size") or fetch.sha256(path) != entry.get("sha256"):
             bad.append(f"Resources/seed/{rel}: not the size and sha256 seed.json names")
-    for rel in (doc.get("claude", {}).get("manifest"), doc.get("claude", {}).get("signature"), "environment.json"):
+    for rel in (doc.get("claude", {}).get("manifest"), doc.get("claude", {}).get("signature"),
+                doc.get("claude", {}).get("key"), "environment.json"):
         if not rel or not os.path.isfile(os.path.join(folder, rel)):
             bad.append(f"Resources/seed: no {rel}")
+    try:   # the install script's entry: the same environment seed.json names
+        with open(os.path.join(folder, "install.json")) as f:
+            flat = json.load(f)
+        env = doc.get("environment") or {}
+        if [flat.get(k) for k in ("platform", "flavor", "name", "size", "sha256", "runtime")] != \
+                [doc.get("platform"), doc.get("flavor"), env.get("name"), env.get("size"), env.get("sha256"),
+                 env.get("runtime")]:
+            bad.append("Resources/seed/install.json: not the environment seed.json names")
+    except (OSError, ValueError) as e:
+        bad.append(f"Resources/seed/install.json: {e}")
     return bad
 
 

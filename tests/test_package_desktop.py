@@ -276,7 +276,7 @@ class Seed(unittest.TestCase):
         sha = self.m.fetch.sha256
         self.asked = []      # which Claude Code and which Chrome the seed asked for: the release's own
         for name, value in (
-                ("seed_claude", lambda arch, cache, ver: self.asked.append(ver) or (claude, b'{}', b"sig", {
+                ("seed_claude", lambda arch, cache, ver: self.asked.append(ver) or (claude, b'{}', b"sig", b"key", {
                     "version": ver, "platform": f"darwin-{arch}", "name": "claude",
                     "size": os.path.getsize(claude), "sha256": sha(claude)})),
                 ("seed_chrome", lambda arch, cache, item: self.asked.append(item["version"]) or (chrome, {
@@ -293,10 +293,21 @@ class Seed(unittest.TestCase):
         # the release's pins (its code-seed), not the checkout's: Claude Code 2.1.300, Chrome 154
         self.assertEqual(self.asked, ["2.1.300", "154.0.1 (Chrome for Testing)"])
         self.assertEqual(sorted(os.listdir(folder)), ["agents-hub-v1.13.0-mac-arm64.tar.gz", "chrome-mac-arm64.zip",
-                                                      "claude", "environment.json", "seed.json"])
-        self.assertEqual(sorted(os.listdir(os.path.join(folder, "claude"))), ["claude", "manifest.json", "manifest.json.sig"])
+                                                      "claude", "environment.json", "install.json", "seed.json"])
+        self.assertEqual(sorted(os.listdir(os.path.join(folder, "claude"))),
+                         ["claude", "key.asc", "manifest.json", "manifest.json.sig"])
+        with open(os.path.join(folder, "install.json")) as f:     # the install script's entry: flat, the environment's
+            flat = json.load(f)
+        self.assertEqual(flat, {"platform": "mac-arm64", "flavor": "team", "name": "agents-hub-v1.13.0-mac-arm64.tar.gz",
+                                "size": doc["environment"]["size"], "sha256": doc["environment"]["sha256"],
+                                "runtime": 2})
         res = os.path.dirname(folder)
         self.assertEqual(self.m.check_seed(res), [])
+        with open(os.path.join(folder, "install.json"), "w") as f:
+            json.dump({**flat, "sha256": "0" * 64}, f)
+        self.assertEqual(len(self.m.check_seed(res)), 1)
+        with open(os.path.join(folder, "install.json"), "w") as f:
+            json.dump(flat, f)
         with open(os.path.join(folder, "chrome-mac-arm64.zip"), "ab") as f:     # a part changed after the build
             f.write(b"x")
         self.assertEqual(len(self.m.check_seed(res)), 1)
@@ -568,8 +579,8 @@ class DeveloperID(unittest.TestCase):
         self.seed_src = factory_out(self.root)
         cl, ch = put(os.path.join(self.root, "c", "claude"), THIN), put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
         entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
-        self.fake_claude = lambda arch, cache, ver: (cl, b"{}", b"s", entry(cl, version=ver, platform=f"darwin-{arch}",
-                                                                        name="claude"))
+        self.fake_claude = lambda arch, cache, ver: (cl, b"{}", b"s", b"k", entry(cl, version=ver,
+                                                                                  platform=f"darwin-{arch}", name="claude"))
         self.fake_chrome = lambda arch, cache, item: (ch, entry(ch, version="155", name="chrome.zip"))
         self.key = put(os.path.join(self.root, "build.key"), b"a-build-key\n")
         os.chmod(self.key, 0o600)
@@ -696,7 +707,7 @@ class DeveloperID(unittest.TestCase):
         claude = put(os.path.join(self.root, "c", "claude"), THIN)
         chrome = put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
         entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
-        with mock.patch.object(self.m, "seed_claude", lambda arch, cache, ver: (claude, b"{}", b"s", entry(
+        with mock.patch.object(self.m, "seed_claude", lambda arch, cache, ver: (claude, b"{}", b"s", b"k", entry(
                 claude, version="2.1.332", platform="darwin-arm64", name="claude"))), \
                 mock.patch.object(self.m, "seed_chrome", lambda arch, cache, item: (chrome, entry(chrome, version="155",
                                                                                            name="chrome.zip"))):

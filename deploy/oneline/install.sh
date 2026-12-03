@@ -29,6 +29,10 @@
 #                             {"say"}, {"fail","log"} - steps check, env, code, service, start
 #   --associate               with --from-app: a hub that stands only gets the app's identifier in its agent's file
 #                             (deploy/mac/app.py associate) - no download, no launchctl, nothing else
+#   --seed <folder>           with --from-app: the app's own copy of the release (Contents/Resources/seed, its
+#                             install.json) instead of releases.json and the download - the environment checked by its
+#                             size and sha256 there, unpacked from where it lies; the folder goes to setup.py
+#                             (HUB_INSTALL_SEED: Claude Code and Chrome for the agents from it, no network at all)
 #   --dry-run                 the checks and releases.json only: what would be installed; nothing is changed
 # Environment: HUB_DELIVER_URL (another delivery server: https, or http on this machine only), HUB_DELIVER_KEY (the
 # build key when the server did not write one in), HUB_STATE_DIR (the hub's state folder), HTTPS_PROXY, SSL_CERT_FILE.
@@ -482,7 +486,7 @@ Usage: curl -fsSL <install line from the team chat> | bash -s -- [flags]
   --keys-from <user>      with --server: that user's SSH keys reach the hub's user too (besides yours)
   --server --remove       take off what --server put on
   --dry-run               the checks and what would be installed; nothing is changed
-  --from-app <path> [--associate]   the desktop app's own run (its course on fd 3)
+  --from-app <path> [--associate | --seed <folder>]   the desktop app's own run (its course on fd 3)
 The same flags may come in HUB_INSTALL="..." (the app's only on the command line).
 EOF
 }
@@ -890,6 +894,55 @@ download() {   # the archive into downloads/<name>.part, continued if a run befo
   return 0
 }
 
+read_seed() {   # --seed: the app's install.json instead of releases.json -> SHELL_SHA, SHELL_SIZE, SHELL_RUNTIME, ARCHIVE
+  # (tools/package/desktop.py writes it: one flat object, the same forms as a releases.json entry)
+  local f="$SEED/install.json" doc plat flav
+  if [ ! -f "$f" ]; then
+    refuse "the app's copy of the hub is damaged (no $f): download the app again"
+    return 1
+  fi
+  doc=$(flat_json "$f")
+  ARCHIVE=$(field "$doc" name)
+  SHELL_SHA=$(field "$doc" sha256)
+  SHELL_SIZE=$(field "$doc" size)
+  SHELL_RUNTIME=$(field "$doc" runtime)
+  plat=$(field "$doc" platform)
+  flav=$(field "$doc" flavor)
+  SHELL_URL=   # nothing is downloaded
+  case $ARCHIVE in ''|*[!A-Za-z0-9._+-]*|.*) ARCHIVE= ;; *.tar.gz) ;; *) ARCHIVE= ;; esac
+  case $SHELL_SHA in *[!0-9a-f]*) ARCHIVE= ;; esac
+  case $SHELL_SIZE in ''|*[!0-9]*) ARCHIVE= ;; esac
+  case $SHELL_RUNTIME in ''|*[!0-9]*) ARCHIVE= ;; esac
+  if [ -z "$ARCHIVE" ] || [ ${#SHELL_SHA} -ne 64 ]; then
+    refuse "the app's copy of the hub is damaged ($f is not of the form this script knows): download the app again"
+    return 1
+  fi
+  if [ "$plat" != "$PLATFORM" ]; then
+    refuse "this app is built for ${plat:-another computer}, and this one is $PLATFORM: download the app for this computer"
+    return 1
+  fi
+  if [ "$flav" != "$HUB_INSTALL_FLAVOR" ]; then
+    refuse "the app's copy of the hub is of another build (${flav:-none}, not $HUB_INSTALL_FLAVOR): download the app again"
+    return 1
+  fi
+  return 0
+}
+
+take_seed() {   # --seed: the environment's archive where it lies in the app, its size and sum checked -> PART_FILE
+  local file="$SEED/$ARCHIVE" have got
+  have=0
+  [ -f "$file" ] && have=$(wc -c < "$file" | tr -d ' ')
+  got=
+  [ "${have:-0}" -eq "$SHELL_SIZE" ] && got=$($SUM "$file" 2>/dev/null | awk '{ print $1 }')
+  if [ "$got" != "$SHELL_SHA" ]; then
+    note "seed $file: size ${have:-0} of $SHELL_SIZE, sha256 ${got:-not read}"
+    refuse "the app's copy of the hub is damaged (its environment does not match its sha256): download the app again"
+    return 1
+  fi
+  PART_FILE=$file
+  return 0
+}
+
 shell_ok() {   # an environment folder this script finished: its mark, its platform, its installer, its Python starts,
   # and every file it unpacked is there as unpacked (its sheet)
   local out
@@ -1154,7 +1207,7 @@ unpack() {   # the archive into shells/<runtime>-<flavor>.part with tar, every f
        return 1 ;;
   esac
   mv "$part" "$ENV" || { rm -rf "$part"; refuse "cannot put the environment in place at $ENV"; return 1; }
-  rm -f "$PART_FILE"
+  [ -n "${SEED:-}" ] || rm -f "$PART_FILE"   # the app's seed stays in the app
   return 0
 }
 
@@ -1231,10 +1284,10 @@ associate() {   # --from-app --associate: the agent of a hub that stands gets th
 }
 
 parse_flags() {   # parse_flags <where> <words>: one source -> CHANNEL MOVE STAY INSTANCE YES NO_OPEN SERVE SUSER REMOVE
-  # KEYS_FROM FROM_APP ASSOCIATE DRY
+  # KEYS_FROM FROM_APP ASSOCIATE SEED DRY
   local from=$1
   shift
-  CHANNEL=; MOVE=; STAY=; INSTANCE=; YES=; NO_OPEN=; SERVE=; SUSER=; REMOVE=; KEYS_FROM=; FROM_APP=; ASSOCIATE=; DRY=
+  CHANNEL=; MOVE=; STAY=; INSTANCE=; YES=; NO_OPEN=; SERVE=; SUSER=; REMOVE=; KEYS_FROM=; FROM_APP=; ASSOCIATE=; SEED=; DRY=
   while [ $# -gt 0 ]; do
     case $1 in
       --channel) [ $# -ge 2 ] || { refuse "--channel needs a value: stable or main"; usage; return 64; }
@@ -1259,6 +1312,9 @@ parse_flags() {   # parse_flags <where> <words>: one source -> CHANNEL MOVE STAY
                   FROM_APP=$2; shift ;;
       --from-app=*) FROM_APP=${1#--from-app=} ;;
       --associate) ASSOCIATE=1 ;;
+      --seed) [ $# -ge 2 ] || { refuse "--seed needs the app's seed folder"; usage; return 64; }
+              SEED=$2; shift ;;
+      --seed=*) SEED=${1#--seed=} ;;
       --dry-run) DRY=1 ;;
       -h|--help) usage; return 2 ;;
       *) refuse "unknown flag${from}: $1"; [ -z "$from" ] && usage; return 64 ;;
@@ -1745,6 +1801,14 @@ main() {
     if [ -n "$SERVE$MOVE$STAY" ]; then refuse "--from-app installs this account's hub: no --server, --move or --stay"; return 64; fi
     YES=1; NO_OPEN=1   # the app asks nothing and shows the page in its own window
   fi
+  if [ -n "$SEED" ]; then
+    [ -n "$FROM_APP" ] || { refuse "--seed goes with --from-app"; return 64; }
+    [ -z "$ASSOCIATE" ] || { refuse "--associate changes no hub: no --seed"; return 64; }
+    case $SEED in
+      /*) ;;
+      *) refuse "--seed takes the seed folder's absolute path: $SEED"; return 64 ;;
+    esac
+  fi
   if [ -n "$ASSOCIATE" ]; then
     [ -n "$FROM_APP" ] || { refuse "--associate goes with --from-app"; return 64; }
     associate
@@ -1808,13 +1872,18 @@ main() {
   trap 'ui_interrupted; cleanup; exit 130' INT TERM
   key_files || { refuse "cannot write the key files in $WORK"; return 1; }
   if [ -n "$DRY" ]; then
-    read_release || return 1
-    say "dry run: $PLATFORM, the environment $SHELL_RUNTIME-$HUB_INSTALL_FLAVOR ($((SHELL_SIZE / 1000000)) MB) from $SERVER into $ROOT, the hub in $state; nothing was changed"
+    if [ -n "$SEED" ]; then
+      read_seed || return 1
+      say "dry run: $PLATFORM, the environment $SHELL_RUNTIME-$HUB_INSTALL_FLAVOR ($((SHELL_SIZE / 1000000)) MB) from the app's seed into $ROOT, the hub in $state; nothing was changed"
+    else
+      read_release || return 1
+      say "dry run: $PLATFORM, the environment $SHELL_RUNTIME-$HUB_INSTALL_FLAVOR ($((SHELL_SIZE / 1000000)) MB) from $SERVER into $ROOT, the hub in $state; nothing was changed"
+    fi
     progress '{"step":"check","ok":true}'
     return 0
   fi
   take_lock || return 1
-  read_release || return 1
+  if [ -n "$SEED" ]; then read_seed || return 1; else read_release || return 1; fi
   if [ -n "$UI_ON" ]; then ui_done "$PLATFORM $UI_DOT $((${free:-0} / 1048576)) GB free"; fi
   progress '{"step":"check","ok":true}'
   mkdir -p "$ROOT/shells" || { refuse "cannot create $ROOT/shells"; return 1; }
@@ -1825,7 +1894,7 @@ main() {
     if [ -n "$UI_ON" ]; then ui_skip 2 Download "not needed $UI_DOT the environment is here"; ui_skip 3 Unpack "not needed"; fi
   else
     if [ -n "$UI_ON" ]; then ui_begin 2 Download "$((SHELL_SIZE / 1000000)) MB"; fi
-    download || return 1
+    if [ -n "$SEED" ]; then take_seed || return 1; else download || return 1; fi
     if [ -n "$UI_ON" ]; then ui_done "$((SHELL_SIZE / 1000000)) MB $UI_DOT verified"; ui_begin 3 Unpack "every file is checked"; fi
     progress "{\"step\":\"env\",\"done\":$SHELL_SIZE,\"total\":$SHELL_SIZE,\"unpack\":true}"
     unpack || return 1
@@ -1857,7 +1926,7 @@ main() {
     # them and installs as the line does (its words come on stderr), where an argument it does not know would stop it
     local course=
     if [ -n "$PROG" ]; then course="$WORK/progress"; : > "$course"; fi
-    HUB_INSTALL_APP=$FROM_APP HUB_INSTALL_PROGRESS=$course HUB_LANG=${HUB_LANG:-$lang} \
+    HUB_INSTALL_APP=$FROM_APP HUB_INSTALL_PROGRESS=$course HUB_INSTALL_SEED=$SEED HUB_LANG=${HUB_LANG:-$lang} \
       HUB_INSTALL_LOG=$HUB_INSTALL_LOGFILE "$py" -I -B "$ENV/install.py" "$@" < /dev/null &
     UI_CPID=$!
     if [ -n "$course" ]; then relay_progress "$UI_CPID" "$course"; fi

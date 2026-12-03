@@ -61,7 +61,7 @@ with open(os.environ["STUB_OUT"], "w") as f:
     json.dump({"argv": argv, "key": key, "lang": os.environ.get("HUB_LANG"), "log": os.environ.get("HUB_INSTALL_LOG"),
                "tty": os.isatty(0), "cwd_env": os.path.isdir(argv[argv.index("--env") + 1]),
                "ui": os.environ.get("HUB_INSTALL_UI"), "app": os.environ.get("HUB_INSTALL_APP"),
-               "course": os.environ.get("HUB_INSTALL_PROGRESS")}, f)
+               "course": os.environ.get("HUB_INSTALL_PROGRESS"), "seed": os.environ.get("HUB_INSTALL_SEED")}, f)
 if os.environ.get("HUB_INSTALL_PROGRESS"):   # as setup.py: its course for the desktop app, a line at a time
     with open(os.environ["HUB_INSTALL_PROGRESS"], "a") as f:
         f.write('{"step": "code"}\\n{"step": "code", "ok": true}\\n')
@@ -974,10 +974,58 @@ class FromApp(Stand):
 
     def test_its_flags_are_checked(self):
         for args in (["--from-app", "Applications/Hub.app"], ["--from-app", os.path.join(self.dir, "none.app")],
-                     ["--associate"], ["--from-app", self.app, "--move"], ["--dry-run", "--server"]):
+                     ["--associate"], ["--from-app", self.app, "--move"], ["--dry-run", "--server"],
+                     ["--seed", self.dir], ["--from-app", self.app, "--seed", "seed"],
+                     ["--from-app", self.app, "--associate", "--seed", self.dir], ["--from-app", self.app, "--seed"]):
             with self.subTest(args=args):
                 self.assertEqual(self.install(*args).returncode, 64)
         self.assertFalse(os.path.exists(self.out))
+
+    def seed(self, plat="linux-x64", flavor="team", data=None):
+        """The app's Resources/seed as tools/package/desktop.py lays it out: the archive and install.json."""
+        folder = os.path.join(self.app, "Contents", "Resources", "seed")
+        os.makedirs(folder, exist_ok=True)
+        name = f"agents-hub-v9.9.9-{plat}.tar.gz"
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(self.arc if data is None else data)
+        with open(os.path.join(folder, "install.json"), "w") as f:
+            json.dump({"platform": plat, "flavor": flavor, "name": name, "size": len(self.arc), "sha256": sha(self.arc),
+                       "runtime": 1}, f)
+        return folder
+
+    def test_a_seeded_install_reads_nothing_from_the_network(self):
+        folder = self.seed()
+        r = self.from_app("--from-app", self.app, "--seed", folder, HUB_DELIVER_URL="http://127.0.0.1:1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = self.got()
+        self.assertEqual((got["app"], got["seed"]), (self.app, folder))   # setup.py takes Claude Code and Chrome there
+        env = os.path.join(self.root, "shells", "1-team")
+        with open(os.path.join(env, ".agents-hub-shell.json")) as f:
+            self.assertEqual(json.load(f)["sha256"], sha(self.arc))
+        self.assertTrue(os.path.isfile(os.path.join(folder, "agents-hub-v9.9.9-linux-x64.tar.gz")))   # stays in the app
+        marks = [(x["step"], "ok" in x) for x in self.lines() if "step" in x and "done" not in x]
+        self.assertIn(("env", True), marks)
+        r = self.install("--from-app", self.app, "--seed", folder, "--dry-run", HUB_DELIVER_URL="http://127.0.0.1:1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("from the app's seed", r.stderr)
+
+    def test_a_damaged_seed_or_one_of_another_computer_is_refused_in_words(self):
+        for kw, words in (({"data": self.arc + b"x"}, "does not match its sha256"),
+                          ({"data": b""}, "does not match its sha256"),
+                          ({"plat": "mac-arm64"}, "built for mac-arm64"),
+                          ({"flavor": "open"}, "of another build")):
+            with self.subTest(kw=kw):
+                platforms.current.rmtree(os.path.join(self.app, "Contents"))
+                folder = self.seed(**kw)
+                r = self.from_app("--from-app", self.app, "--seed", folder, HUB_DELIVER_URL="http://127.0.0.1:1")
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(words, r.stderr)
+                self.assertFalse(os.path.exists(self.out))
+                self.assertFalse(os.path.isdir(os.path.join(self.root, "shells", "1-team")))
+        os.remove(os.path.join(folder, "install.json"))
+        r = self.from_app("--from-app", self.app, "--seed", folder)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("download the app again", r.stderr)
 
     def test_a_dry_run_reads_the_release_and_changes_nothing(self):
         r = self.install("--dry-run")
