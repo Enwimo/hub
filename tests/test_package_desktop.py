@@ -235,6 +235,86 @@ class Pieces(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
 
+def factory_out(root, tag="v1.13.0", archs=("arm64", "x64")):
+    """A factory's output folder as tools/package/factory.py leaves it: release.json, each platform's environment and
+    its sheet (small stand-in bytes)."""
+    import hashlib
+    out = os.path.join(root, "factory")
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "release.json"), "w") as f:
+        json.dump({"tag": tag, "runtime": 2}, f)
+    for arch in archs:
+        plat = f"mac-{arch}"
+        name = f"agents-hub-{tag}-{plat}.tar.gz"
+        data = f"environment of {plat}".encode()
+        put(os.path.join(out, name), data)
+        with open(os.path.join(out, f"agents-hub-{tag}-{plat}.json"), "w") as f:
+            json.dump({"platform": plat, "tag": tag, "runtime": 2,
+                       "archive": {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}}, f)
+    return out
+
+
+class Seed(unittest.TestCase):
+    """The first install's seed (Resources/seed): the release's environment checked by its sheet, Claude Code from the
+    signed manifest, Chrome by its pin, seed.json naming each; never signed by the build."""
+
+    def setUp(self):
+        self.m = load()
+        self.root = tempfile.mkdtemp(prefix="desktop-seed-")
+        self.addCleanup(platforms.current.rmtree, self.root)
+        self.src = factory_out(self.root)
+        claude = put(os.path.join(self.root, "cache", "claude-bin"), THIN + b"claude")
+        chrome = put(os.path.join(self.root, "cache", "chrome-mac-arm64.zip"), b"chrome zip")
+        import hashlib
+        sha = self.m.fetch.sha256
+        for name, value in (
+                ("seed_claude", lambda arch, cache: (claude, b'{"version": "2.1.332"}', b"sig", {
+                    "version": "2.1.332", "platform": f"darwin-{arch}", "name": "claude",
+                    "size": os.path.getsize(claude), "sha256": sha(claude)})),
+                ("seed_chrome", lambda arch, cache: (chrome, {"version": "155", "name": "chrome-mac-arm64.zip",
+                                                              "size": os.path.getsize(chrome), "sha256": sha(chrome)}))):
+            p = mock.patch.object(self.m, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_seed_holds_the_releases_parts_each_named_by_its_sum(self):
+        folder, doc = self.m.make_seed(os.path.join(self.root, "work"), self.src, "v1.13.0", "team", "arm64",
+                                       os.path.join(self.root, "cache"))
+        self.assertEqual((doc["release"], doc["platform"], doc["environment"]["runtime"]), ("v1.13.0", "mac-arm64", 2))
+        self.assertEqual(sorted(os.listdir(folder)), ["agents-hub-v1.13.0-mac-arm64.tar.gz", "chrome-mac-arm64.zip",
+                                                      "claude", "environment.json", "seed.json"])
+        self.assertEqual(sorted(os.listdir(os.path.join(folder, "claude"))), ["claude", "manifest.json", "manifest.json.sig"])
+        res = os.path.dirname(folder)
+        self.assertEqual(self.m.check_seed(res), [])
+        with open(os.path.join(folder, "chrome-mac-arm64.zip"), "ab") as f:     # a part changed after the build
+            f.write(b"x")
+        self.assertEqual(len(self.m.check_seed(res)), 1)
+
+    def test_an_environment_not_the_one_its_sheet_names_is_refused(self):
+        with open(os.path.join(self.src, "agents-hub-v1.13.0-mac-x64.tar.gz"), "ab") as f:
+            f.write(b"x")
+        with self.assertRaises(self.m.Refused):
+            self.m.seed_env(self.src, "v1.13.0", "team", "x64")
+        with self.assertRaises(self.m.Refused):
+            self.m.seed_env(self.src, "v1.14.0", "team", "arm64")                 # another release's folder
+        self.assertEqual(self.m.seed_tag(self.src), "v1.13.0")
+
+    def test_the_build_never_signs_the_seed(self):
+        app = fake_app(self.root)
+        put(os.path.join(app, "Contents", "Resources", "seed", "claude", "claude"), THIN)
+        order = [os.path.relpath(p, app) for p in self.m.sign_order(app)]
+        self.assertFalse([p for p in order if "seed" in p], order)
+
+    def test_claude_code_only_by_its_signed_manifest(self):
+        m = load()
+        from core import fetch as dl, pgpsig
+        with mock.patch.object(dl, "small", return_value=(200, b'{"version": "2.1.332", "platforms": {}}')), \
+                mock.patch.object(pgpsig, "verify", side_effect=pgpsig.Invalid("bad signature")):
+            with self.assertRaises(m.Refused) as e:
+                m.seed_claude("arm64", os.path.join(self.root, "c"))
+        self.assertIn("signature", str(e.exception))
+
+
 class Settings(unittest.TestCase):
     """The Developer ID's settings: missing ones are refused before anything is built, naming what is missing."""
 
@@ -451,6 +531,12 @@ class DeveloperID(unittest.TestCase):
             self.scripts.append(script)
             return fake_app(os.path.join(apps, arch), version, flavor)
         self.scripts = []
+        self.seed_src = factory_out(self.root)
+        cl, ch = put(os.path.join(self.root, "c", "claude"), THIN), put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
+        entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
+        self.fake_claude = lambda arch, cache: (cl, b"{}", b"s", entry(cl, version="2.1.332", platform=f"darwin-{arch}",
+                                                                        name="claude"))
+        self.fake_chrome = lambda arch, cache: (ch, entry(ch, version="155", name="chrome.zip"))
         self.key = put(os.path.join(self.root, "build.key"), b"a-build-key\n")
         os.chmod(self.key, 0o600)
 
@@ -479,8 +565,13 @@ class DeveloperID(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def run_build(self, *extra):
+        # a Developer ID build is the self-contained one: the release's seed (the parts beside it stand-ins)
+        if "--seed-from" not in extra:
+            extra = ("--seed-from", self.seed_src, *extra)
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.object(self.m, "seed_claude", self.fake_claude), \
+                mock.patch.object(self.m, "seed_chrome", self.fake_chrome):
             code = self.m.main(["--out", self.out, "--sign", "developer-id", "--signing", self.signing,
                                 "--version", "1.0.0", "--keep-work", "--deliver-url", "https://deliver.example.test",
                                 "--deliver-key", self.key, *extra])
@@ -496,14 +587,15 @@ class DeveloperID(unittest.TestCase):
         self.assertEqual((sheet["sign"], sheet["team"], sheet["electron"]), ("developer-id", TEAM, "45.6.0"))
         for plat in ("mac-arm64", "mac-x64"):
             part = sheet["builds"][plat]
-            self.assertEqual(set(part["notarized"]), {"app", "dmg"})
+            self.assertEqual(set(part["notarized"]), {"app", "app-lean", "app-seeded", "dmg"})
             self.assertEqual(part["zip"]["name"], f"Hub-1.0.0-{plat}.zip")
             self.assertEqual(part["dmg"]["name"], f"Hub-1.0.0-{plat}.dmg")
             for ext in ("zip", "dmg"):
                 self.assertEqual(os.path.getsize(os.path.join(self.out, part[ext]["name"])), part[ext]["size"])
-            app_signed = [s for s in part["signed"] if s["path"] == "Hub.app"]
-            self.assertEqual(app_signed, [{"path": "Hub.app", "entitlements": APP_ENTS}])
-            self.assertEqual(part["signed"][-1]["path"], "Hub.app")
+            for copy in ("lean", "seeded"):
+                app_signed = [s for s in part["signed"][copy] if s["path"] == "Hub.app"]
+                self.assertEqual(app_signed, [{"path": "Hub.app", "entitlements": APP_ENTS}])
+                self.assertEqual(part["signed"][copy][-1]["path"], "Hub.app")
         # every signature: the identity, the hardened runtime, a secure timestamp, the build's own keychain
         signs = [c for c in calls if c[0] == "codesign" and "--sign" in c]
         self.assertTrue(signs)
@@ -565,6 +657,37 @@ class DeveloperID(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             self.assertEqual(self.m.main(["--out", self.out, "--flavor", "open", "--report-dsn", dsn, "--keep-work"]), 2)
 
+    def test_the_self_contained_dmg_and_the_lean_update_each_signed_and_notarized(self):
+        src = factory_out(self.root, archs=("arm64",))
+        claude = put(os.path.join(self.root, "c", "claude"), THIN)
+        chrome = put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
+        entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
+        with mock.patch.object(self.m, "seed_claude", lambda arch, cache: (claude, b"{}", b"s", entry(
+                claude, version="2.1.332", platform="darwin-arm64", name="claude"))), \
+                mock.patch.object(self.m, "seed_chrome", lambda arch, cache: (chrome, entry(chrome, version="155",
+                                                                                           name="chrome.zip"))):
+            code, text, st = self.run_build("--arch", "arm64", "--seed-from", src)
+        self.assertEqual(code, 0, text)
+        with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
+            part = json.load(f)["builds"]["mac-arm64"]
+        self.assertEqual(set(part["notarized"]), {"app-lean", "app-seeded", "app", "dmg"})
+        self.assertEqual(set(part["signed"]), {"lean", "seeded"})
+        self.assertEqual(part["seed"]["environment"]["name"], "agents-hub-v1.13.0-mac-arm64.tar.gz")
+        made = [c for c in st["calls"] if c[0] == "ditto" and c[1] == "-c"]
+        zip_of = [c[-2] for c in made if c[-1].endswith("Hub-1.0.0-mac-arm64.zip")]
+        self.assertTrue(zip_of and "seed" not in zip_of[0])                         # the update's zip: the lean copy
+        signed = [c[-1] for c in st["calls"] if c[0] == "codesign" and "--sign" in c]
+        self.assertFalse([p for p in signed if os.sep + "seed" + os.sep in p])     # the seed is never signed
+
+    def test_a_developer_id_build_without_its_seed_is_refused_before_building(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = self.m.main(["--out", self.out, "--sign", "developer-id", "--signing", self.signing,
+                                "--version", "1.0.0", "--deliver-url", "https://deliver.example.test",
+                                "--deliver-key", self.key])
+        self.assertEqual(code, 2)
+        self.assertIn("--seed-from", out.getvalue())
+
     def test_a_developer_id_build_without_its_server_is_refused_before_building(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -578,7 +701,7 @@ class DeveloperID(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FAKE_NOTARY": "Invalid"}):
             code, text, st = self.run_build("--arch", "arm64")
         self.assertEqual(code, 1)
-        self.assertIn("notarization of Hub-1.0.0-mac-arm64.app: Invalid", text)
+        self.assertIn("notarization of Hub-1.0.0-mac-arm64-lean.app: Invalid", text)
         logs = [n for n in os.listdir(self.out) if n.startswith("notary-")]
         self.assertEqual(len(logs), 1)
         with open(os.path.join(self.out, logs[0])) as f:

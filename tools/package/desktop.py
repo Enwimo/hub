@@ -361,6 +361,169 @@ def source_into(staged, url, key, pages, sign):
     return path
 
 
+SEED = "seed"
+CLAUDE_PLATFORMS = {"arm64": "darwin-arm64", "x64": "darwin-x64"}
+
+
+def seed_tag(src):
+    """The release a factory's output folder is of (its release.json)."""
+    try:
+        with open(os.path.join(src, "release.json")) as f:
+            tag = json.load(f).get("tag")
+    except (OSError, ValueError) as e:
+        raise Stop(f"--seed-from {src}: no release.json of tools/package/factory.py ({e})") from None
+    if not isinstance(tag, str) or not re.fullmatch(r"v\d+\.\d+\.\d+[0-9A-Za-z.-]*", tag):
+        raise Stop(f"--seed-from {src}: release.json names no tag")
+    return tag
+
+
+def seed_env(src, tag, flavor, arch):
+    """(archive, its sheet) of the platform's environment in a factory's output folder (tools/package/factory.py),
+    checked: its sheet names this platform and tag, and the archive's size and sha256 are the sheet's."""
+    plat = platform_of(arch)
+    stem = f"agents-hub-{tag}{'-open' if flavor == 'open' else ''}-{plat}"
+    archive, sheet_path = os.path.join(src, stem + ".tar.gz"), os.path.join(src, stem + ".json")
+    try:
+        with open(sheet_path) as f:
+            sheet = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Refused(f"the seed: no environment sheet {sheet_path} ({e})") from None
+    named = sheet.get("archive") or {}
+    if sheet.get("platform") != plat or sheet.get("tag") != tag or named.get("name") != os.path.basename(archive):
+        raise Refused(f"{sheet_path}: not the {plat} environment of {tag}")
+    if not os.path.isfile(archive) or os.path.getsize(archive) != named.get("size") or \
+            fetch.sha256(archive) != named.get("sha256"):
+        raise Refused(f"{archive}: not the archive its sheet names (size or sha256)")
+    if not isinstance(sheet.get("runtime"), int):
+        raise Refused(f"{sheet_path}: no runtime number")
+    return archive, sheet
+
+
+def seed_claude(arch, cache):
+    """Claude Code of this release (core/version.py CLAUDE_TESTED) for the platform, from Anthropic's signed release
+    (core/claudeinstall): the manifest only after its signature checks out by the pinned key, the binary by its
+    sha256 and size there. -> (binary, manifest bytes, signature bytes, entry)."""
+    if REPO not in sys.path:
+        sys.path.insert(0, REPO)
+    from core import claudeinstall, pgpsig, version
+    from core import fetch as dl
+    ver, plat = version.CLAUDE_TESTED, CLAUDE_PLATFORMS[arch]
+    if not ver:
+        raise Refused("core/version.py names no CLAUDE_TESTED: the seed has no Claude Code to carry")
+    base = f"{claudeinstall.root()}{claudeinstall.RELEASES}/{ver}"
+
+    def need(url):
+        try:
+            status, body = dl.small(url)
+        except dl.Failed as e:
+            raise Refused(f"{url}: {e}") from None
+        if status != 200:
+            raise Refused(f"{url}: HTTP {status}")
+        return body
+    raw, sig, key = need(f"{base}/manifest.json"), need(f"{base}/manifest.json.sig"), \
+        need(claudeinstall.root() + claudeinstall.KEY_PATH)
+    try:
+        pgpsig.verify(key, sig, raw, claudeinstall.FINGERPRINT)
+    except pgpsig.Invalid as e:
+        raise Refused(f"Claude Code {ver}: the manifest's signature does not check out ({e})") from None
+    data = json.loads(raw)
+    got = (data.get("platforms") or {}).get(plat) if data.get("version") == ver else None
+    if not isinstance(got, dict) or not re.fullmatch(r"[0-9a-f]{64}", str(got.get("checksum"))) or \
+            type(got.get("size")) is not int:
+        raise Refused(f"Claude Code {ver}: the signed manifest has no {plat}")
+    name = got.get("binary") or "claude"
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
+        raise Refused(f"Claude Code {ver}: a binary named {name!r}")
+    dest = os.path.join(cache, "claude", ver, plat, name)
+    if not (os.path.isfile(dest) and os.path.getsize(dest) == got["size"] and fetch.sha256(dest) == got["checksum"]):
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        try:
+            dl.download(f"{base}/{plat}/{name}", dest, got["checksum"], got["size"], f"Claude Code {ver}",
+                        "desktop.py again")
+        except dl.Failed as e:
+            raise Refused(f"Claude Code {ver} {plat}: {e}") from None
+    return dest, raw, sig, {"version": ver, "platform": plat, "name": name, "size": got["size"],
+                            "sha256": got["checksum"]}
+
+
+def seed_chrome(arch, cache):
+    """Chrome for Testing for the agents (versions.json "chrome", the one the first start downloads today), checked by
+    its pinned sha256 and size. -> (zip, entry)."""
+    versions = fetch.load()
+    item = versions.get("chrome") or {}
+    pin = (item.get("files") or {}).get(platform_of(arch))
+    if not pin:
+        raise Refused(f"versions.json pins no Chrome for {platform_of(arch)}")
+    part = {"key": "chrome", "url": pin["url"], "sha256": pin["sha256"], "size": pin["size"], "name": fetch.name_of(pin["url"])}
+    try:
+        path = fetch.fetch(part, os.path.join(cache, "chrome"))
+    except (fetch.Mismatch, OSError) as e:
+        raise Refused(f"Chrome for {platform_of(arch)}: {e}") from None
+    return path, {"version": str(item.get("version", "")).split()[0], "name": part["name"], "size": pin["size"],
+                  "sha256": pin["sha256"]}
+
+
+def place(src, dst):
+    """A file of the seed: a hard link to the checked one in the cache where the disk allows, else a copy."""
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def make_seed(work, src, tag, flavor, arch, cache):
+    """The first install's seed of one platform (spec §10.1): a folder with the environment (its layer inside), Claude
+    Code with its signed manifest, Chrome for the agents, and seed.json naming each by size and sha256 — what
+    `install.sh --seed` takes instead of the network. -> (folder, seed.json's document)."""
+    folder = os.path.join(work, f"seed-{arch}", SEED)
+    shutil.rmtree(os.path.dirname(folder), ignore_errors=True)
+    os.makedirs(folder)
+    env, sheet = seed_env(src, tag, flavor, arch)
+    claude, raw, sig, centry = seed_claude(arch, cache)
+    chrome, chentry = seed_chrome(arch, cache)
+    place(env, os.path.join(folder, os.path.basename(env)))
+    with open(os.path.join(folder, "environment.json"), "w") as f:
+        json.dump(sheet, f, ensure_ascii=False, indent=1)
+    os.makedirs(os.path.join(folder, "claude"))
+    place(claude, os.path.join(folder, "claude", centry["name"]))
+    with open(os.path.join(folder, "claude", "manifest.json"), "wb") as f:
+        f.write(raw)
+    with open(os.path.join(folder, "claude", "manifest.json.sig"), "wb") as f:
+        f.write(sig)
+    place(chrome, os.path.join(folder, chentry["name"]))
+    doc = {"v": 1, "release": tag, "platform": platform_of(arch), "flavor": flavor,
+           "environment": {**sheet["archive"], "runtime": sheet["runtime"], "sheet": "environment.json"},
+           "claude": {**centry, "path": f"claude/{centry['name']}", "manifest": "claude/manifest.json",
+                      "signature": "claude/manifest.json.sig"},
+           "chrome": chentry}
+    with open(os.path.join(folder, "seed.json"), "w") as f:
+        json.dump(doc, f, indent=1)
+    return folder, doc
+
+
+def check_seed(res):
+    """[problem] of Resources/seed against its seed.json: every part there with its size and sha256."""
+    folder = os.path.join(res, SEED)
+    try:
+        with open(os.path.join(folder, "seed.json")) as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        return [f"Resources/seed/seed.json: {e}"]
+    bad = []
+    for key, rel in (("environment", doc.get("environment", {}).get("name")), ("claude", doc.get("claude", {}).get("path")),
+                     ("chrome", doc.get("chrome", {}).get("name"))):
+        entry = doc.get(key) or {}
+        path = os.path.join(folder, rel or "?")
+        if not rel or "/.." in "/" + rel or not os.path.isfile(path):
+            bad.append(f"Resources/seed: no {key} ({rel})")
+        elif os.path.getsize(path) != entry.get("size") or fetch.sha256(path) != entry.get("sha256"):
+            bad.append(f"Resources/seed/{rel}: not the size and sha256 seed.json names")
+    for rel in (doc.get("claude", {}).get("manifest"), doc.get("claude", {}).get("signature"), "environment.json"):
+        if not rel or not os.path.isfile(os.path.join(folder, rel)):
+            bad.append(f"Resources/seed: no {rel}")
+    return bad
+
+
 def report_into(staged, a):
     """report.json beside the app's code: the Sentry DSN crash reports go to (desktop/src/report.mjs) — the team's build
     only, from --report-dsn (a file; ~/.config/hub-core/sentry-dsn is where the delivery's lives). None: no reports."""
@@ -567,10 +730,16 @@ def role(path):
 
 def sign_order(app):
     """[path] to sign, deepest first: every Mach-O that is not a bundle's main program, each nested bundle after its
-    insides, the app last. Links are never signed (codesign follows the bundle's own)."""
+    insides, the app last. Links are never signed (codesign follows the bundle's own). Resources/seed is data the app
+    carries, not its code: Claude Code there keeps Anthropic's signature (and the seed's files may be links to the
+    build's checked cache — a signature written into them would change it)."""
     items = []
     contents = os.path.join(app, "Contents")
+    seed = os.path.join(contents, "Resources", SEED)
     for d, dirs, names in os.walk(contents):
+        if d == seed or d.startswith(seed + os.sep):
+            dirs[:] = []
+            continue
         for n in dirs:
             p = os.path.join(d, n)
             if is_bundle(p):
@@ -889,28 +1058,50 @@ def build_one(a, arch, staged, want, s, keychain, work):
     part = {"platform": platform_of(arch), "fuses": got}
     if bad:
         raise Refused(f"{platform_of(arch)}: " + "; ".join(bad))
+    # the first install's seed (spec §10.1): a second copy of the same app with Resources/seed — the .dmg's; the
+    # update's zip stays the lean one (Squirrel replaces the whole bundle: no seed in every update)
+    seeded = None
+    if a.seed_from:
+        folder, doc = make_seed(work, a.seed_from, a.seed_tag, a.flavor, arch, a.cache)
+        seeded = os.path.join(work, f"app-{arch}-seed", NAME + ".app")
+        shutil.rmtree(os.path.dirname(seeded), ignore_errors=True)
+        os.makedirs(os.path.dirname(seeded))
+        shutil.copytree(app, seeded, symlinks=True)
+        shutil.copytree(folder, os.path.join(seeded, "Contents", "Resources", SEED), copy_function=place)
+        bad = check_seed(os.path.join(seeded, "Contents", "Resources"))
+        if bad:
+            raise Refused(f"{platform_of(arch)}: " + "; ".join(bad))
+        part["seed"] = doc
     if a.assemble_only:
-        size, files = tree(app)
-        part.update({"app": {"disk": size, "files": files, "path": app}, "signed": None})
+        size, files = tree(seeded or app)
+        part.update({"app": {"disk": size, "files": files, "path": seeded or app}, "signed": None})
         return part
-    part["signed"] = sign(app, a.sign, work, want["entitlements"], keychain and keychain.identity, keychain)
     name = base_name(a.version, a.flavor, arch)
-    if a.sign == "developer-id" and not a.no_notarize:
-        part["notarized"] = {"app": notarize(make_zip(app, os.path.join(work, f"notary-{arch}.zip")), s, a.out,
-                                             f"{name}.app")}
-        run(["xcrun", "stapler", "staple", app])
-    bad = check_signature(app, a.sign, want["entitlements"], want["reasons"], s and s["team"])
-    if a.sign == "developer-id" and not a.no_notarize:
-        bad += check_gatekeeper(app)
-    if bad:
-        raise Refused(f"{platform_of(arch)}: " + "; ".join(bad))
-    size, files = tree(app)
+    copies = [("lean", app)] + ([("seeded", seeded)] if seeded else [])
+    for label, path in copies:   # each copy signed, notarized, stapled and checked by itself (its own sums and ids)
+        part.setdefault("signed", {})[label] = sign(path, a.sign, work, want["entitlements"],
+                                                    keychain and keychain.identity, keychain)
+        if a.sign == "developer-id" and not a.no_notarize:
+            part.setdefault("notarized", {})[f"app-{label}"] = notarize(
+                make_zip(path, os.path.join(work, f"notary-{arch}-{label}.zip")), s, a.out, f"{name}-{label}.app")
+            run(["xcrun", "stapler", "staple", path])
+        bad = check_signature(path, a.sign, want["entitlements"], want["reasons"], s and s["team"])
+        if a.sign == "developer-id" and not a.no_notarize:
+            bad += check_gatekeeper(path)
+        if bad:
+            raise Refused(f"{platform_of(arch)} ({label}): " + "; ".join(bad))
+    if part.get("notarized"):
+        part["notarized"]["app"] = part["notarized"]["app-lean"]   # the update's (upload.py reads "app")
+    part["signed"] = part["signed"]["lean"] if not seeded else part["signed"]
+    size, files = tree(seeded or app)
     sizes = {"app": size}
+    if seeded:
+        sizes["app_lean"] = tree(app)[0]
     z = make_zip(app, os.path.join(a.out, name + ".zip"))
     part["zip"] = file_entry(z)
     sizes["zip"] = part["zip"]["size"]
     if not a.no_dmg:
-        d = make_dmg(app, os.path.join(a.out, name + ".dmg"), a.cache, a.flavor)
+        d = make_dmg(seeded or app, os.path.join(a.out, name + ".dmg"), a.cache, a.flavor)
         if a.sign == "developer-id":
             keychain.unlock()
             run(["codesign", "--force", "--sign", keychain.identity, "--timestamp", *keychain.args(), d])
@@ -946,6 +1137,10 @@ def build(a):
     if s and not a.bound:
         raise Stop("a Developer ID build goes to people: its install.sh needs the delivery server and the build key "
                    "(--deliver-url, --deliver-key)")
+    a.seed_tag = seed_tag(a.seed_from) if a.seed_from else None
+    if s and not a.seed_from:
+        raise Stop("a Developer ID build goes to people as a self-contained .dmg: it needs its seed (--seed-from <the "
+                   "factory's output of the release>)")
     os.makedirs(a.out, exist_ok=True)
     work = tempfile.mkdtemp(prefix="hub-desktop-build-")
     keychain = None
@@ -1023,6 +1218,8 @@ def main(argv=None):
         ap.add_argument("--deliver-key", help="a 0600 file with the build key, written in beside it")
         ap.add_argument("--pages", help="the open build's pages, written into its install.sh")
         ap.add_argument("--report-dsn", help="a file with the Sentry DSN of the team's build's crash reports")
+        ap.add_argument("--seed-from", help="tools/package/factory.py's output of the release: its environments go "
+                                            "into the .dmg's app as the first install's seed")
     ap.add_argument("--flavor", choices=("team", "open"), default="team")
     ap.add_argument("--mode", choices=("release", "e2e"), default="release")
     ap.add_argument("--sign", choices=("adhoc", "developer-id"), default="adhoc")

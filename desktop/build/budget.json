@@ -1,5 +1,5 @@
 {
- "_": "The size budget of a release, in bytes (tools/package/desktop.py): a file over it stops the release. The first measured build plus 15%, rounded up to a megabyte: Electron 45.6.0, ad hoc, 2026-12-03 — arm64 app 264.7 MB, zip 120.5 MB, dmg 129.7 MB; x64 app 271.1 MB, zip 126.8 MB, dmg 137.3 MB.",
- "mac-arm64": {"app": 305000000, "zip": 139000000, "dmg": 150000000},
- "mac-x64": {"app": 312000000, "zip": 146000000, "dmg": 158000000}
+ "_": "The size budget of a release, in bytes (tools/package/desktop.py): a file over it stops the release. Measured build plus 15%, rounded up to a megabyte; the .dmg's never over the acceptance limit of 800 MB (spec §10.1). app — the .dmg's app with its seed, app_lean — the update's. Lean measured 2026-12-03 (Electron 45.6.0): arm64 app 264.7 MB, zip 120.5 MB; x64 271.1 MB, 126.8 MB. The seeded figures are the acceptance limits until the first seeded build is measured.",
+ "mac-arm64": {"app": 1200000000, "app_lean": 305000000, "zip": 139000000, "dmg": 800000000},
+ "mac-x64": {"app": 1200000000, "app_lean": 312000000, "zip": 146000000, "dmg": 800000000}
 }
