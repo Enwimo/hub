@@ -521,6 +521,23 @@ class New(Base):
         self.assertIn("Port 8787 is taken", self.out)
         self.assertFalse(os.path.exists(self.state))
 
+    def test_a_port_held_by_what_does_not_answer_as_a_page_is_refused_and_named(self):
+        # a tunnel or another server on the hub's "Files" port answers no page: before, the service failed quietly
+        import socket
+        held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        held.bind(("127.0.0.1", 0))
+        held.listen(1)
+        self.addCleanup(held.close)
+        port = held.getsockname()[1]
+        free = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        free.bind(("127.0.0.1", 0))
+        web = free.getsockname()[1]
+        free.close()
+        code = self.install(environ={"HUB_WEB_PORT": str(web), "HUB_FILES_PORT": str(port)})
+        self.assertEqual(code, 1, self.out)
+        self.assertIn(f"Port {port} is taken by", self.out)
+        self.assertFalse(os.path.exists(self.state))
+
     def test_ports_given_to_the_line_go_into_the_service(self):
         self.assertEqual(self.install(environ={"HUB_WEB_PORT": "18787", "HUB_FILES_PORT": "18788"}), 0, self.out)
         self.assertIn("Environment=HUB_WEB_PORT=18787\n", self.unit())

@@ -1285,6 +1285,41 @@ class Install:
         return instance.port("web", self.state, environ=self.ports())
 
 
+    # the agents' Chrome of a main hub the Mac installer sets up (core/instance.py CDP_KNOWN)
+    MAC_MAIN_CDP = 9224
+
+    def taken_ports(self):
+        """[(port, its holder)] of the ports a new hub needs that another program already holds: its page and "Files"
+        (and on a Mac the main hub's browser port). A port is free when it can be bound on 127.0.0.1."""
+        import socket
+        ports = [int(self.port()), int(instance.port("files", self.state, environ=self.ports()))]
+        if self.os == "mac" and not self.instance:
+            ports.append(self.MAC_MAIN_CDP)
+        out = []
+        for p in ports:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s.bind(("127.0.0.1", p))
+            except OSError:
+                out.append((p, self.holder(p)))
+            finally:
+                s.close()
+        return out
+
+    def holder(self, port):
+        """"<program> (pid N)" listening on the port (lsof), or "" — not known here."""
+        lsof = shutil.which("lsof") or ("/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else None)
+        if not lsof or self.windows():
+            return ""
+        try:
+            r = subprocess.run([lsof, "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpc"], capture_output=True, text=True,
+                               timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        pid = re.search(r"^p(\d+)$", r.stdout, re.M)
+        cmd = re.search(r"^c(.+)$", r.stdout, re.M)
+        return f"{cmd.group(1)} (pid {pid.group(1)})" if pid and cmd else ""
+
     def page_up(self):
         import urllib.error
         import urllib.request
@@ -1386,6 +1421,11 @@ class Install:
             raise Refused(t("cli.oneline.state_spaces", state=self.state))
         if kind == "new" and self.page_up():   # another program, or another account's hub, answers on the port
             raise Refused(self.busy_words())
+        if kind == "new":   # a port held by what does not answer as a page (a tunnel, another server): named now,
+            taken = self.taken_ports()   # not after the service failed quietly
+            if taken:
+                port, holder = taken[0]
+                raise Refused(t("cli.oneline.port_taken", port=port, holder=holder or "?"))
         moving = None
         if kind == "git":
             choice = self.choose(found["texts"])
