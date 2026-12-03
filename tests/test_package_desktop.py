@@ -310,6 +310,21 @@ class Seed(unittest.TestCase):
             self.m.seed_env(self.src, "v1.14.0", "team", "arm64")                 # another release's folder
         self.assertEqual(self.m.seed_tag(self.src), "v1.13.0")
 
+    def test_the_releases_pins_with_or_without_a_top_folder_and_a_bad_chrome_pin_refused(self):
+        import tarfile
+        top = os.path.join(self.root, "flat")
+        put(os.path.join(top, "code-seed", "core", "version.py"), b'CLAUDE_TESTED = "2.1.301"\n')
+        put(os.path.join(top, "code-seed", "tools", "package", "versions.json"), b'{"chrome": {"version": "1", "files": {}}}')
+        arc = os.path.join(self.root, "flat.tar.gz")
+        with tarfile.open(arc, "w:gz") as tar:
+            tar.add(os.path.join(top, "code-seed"), arcname="./code-seed")
+        self.assertEqual(self.m.release_pins(arc)[0], "2.1.301")
+        m = load()                                                    # the real seed_chrome, not the stand-in
+        for bad in ({"version": "", "files": {}}, {"version": "1", "files": {"mac-arm64": "https://x"}},
+                    {"version": "1", "files": {"mac-arm64": {"url": "https://x/c.zip", "sha256": "0" * 64, "size": "9"}}}):
+            with self.assertRaises(m.Refused):
+                m.seed_chrome("arm64", os.path.join(self.root, "c"), bad)
+
     def test_the_build_never_signs_the_seed(self):
         app = fake_app(self.root)
         put(os.path.join(app, "Contents", "Resources", "seed", "claude", "claude"), THIN)

@@ -81,6 +81,14 @@ export function mainHub({ home = os.homedir(), platform = process.platform, env 
   return entry(MAIN, state, ports, null, service);
 }
 
+// what a hub's window says while nobody answers on its port (spec §6.1). checked: the main hub's service was looked for
+// (a Mac); then with no service — "missing" (Repair) where a hub lives in the folder, "down" for a bare one (nothing to
+// repair or to start); else, after stuckMs of silence — "stuck" (its log, Start the hub)
+export function silenceState({ checked, service, hubThere, downFor, stuckMs }) {
+  if (checked && !service) return hubThere ? "missing" : "down";
+  return downFor >= stuckMs ? "stuck" : "down";
+}
+
 // a hub lives in the folder: its supervisor's file or its journal — a bare ~/.hub-core (a folder other tools keep, an
 // install that never finished) is no hub to repair, the machine gets a new one
 export const HUB_MARKS = Object.freeze(["hub-up.json", "journal.jsonl"]);

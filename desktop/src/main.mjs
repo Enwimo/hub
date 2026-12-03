@@ -43,7 +43,7 @@ const ONLY = app.isPackaged ? platforms.buildOnly(ROOT) : null;
 // a check build is another app (its own identifier, tools/package/desktop.py): its data, log and single-instance lock
 // apart too — a person's own Hub on that machine keeps its windows, settings and lock, and nothing of it is trashed
 if (ONLY && !process.env.HUB_DESKTOP_USER_DATA) {
-  app.setPath("userData", path.join(app.getPath("appData"), "Hub Check"));
+  app.setPath("userData", path.join(app.getPath("appData"), platforms.checkFolder(ONLY)));
   app.setAppLogsPath(path.join(app.getPath("userData"), "logs"));
 }
 if (!E2E_KNOBS) for (const k of ["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"]) delete process.env[k];
@@ -216,12 +216,13 @@ class Hub {
   silence() {
     const now = Date.now();
     if (this.downSince === null) this.downSince = now;
-    if (platform.traits.services && this.entry.name === hubs.MAIN && !this.entry.guess) {
+    const checked = platform.traits.services && this.entry.name === hubs.MAIN && !this.entry.guess;
+    if (checked) {
       const found = hubs.mainHub();
       this.entry = { ...this.entry, service: found?.service ?? null };
-      if (!this.entry.service && hubs.hubIn(this.entry.state)) return "missing";   // a bare folder is no hub to repair
     }
-    return now - this.downSince >= STUCK_MS ? "stuck" : "down";
+    return hubs.silenceState({ checked, service: this.entry.service, hubThere: checked && hubs.hubIn(this.entry.state),
+      downFor: now - this.downSince, stuckMs: STUCK_MS });
   }
 
   // a violation of the window's content policy (csp.violation): logged once per source, at most DENIED_MAX sources
@@ -670,6 +671,8 @@ function present() {
   return hubs.all({ only: ONLY }).filter((e) => !(e.name === hubs.MAIN && !e.service && gone.includes(path.resolve(e.state))));
 }
 
+let checkNone = null;   // the check build's "no hub for this build" sheet while it is up
+
 // may this app have a main hub at all (a check build made for its own instance only: no)
 function mainAllowed() {
   return !ONLY || ONLY.includes(hubs.MAIN);
@@ -736,9 +739,9 @@ function openAll({ quiet = false } = {}) {
   const found = present();
   if (!found.length) log("no hub on this machine");
   if (!found.length && !mainAllowed()) {   // a check build installs no hub: its own is put in place by hand
-    if (!quiet) {
-      dialog.showMessageBox({ type: "info", buttons: [tr("app.update.ok")], message: tr("app.check.none_title"),
-        detail: tr("app.check.none", { names: ONLY.join(", ") }) });
+    if (!quiet && !checkNone) {   // one at a time: every Dock click and second launch comes here
+      checkNone = dialog.showMessageBox({ type: "info", buttons: [tr("app.update.ok")], message: tr("app.check.none_title"),
+        detail: tr("app.check.none", { names: ONLY.join(", ") }) }).finally(() => { checkNone = null; });
     }
     return;
   }

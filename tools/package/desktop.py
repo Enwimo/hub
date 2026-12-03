@@ -414,7 +414,8 @@ def release_pins(env):
     try:
         with tarfile.open(env, "r:gz") as tar:
             for m in tar:
-                if m.isfile() and m.name.endswith(("/code-seed/core/version.py", "/code-seed/tools/package/versions.json")):
+                at = "/" + m.name.lstrip("./")   # with or without a top folder in the archive
+                if m.isfile() and at.endswith(("/code-seed/core/version.py", "/code-seed/tools/package/versions.json")):
                     found[m.name.rsplit("/", 1)[1]] = tar.extractfile(m).read().decode("utf-8")
                 if len(found) == 2:
                     break
@@ -481,16 +482,18 @@ def seed_claude(arch, cache, ver):
 def seed_chrome(arch, cache, item):
     """Chrome for Testing for the agents (the release's versions.json "chrome", release_pins — the one its first start
     downloads today), checked by its pinned sha256 and size. -> (zip, entry)."""
-    pin = (item.get("files") or {}).get(platform_of(arch))
-    if not pin:
-        raise Refused(f"versions.json pins no Chrome for {platform_of(arch)}")
+    files = item.get("files") if isinstance(item.get("files"), dict) else {}
+    pin = files.get(platform_of(arch))
+    version = str(item.get("version") or "").split()
+    if not isinstance(pin, dict) or not isinstance(pin.get("url"), str) or not pin["url"].startswith("https://") or \
+            not re.fullmatch(r"[0-9a-f]{64}", str(pin.get("sha256"))) or type(pin.get("size")) is not int or not version:
+        raise Refused(f"the release's versions.json pins no Chrome for {platform_of(arch)} in the form it should be")
     part = {"key": "chrome", "url": pin["url"], "sha256": pin["sha256"], "size": pin["size"], "name": fetch.name_of(pin["url"])}
     try:
         path = fetch.fetch(part, os.path.join(cache, "chrome"))
     except (fetch.Mismatch, OSError) as e:
         raise Refused(f"Chrome for {platform_of(arch)}: {e}") from None
-    return path, {"version": str(item.get("version", "")).split()[0], "name": part["name"], "size": pin["size"],
-                  "sha256": pin["sha256"]}
+    return path, {"version": version[0], "name": part["name"], "size": pin["size"], "sha256": pin["sha256"]}
 
 
 def place(src, dst):

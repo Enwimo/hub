@@ -229,20 +229,26 @@ def write_desktop(state, app):
     return bid
 
 
+class Unknown(Exception):
+    """codesign could not say (it is missing, it failed, it timed out): not the same as "no Team ID"."""
+
+
 def team_of(bundle):
-    """The Team ID a bundle is signed by (codesign), None: ad hoc, unsigned, or no codesign here (not a Mac)."""
+    """The Team ID a bundle is signed by (codesign), "" — ad hoc or unsigned; Unknown — codesign could not say."""
     try:
         r = subprocess.run(["codesign", "-dv", bundle], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Unknown(str(e)) from None
     m = re.search(r"^TeamIdentifier=(\S+)$", r.stderr or "", re.M)
-    return m.group(1) if m and m.group(1) != "not set" else None
+    if r.returncode and not m:
+        return ""   # "code object is not signed at all"
+    return m.group(1) if m and m.group(1) != "not set" else ""
 
 
 def paired(launcher, state):
-    """Do the agent's launcher (a bundle path) and the desktop app desktop.json names carry one Team ID? Only such a
-    pair shares the service's entry in Login Items: an ad hoc pair (no Team ID — a hub of a checkout, the open build) is
-    never rewritten for an app, whatever app it is."""
+    """Do the agent's launcher (a bundle path) and the desktop app desktop.json names carry one Team ID? True, False, or
+    None — codesign could not say. Only a pair shares the service's entry in Login Items: an ad hoc pair (no Team ID —
+    a hub of a checkout, the open build) never gets an app named in it."""
     try:
         with open(os.path.join(state, DESKTOP), encoding="utf-8") as f:
             path = json.loads(f.read(64 * 1024)).get("path")
@@ -250,15 +256,18 @@ def paired(launcher, state):
         return False
     if not launcher or not _app_bundle(path):
         return False
-    mine = team_of(launcher)
-    return bool(mine) and team_of(path) == mine
+    try:
+        mine = team_of(launcher)
+        return bool(mine) and team_of(path) == mine
+    except Unknown:
+        return None
 
 
-def with_desktop(ids, state, launcher=None):
+def with_desktop(ids, state, launcher=None, pair=...):
     """The agent's AssociatedBundleIdentifiers: the desktop app's first (desktop_app) when it pairs with the agent's
-    launcher (paired: one Team ID), then the launcher's (ids)."""
+    launcher (paired: one Team ID; pair — that answer already asked), then the launcher's (ids)."""
     app = desktop_app(state)
-    if app and not paired(launcher, state):
+    if app and (paired(launcher, state) if pair is ... else pair) is not True:
         app = None
     return ([app] if app and app not in ids else []) + list(ids)
 
@@ -287,7 +296,10 @@ def agent_path(label=LABEL, home=None):
 def associate(state, label=LABEL, home=None):
     """The agent's file of this hub with the desktop app's identifier put in (or taken out: no app any more) and nothing
     else of it changed; launchd is not asked — it reads the file at the next sign-in, the hub is not restarted for an
-    icon. -> "written", "same", "none" (no agent of that label), "foreign" (the agent is another state folder's hub)."""
+    icon. Only a pair of one Team ID (paired) gets the app named; an app that no longer pairs (an ad hoc build since,
+    another team) is taken out; when codesign cannot say, nothing is written. -> "written", "same", "unpaired" (the app
+    does not pair and the file has nothing of it to take out), "unknown" (codesign could not say), "none" (no agent of
+    that label), "foreign" (the agent is another state folder's hub)."""
     path = agent_path(label, home)
     try:
         with open(path, "rb") as f:
@@ -299,10 +311,13 @@ def associate(state, label=LABEL, home=None):
     if not isinstance(owner, str) or os.path.realpath(owner) != os.path.realpath(state):
         return "foreign"
     own = launcher_id(agent)
-    unpaired = bool(desktop_app(state)) and not paired(launcher_bundle(agent), state)
+    pair = paired(launcher_bundle(agent), state) if desktop_app(state) else False
+    if pair is None:
+        return "unknown"   # a slow or missing codesign is no "not a pair": the file stays as it is
+    unpaired = bool(desktop_app(state)) and not pair
     # an app of another Team ID, or an ad hoc pair, never goes in; one that went in earlier (another app since, or one
     # re-signed) comes out — the launcher's own entry stays
-    ids = with_desktop([own] if own else [], state, launcher_bundle(agent))
+    ids = with_desktop([own] if own else [], state, launcher_bundle(agent), pair=pair)
     new = dict(agent)
     if ids:
         new["AssociatedBundleIdentifiers"] = ids

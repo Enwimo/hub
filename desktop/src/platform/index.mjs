@@ -18,6 +18,12 @@ export function buildOnly(root, read = (f) => fs.readFileSync(f, "utf8")) {
   }
 }
 
+// a check build's own data folder (under the system's app data): one per set of hubs, so check builds for different
+// hubs run side by side and none shares a person's own Hub's data or single-instance lock
+export function checkFolder(only) {
+  return `Hub Check ${[...only].sort().join("-")}`;
+}
+
 // the mode a built app was made in (tools/package/desktop.py writes "hubBuild": {"mode"} into its package.json):
 // "release", "e2e", or null — a checkout
 export function buildMode(root, read = (f) => fs.readFileSync(f, "utf8")) {

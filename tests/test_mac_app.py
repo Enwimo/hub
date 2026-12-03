@@ -203,6 +203,20 @@ class Desktop(unittest.TestCase):
             self.assertEqual(plistlib.load(f)["AssociatedBundleIdentifiers"], ["com.hub-core"])
         self.assertEqual(app.associate(self.state, home=self.home), "unpaired")
 
+    def test_a_codesign_that_cannot_say_leaves_a_pair_as_it_is(self):
+        app.write_desktop(self.state, self.app)
+        path = self.write_agent(app.agent_plist("/py/python3", "/repo", self.state, self.launcher))
+        with open(path, "rb") as f:
+            paired_file = plistlib.load(f)
+        self.assertEqual(paired_file["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", "com.hub-core"])
+
+        def slow(bundle):
+            raise app.Unknown("timed out after 30 s")
+        with mock.patch.object(app, "team_of", slow):
+            self.assertEqual(app.associate(self.state, home=self.home), "unknown")
+        with open(path, "rb") as f:
+            self.assertEqual(plistlib.load(f), paired_file)   # a slow codesign is no reason to take the app out
+
     def test_associate_leaves_another_hubs_agent_and_a_missing_one_alone(self):
         self.assertEqual(app.associate(self.state, home=self.home), "none")
         other = app.agent_plist("/py/python3", "/repo", os.path.join(self.tmp, "other"), self.launcher)

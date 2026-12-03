@@ -113,6 +113,12 @@ test("a check build's hubs, as the build wrote them; anything else — every hub
   }
   const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
   assert.match(main, /hubs\.all\(\{ only: ONLY \}\)/);   // every hub the app shows goes through the build's list
+  // its own data and lock, one folder per set of hubs: never a person's own Hub's, never another check build's
+  assert.equal(platforms.checkFolder(["hubapp"]), "Hub Check hubapp");
+  assert.equal(platforms.checkFolder(["b", "a"]), platforms.checkFolder(["a", "b"]));
+  assert.notEqual(platforms.checkFolder(["a"]), platforms.checkFolder(["b"]));
+  assert.match(main, /if \(ONLY && !process\.env\.HUB_DESKTOP_USER_DATA\) \{\n\s+app\.setPath\("userData", path\.join\(app\.getPath\("appData"\), platforms\.checkFolder\(ONLY\)\)\);/);
+  assert.ok(main.indexOf("platforms.checkFolder(ONLY)") < main.indexOf("requestSingleInstanceLock"), "the folder before the lock");
 });
 
 test("the build's mode, as the build wrote it: only an e2e build lets its e2e ask for the Mac's file", () => {

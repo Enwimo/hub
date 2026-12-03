@@ -1009,7 +1009,7 @@ class FromApp(Stand):
         with open(path, "wb") as f:
             plistlib.dump(agent, f)
         mac.write_desktop(state, self.app)   # the app writes it before it asks
-        # an ad hoc launcher (a hub of a checkout): its service's file is never rewritten for an app
+        # an ad hoc launcher (a hub of a checkout): its service's file never gets an app named in it
         self.fake("codesign", 'case "$*" in *"Agents Hub.app"*) echo "TeamIdentifier=not set" >&2 ;; '
                               '*) echo "TeamIdentifier=ABCDE12345" >&2 ;; esac\n')
         r = self.from_app("--from-app", self.app, "--associate", HUB_DELIVER_URL="https://192.0.2.1")

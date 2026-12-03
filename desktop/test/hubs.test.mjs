@@ -42,6 +42,15 @@ test("the main hub: by its launchd agent on a Mac (its state folder and ports), 
   assert.equal(mac.files, "http://127.0.0.1:8788");
 });
 
+test("a silent hub's window: Repair only where a hub lives, nothing to start without a service", () => {
+  const s = (o) => hubs.silenceState({ checked: true, service: null, hubThere: false, downFor: 0, stuckMs: 100, ...o });
+  assert.equal(s({ hubThere: true }), "missing");                 // the hub's data stayed, its service went: Repair
+  assert.equal(s({ downFor: 1000 }), "down");                      // a bare folder, however long: nothing to start
+  assert.equal(s({ service: "/x.plist", downFor: 1000 }), "stuck");  // the service is there and nobody answers
+  assert.equal(s({ service: "/x.plist", downFor: 10 }), "down");
+  assert.equal(s({ checked: false, downFor: 1000 }), "stuck");     // an instance: its service is not looked for here
+});
+
 test("a check build sees only its own hubs: another hub's agent and registry file are never read", () => {
   const h = home();
   fs.mkdirSync(path.join(h, ".hub-core"));
