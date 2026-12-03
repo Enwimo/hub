@@ -2889,6 +2889,11 @@ class Web:
                 # slip it under its own click; on every response, refusals included
                 self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
+                # the desktop app's check that this hub answers, not a process that took the port (core/pagepass.proof)
+                from core import pagepass
+                proof = pagepass.proof_header(web.state_dir, getattr(self, "headers", None))
+                if proof:
+                    self.send_header("X-Hub-Proof", proof)
                 super().end_headers()
 
             def setup(self):
@@ -3003,6 +3008,36 @@ class Web:
                         if signin.secure(web, self):
                             cookie = pagepass.renewal(self.headers, secure=True)
                         self.send_header("Set-Cookie", cookie)
+
+            def app_hello(self):
+                """GET /api/app/hello?nonce=<64 hex>: the desktop app asks who is on this port (spec of the Mac app §2.2).
+                This machine only and before the page's password: the hub's name, version and language, its "Files"
+                address and the proof that this is the hub whose token the app reads (core/pagepass.proof). v is the
+                contract's version: a new field keeps it, a changed meaning is a new v."""
+                from core import pagepass
+                if not access.local(self.headers.get("Host"), self.client_address[0], headers=self.headers):
+                    return self.send(403, self.err(self.not_local("web.srv.err_localhost")))
+                asked = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("nonce") or []
+                if len(asked) != 1 or not pagepass.hello_nonce(asked[0]):
+                    return self.send(400, self.err(self.t("web.srv.err_app_nonce")))
+                proof = pagepass.proof(web.state_dir, asked[0])
+                if not proof:   # the page's start writes the token: a moment before it, nothing to prove with
+                    return self.send(503, self.err(self.t("web.srv.err_app_starting")))
+                try:
+                    cfg = web.config()
+                except (OSError, ValueError):
+                    cfg = {}
+                lang = web.hub_lang(cfg)
+                mine = web.instance_name()
+                release = str(web.code().get("version") or "")
+                return self.send(200, json.dumps({
+                    "v": 1, "hub": mine or "main",
+                    "name": str(cfg.get("title") or "").strip() or mine or i18n.tr(lang, "web.hub.default_title"),
+                    "version": release[1:] if release.startswith("v") else (release or None), "lang": lang,
+                    "files": f"http://127.0.0.1:{files_port(web.state_dir)}",
+                    # the app's floor and the last good build come from releases.json with the app's own builds
+                    "desktop_min": None, "desktop_ok": None,
+                    "proof": proof}, ensure_ascii=False, separators=(",", ":")))
 
             def not_local(self, key):
                 """The refusal for a request local_host turned away: one that came through a proxy or tunnel says so;
@@ -3171,6 +3206,8 @@ class Web:
                 web.req.lang = self.lang   # response texts use this request's language (Web.t), only when needed
                 if access.cross_site(self):
                     return self.send(403, self.err(self.t("web.srv.err_cross_site")))
+                if self.path.split("?")[0] == "/api/app/hello":   # the desktop app: who is on this port, before the password
+                    return self.app_hello()
                 from modules.web import pagekeyweb   # the old link with a key of the state "key" (core/pagepass.py)
                 if pagekeyweb.from_link(web, self):
                     return

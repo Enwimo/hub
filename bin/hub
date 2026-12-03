@@ -1793,6 +1793,13 @@ def service_cmd(cmd, printing=False):
             if not page_answers(port):   # the link anyway (it may come up later), but not silently
                 print(i18n.t("cli.service.open_not_up", log=os.path.join(STATE, "logs", "hub-up.log")),
                       file=sys.stderr)
+        if not printing:   # the desktop app's window of this hub when the app is there (core/desktop.py), else the browser
+            from core import desktop, instance
+            if desktop.open_app(STATE, instance.name(STATE)):
+                print(i18n.t("cli.service.open_app"))
+                return
+            if desktop.app_path(STATE):
+                print(i18n.t("cli.service.open_app_silent", wait=desktop.WAIT), file=sys.stderr)
         cmd = "ui"   # no browser here: the link and the SSH tunnel to it (below)
     if cmd == "ui":
         from core import pagekey, pagepass
