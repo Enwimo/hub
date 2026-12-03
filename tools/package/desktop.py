@@ -551,6 +551,8 @@ def check_seed(res):
             doc = json.load(f)
     except (OSError, ValueError) as e:
         return [f"Resources/seed/seed.json: {e}"]
+    if not isinstance(doc, dict):
+        return ["Resources/seed/seed.json: not an object"]
     bad = []
     for key, rel in (("environment", doc.get("environment", {}).get("name")), ("claude", doc.get("claude", {}).get("path")),
                      ("chrome", doc.get("chrome", {}).get("name"))):
@@ -568,7 +570,7 @@ def check_seed(res):
         with open(os.path.join(folder, "install.json")) as f:
             flat = json.load(f)
         env = doc.get("environment") or {}
-        if [flat.get(k) for k in ("platform", "flavor", "name", "size", "sha256", "runtime")] != \
+        if not isinstance(flat, dict) or [flat.get(k) for k in ("platform", "flavor", "name", "size", "sha256", "runtime")] != \
                 [doc.get("platform"), doc.get("flavor"), env.get("name"), env.get("size"), env.get("sha256"),
                  env.get("runtime")]:
             bad.append("Resources/seed/install.json: not the environment seed.json names")

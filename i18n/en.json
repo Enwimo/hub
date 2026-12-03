@@ -1155,6 +1155,8 @@
  "cli.oneline.own_state": "This hub has a state folder of its own: the hub command of the terminal stays the main hub's; this one's: {command}",
  "cli.oneline.state_spaces": "The hub's state folder has a space or a quote in its path ({state}), and its service on Linux cannot name it. Give it another folder: HUB_STATE_DIR=<a path without spaces> before the line.",
  "cli.oneline.port_taken": "Port {port} is taken by {holder}, and the hub needs it. Nothing was changed: stop that program, or give the hub ports of its own (HUB_WEB_PORT, HUB_FILES_PORT), and run the install again.",
+ "cli.oneline.port_taken_browser": "Port {port} of the agents' browser is taken by {holder}: the hub is installed, and its browser for the agents starts once that program stops.",
+ "cli.oneline.port_taken_unknown": "Port {port} is taken by another program, and the hub needs it. Nothing was changed: stop that program, or give the hub ports of its own (HUB_WEB_PORT, HUB_FILES_PORT), and run the install again.",
  "cli.oneline.ports_windows": "Ports of its own (HUB_WEB_PORT, HUB_FILES_PORT) are not for this install on Windows: the hub takes 8787 and 8788. Run the line without them.",
  "cli.oneline.busy_ports": "Or give the hub ports of its own: HUB_WEB_PORT=<port> HUB_FILES_PORT=<port> before the line.",
  "cli.oneline.busy": "Port {port} is taken by another program (or by a hub of another account of this computer), and the hub needs it. Nothing was changed: stop that program and run the line again.",

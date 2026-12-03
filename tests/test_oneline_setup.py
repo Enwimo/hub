@@ -271,7 +271,8 @@ class Base(unittest.TestCase):
                 "--state", self.state, "--no-open", *more]
 
     hand_to = None   # a setup.py the hand-over to a layer's installer runs in this process (else it is only recorded)
-    real_ports = False   # the ports a new hub needs looked at for real (else: free)
+    real_ports = False   # the ports a new hub needs looked at for real (else: ports_held, [(port, holder)])
+    ports_held = ()
 
     def install(self, *more, ask=None, channel="stable", environ=None, out=None):
         out = out or io.StringIO()
@@ -292,7 +293,7 @@ class Base(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(mod.Install, "page_up", lambda job: self.page()))
             if not self.real_ports and hasattr(mod.Install, "taken_ports"):   # this machine's own hub holds 8787
-                stack.enter_context(mock.patch.object(mod.Install, "taken_ports", lambda job: []))
+                stack.enter_context(mock.patch.object(mod.Install, "taken_ports", lambda job: list(self.ports_held)))
             stack.enter_context(mock.patch.object(mod.Install, "wait_page", lambda job, seconds=0: self.page()))
             if root:
                 stack.enter_context(mock.patch.object(mod, "ROOT", root))
@@ -541,6 +542,40 @@ class New(Base):
         self.assertEqual(code, 1, self.out)
         self.assertIn(f"Port {port} is taken by", self.out)
         self.assertFalse(os.path.exists(self.state))
+
+    def test_a_port_a_stopped_hub_left_in_time_wait_is_free(self):
+        # the hub's own servers bind with address reuse: the connections of one just stopped hold no port
+        import socket
+        self.real_ports = True
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        cli = socket.create_connection(("127.0.0.1", port))
+        conn, _ = srv.accept()
+        conn.close()   # the server's side closes first: its end of the connection waits in TIME_WAIT
+        cli.close()
+        srv.close()
+        plain = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:   # (where this system lets a plain bind through anyway, the case is not there to test)
+            plain.bind(("127.0.0.1", port))
+            self.skipTest("this system keeps no TIME_WAIT hold on a bind")
+        except OSError:
+            pass
+        finally:
+            plain.close()
+        free = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        free.bind(("127.0.0.1", 0))
+        web = free.getsockname()[1]
+        free.close()
+        self.assertEqual(self.install(environ={"HUB_WEB_PORT": str(web), "HUB_FILES_PORT": str(port)}), 0, self.out)
+
+    def test_a_port_whose_holder_is_not_known_says_so_in_words(self):
+        self.ports_held = [(8788, "")]   # another account's program, no lsof: no "?" for a name
+        self.assertEqual(self.install(), 1, self.out)
+        self.assertIn("Port 8788 is taken by another program", self.out)
+        self.assertNotIn("?", self.out)
 
     def test_ports_given_to_the_line_go_into_the_service(self):
         self.assertEqual(self.install(environ={"HUB_WEB_PORT": "18787", "HUB_FILES_PORT": "18788"}), 0, self.out)
@@ -1119,6 +1154,19 @@ class Seeded(Base):
         self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
         self.assertEqual(self.placed()[0], None)
 
+    def test_a_seed_whose_seed_json_is_unreadable_still_asks_the_server_nothing(self):
+        write(os.path.join(self.seed, "seed.json"), "[")
+        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
+        self.assertNotIn("/v1/releases.json", [p for p, _ in Server.asked])
+        self.assertEqual(self.placed(), (None, None))   # left to the hub
+
+    def test_claude_code_is_not_copied_onto_a_disk_without_room_for_it(self):
+        from core import claudeinstall, ownclaude
+        with self.assertRaises(claudeinstall.Failed) as e:
+            ownclaude.from_seed(self.state, self.CLAUDE, os.path.join(self.seed, "claude"), free=lambda root: 10**6)
+        self.assertEqual(e.exception.why, "disk")
+        self.assertEqual(self.placed()[0], None)
+
     def test_without_a_seed_the_line_asks_the_server_as_ever(self):
         self.assertEqual(self.install(), 0, self.out)
         self.assertIn("/v1/releases.json", [p for p, _ in Server.asked])
@@ -1544,6 +1592,13 @@ class Mac(Base):
         with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
             plistlib.dump({"CFBundleIdentifier": "com.icons8.hub.desktop"}, f)
         return bundle
+
+    def test_the_agents_browser_port_taken_is_said_and_the_install_goes_on(self):
+        # an earlier hub's Chrome for the agents may still hold it: only the browser waits, not the hub
+        stub, _ = self.mac_stub()
+        self.ports_held = [(self.setup.Install.MAC_MAIN_CDP, "Google Chrome for Testing (pid 7)")]
+        self.install_mac(stub)
+        self.assertIn("Port 9224 of the agents' browser is taken by Google Chrome for Testing (pid 7)", self.out)
 
     def test_the_desktop_app_names_the_service_and_a_run_again_of_the_line_keeps_it(self):
         # the app runs the line (install.sh --from-app): the service carries the app's name in "Login Items" from its

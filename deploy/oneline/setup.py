@@ -219,10 +219,11 @@ class Install:
         return app if os.path.isabs(app) and os.path.isdir(app) else None
 
     def seed(self):
-        """The desktop app's seed (install.sh --seed: HUB_INSTALL_SEED, its absolute path, its seed.json), or None: the
-        release is the app's own and nothing is asked of the network."""
+        """The desktop app's seed (install.sh --seed: HUB_INSTALL_SEED, its absolute path), or None: the release is the
+        app's own and nothing is asked of the network — whatever its seed.json holds (an unreadable one only leaves Claude
+        Code and Chrome to the hub)."""
         seed = self.environ.get("HUB_INSTALL_SEED") or ""
-        return seed if os.path.isabs(seed) and os.path.isfile(os.path.join(seed, "seed.json")) else None
+        return seed if os.path.isabs(seed) else None
 
     def seeded(self):
         """Claude Code and Chrome for the agents from the app's seed, where the hub takes them on its first start
@@ -1344,7 +1345,8 @@ class Install:
 
     def taken_ports(self):
         """[(port, its holder)] of the ports a new hub needs that another program already holds: its page and "Files"
-        (and on a Mac the main hub's browser port). A port is free when it can be bound on 127.0.0.1."""
+        (and on a Mac the main hub's browser port). A port is free when it can be bound on 127.0.0.1 as the hub's own
+        servers bind it (address reuse on POSIX: a hub just stopped leaves its connections in TIME_WAIT, not a holder)."""
         import socket
         ports = [int(self.port()), int(instance.port("files", self.state, environ=self.ports()))]
         if self.os == "mac" and not self.instance:
@@ -1353,6 +1355,8 @@ class Install:
         for p in ports:
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
+                if not self.windows():   # (on Windows the option would take a port another program holds)
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 s.bind(("127.0.0.1", p))
             except OSError:
                 out.append((p, self.holder(p)))
@@ -1477,9 +1481,14 @@ class Install:
             raise Refused(self.busy_words())
         if kind == "new":   # a port held by what does not answer as a page (a tunnel, another server): named now,
             taken = self.taken_ports()   # not after the service failed quietly
+            for port, holder in taken:   # the agents' browser port only takes the browser away: said, the install goes on
+                if port == self.MAC_MAIN_CDP and self.os == "mac":   # (an earlier hub's Chrome may still hold it)
+                    self.say(t("cli.oneline.port_taken_browser", port=port, holder=holder or "?"))
+            taken = [x for x in taken if not (x[0] == self.MAC_MAIN_CDP and self.os == "mac")]
             if taken:
                 port, holder = taken[0]
-                raise Refused(t("cli.oneline.port_taken", port=port, holder=holder or "?"))
+                raise Refused(t("cli.oneline.port_taken", port=port, holder=holder) if holder else
+                              t("cli.oneline.port_taken_unknown", port=port))
         moving = None
         if kind == "git":
             choice = self.choose(found["texts"])

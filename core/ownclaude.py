@@ -332,12 +332,13 @@ def fetch(state, ver, force=False, installer=None, run=None, free=None, **kw):
 SEED_FILES = ("manifest.json", "manifest.json.sig", "key.asc")   # beside the binary in the desktop app's seed
 
 
-def from_seed(state, ver, seed, run=None, platform=None):
+def from_seed(state, ver, seed, run=None, platform=None, free=None):
     """The release's Claude Code `ver` from the desktop app's seed (Resources/seed/claude: the binary, manifest.json,
     its signature and key.asc — tools/package/desktop.py) into <state>/claude-code/<ver>/ as fetch() puts it, with no
     network: the manifest only after its signature checks out by the fingerprint pinned here (the key is the seed's,
     the trust the core's — claudeinstall.Installer.manifest itself), the binary by its sha256 and size there, then its
-    own --version. -> its path. claudeinstall.Failed — why not (the hub fetches it itself later, as without a seed)."""
+    own --version. -> its path. claudeinstall.Failed — why not (the hub fetches it itself later, as without a seed).
+    free — bytes free (tests)."""
     import subprocess
     from core import claudeinstall, fetch as dl, i18n
     run = run or subprocess.run
@@ -373,6 +374,10 @@ def from_seed(state, ver, seed, run=None, platform=None):
             raise claudeinstall.Failed("busy", i18n.t("cli.claude_setup.busy")) from None
         if os.path.isfile(have):
             return have
+        spare = free(root) if free else shutil.disk_usage(root).free   # the same margin as a download's
+        if spare < size + SPARE:
+            raise inst.fail("disk", i18n.t("cli.claude_setup.disk", version=ver, need=f"{(size + SPARE) / 1e6:.0f}",
+                                            free=f"{spare / 1e6:.0f}", path=root))
         part = os.path.join(root, PART + ver)
         shutil.rmtree(part, ignore_errors=True)
         platforms.current.makedirs_private(part)

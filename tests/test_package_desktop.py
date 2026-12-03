@@ -303,9 +303,10 @@ class Seed(unittest.TestCase):
                                 "runtime": 2})
         res = os.path.dirname(folder)
         self.assertEqual(self.m.check_seed(res), [])
-        with open(os.path.join(folder, "install.json"), "w") as f:
-            json.dump({**flat, "sha256": "0" * 64}, f)
-        self.assertEqual(len(self.m.check_seed(res)), 1)
+        for wrong in ({**flat, "sha256": "0" * 64}, []):   # another environment's entry, not an object at all
+            with open(os.path.join(folder, "install.json"), "w") as f:
+                json.dump(wrong, f)
+            self.assertEqual(len(self.m.check_seed(res)), 1)
         with open(os.path.join(folder, "install.json"), "w") as f:
             json.dump(flat, f)
         with open(os.path.join(folder, "chrome-mac-arm64.zip"), "ab") as f:     # a part changed after the build
