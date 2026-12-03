@@ -1,6 +1,6 @@
 // The hub's desktop app (desktop/README.md): a window over each hub's own page on 127.0.0.1. The hub lives without it —
 // its service, sessions and Telegram run with every window closed or the app gone; the app only shows.
-import { BrowserWindow, Notification, app, autoUpdater, crashReporter, dialog, nativeTheme, net, protocol, shell } from "electron";
+import { BrowserWindow, Notification, app, autoUpdater, crashReporter, dialog, nativeTheme, net, protocol, shell, webContents } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -251,6 +251,13 @@ class Hub {
     return app.getPath("downloads");
   }
 
+  // a page of this hub asks to record the screen: the picker over the window that asked (askOk has passed: the main frame)
+  shareScreen(request) {
+    const contents = request.frame ? webContents.fromFrame(request.frame) : null;
+    const parent = (contents && BrowserWindow.fromWebContents(contents)) || this.win;
+    return appui.pickScreen({ parent, contents, who: this.title() });
+  }
+
   // the window: made once, shown once its first paint is there
   window() {
     if (this.win && !this.win.isDestroyed()) return this.win;
@@ -417,7 +424,7 @@ function guardSession(ses, hub) {
     downloads: () => slot.hub.downloads(),
     blocked: (v) => slot.hub.blocked(v),
   };
-  hubwindow.harden(ses, current, { log, onForeign: () => slot.hub.foreign(), version: app.getVersion() });
+  hubwindow.harden(ses, current, { log, onForeign: () => slot.hub.foreign(), share: (request) => slot.hub.shareScreen(request), version: app.getVersion() });
   ses.protocol.handle("hubapp", (req) => slot.hub.screen(req));
 }
 
@@ -770,7 +777,7 @@ function start() {
     log(`start ${app.getVersion()} electron ${process.versions.electron}`);
     appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log,
       reports: !!reporter });
-    appui = new AppUi({ root: ROOT, tr, lang: uiLang, settings: appSettings, log, windowsChanged: () => changed({ windows: true }) });
+    appui = new AppUi({ root: ROOT, tr, lang: uiLang, settings: appSettings, log, windowsChanged: () => changed({ windows: true }), knobs: E2E_KNOBS });
     updater = startUpdates();
     native = platform.install({
       root: ROOT, log, settings: appSettings, appui, tr, e2e: E2E_KNOBS, updater,

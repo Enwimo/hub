@@ -2,14 +2,17 @@
 // (hubapp://find) and the install of a hub (hubapp://setup). They live in a session of their own, away from every hub's: no cookies of a hub, no request
 // to anywhere but hubapp://. Each has a preload of a few narrow calls; the main process answers a call only from the
 // contents it made, top frame, on the screen's host (ui.senderOk), and checks every value again.
-import { BrowserWindow, WebContentsView, ipcMain, nativeTheme, session } from "electron";
+import { BrowserWindow, WebContentsView, ipcMain, nativeTheme, session, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 
+import * as screencap from "./screencap.mjs";
+import * as screenshare from "./screenshare.mjs";
 import * as ui from "./ui.mjs";
 
 const PARTITION = "app-ui";   // no "persist:": nothing of it is written to disk
 const SETUP_WIDTH = 640;
+const PICK = { width: 760, height: 640, min: 280, max: 640 };   // made tall (nothing overflows), shown once the page has said its height (app:screen:fit)
 
 function bg() {
   return nativeTheme.shouldUseDarkColors ? "#1c1c1e" : "#f5f5f7";
@@ -105,13 +108,15 @@ class FindBar {
 export class AppUi {
   // root — desktop/ (its src/ui/ holds the screens' files); tr(key, params) and lang() — the language of the screens;
   // settings — an AppSettings; windowsChanged() — a window of the app came or went
-  constructor({ root, tr, lang, settings, log = () => {}, windowsChanged = () => {} }) {
+  constructor({ root, tr, lang, settings, log = () => {}, windowsChanged = () => {}, knobs = false }) {
     this.root = root;
     this.tr = tr;
     this.lang = lang;
     this.settings = settings;
     this.log = log;
     this.windowsChanged = windowsChanged;
+    this.system = screencap.system(knobs);
+    this.pick = null;             // the screen picker on the screen: {win, share}
     this.ses = null;
     this.settingsWin = null;
     this.setupWin = null;
@@ -139,9 +144,10 @@ export class AppUi {
       settings: () => ui.settingsPage(this.tr, this.lang()),
       find: () => ui.findPage(this.tr, this.lang()),
       setup: () => ui.setupPage(this.tr, this.lang()),
+      screenpick: () => ui.screenPickPage(this.tr, this.lang()),
     });
     if (!found) return new Response("", { status: 404 });
-    const headers = { "Content-Type": ui.TYPES[found.kind], "Content-Security-Policy": ui.CSP, "Cache-Control": "no-store" };
+    const headers = { "Content-Type": ui.TYPES[found.kind], "Content-Security-Policy": ui.cspOf(new URL(req.url).host), "Cache-Control": "no-store" };
     if (found.kind === "html") return new Response(found.html, { headers });
     // a file of the core's (ui.CORE_FILES): a built app carries a copy beside its screens, a checkout reads the core's
     const places = [path.join(this.root, "src", "ui", found.file)];
@@ -163,6 +169,12 @@ export class AppUi {
   setupOk(event) {
     return ui.senderOk({ url: event.senderFrame?.url, isMainFrame: !!event.senderFrame && event.senderFrame === event.sender.mainFrame,
       mine: !!this.setupWin && !this.setupWin.isDestroyed() && event.sender === this.setupWin.webContents }, "setup");
+  }
+
+  pickOf(event) {
+    const pick = this.pick;
+    const mine = !!pick && !pick.win.isDestroyed() && event.sender === pick.win.webContents;
+    return pick && ui.senderOk({ url: event.senderFrame?.url, isMainFrame: !!event.senderFrame && event.senderFrame === event.sender.mainFrame, mine }, "screenpick") ? pick : null;
   }
 
   barOf(event) {
@@ -188,6 +200,15 @@ export class AppUi {
       bar.query(String(text).slice(0, 500), forward !== false, next === true);
     });
     ipcMain.handle("app:find:close", (e) => (this.barOf(e) || refuse("find:close")).close());
+    ipcMain.handle("app:screen:get", async (e) => (await (this.pickOf(e) || refuse("screen:get")).share.view()));
+    ipcMain.handle("app:screen:choose", (e, id) => (this.pickOf(e) || refuse("screen:choose")).share.choose(id));
+    ipcMain.handle("app:screen:cancel", (e) => (this.pickOf(e) || refuse("screen:cancel")).share.cancel());
+    ipcMain.handle("app:screen:fit", (e, height) => {
+      const pick = this.pickOf(e) || refuse("screen:fit");
+      if (Number.isFinite(height)) pick.win.setContentSize(PICK.width, Math.round(Math.max(PICK.min, Math.min(height, PICK.max))));
+      if (!pick.win.isVisible()) pick.win.show();   // the first fit: the sheet has its words and its height
+    });
+    ipcMain.handle("app:screen:settings", (e) => (this.pickOf(e) || refuse("screen:settings")).share.openSettings());
     ipcMain.handle("app:setup:get", (e) => (this.setupOk(e) ? this.setup?.view() ?? null : refuse("setup:get")));
     ipcMain.handle("app:setup:retry", (e) => (this.setupOk(e) ? this.setup?.retry() : refuse("setup:retry")));
     ipcMain.handle("app:setup:log", (e) => (this.setupOk(e) ? this.setup?.showLog() : refuse("setup:log")));
@@ -195,6 +216,46 @@ export class AppUi {
       if (!this.setupOk(e)) return refuse("setup:fit");
       if (Number.isFinite(height)) this.setupWin.setContentSize(SETUP_WIDTH, Math.round(Math.max(300, Math.min(height, 720))));
     });
+  }
+
+  // A hub's page asks to record the screen (spec §3.1): the picker opens over `parent`, the hub's window, and the person
+  // answers it. Resolves with {id, name} of the one source chosen, or null: cancelled, the window closed, the page went on
+  // to another address, another ask already open. `who` — the hub's name for the picker's words; `contents` — the page's
+  pickScreen({ parent, contents, who }) {
+    if (this.pick || !parent || parent.isDestroyed()) return Promise.resolve(null);
+    const share = new screenshare.Share({
+      who,
+      access: () => this.system.access(),
+      list: () => this.system.list(this.pick ? [this.pick.win.getMediaSourceId()] : []),
+      settings: () => shell.openExternal(screenshare.SETTINGS_URL).catch((e) => this.log(`screen settings: ${e.message}`)),
+    });
+    const win = new BrowserWindow({
+      width: PICK.width, height: PICK.height, parent, modal: true, useContentSize: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      show: false, title: this.tr("app.screen.title"), backgroundColor: bg(),
+      webPreferences: prefs(this.session(), path.join(this.root, "src", "ui", "preload-screenpick.cjs")),
+    });
+    this.pick = { win, share };
+    const gone = () => share.cancel();
+    const away = (event, url, isSameDocument, isMainFrame) => { if (isMainFrame && !isSameDocument) gone(); };   // the page reloaded or left
+    contents?.on("did-start-navigation", away);
+    contents?.once("render-process-gone", gone);
+    // shown at its first fit; a page slow to say (the system's own question is being answered) shows its "looking" words
+    const late = setTimeout(() => { if (!win.isDestroyed() && !win.isVisible()) win.show(); }, 1500);
+    win.on("closed", () => {
+      clearTimeout(late);
+      contents?.removeListener("did-start-navigation", away);
+      contents?.removeListener("render-process-gone", gone);
+      if (this.pick?.win === win) this.pick = null;
+      share.cancel();   // closed by its own corner: no
+    });
+    share.done.then(() => {
+      if (!win.isDestroyed()) win.destroy();
+    });
+    win.loadURL("hubapp://screenpick/").catch((e) => {
+      this.log(`screen picker: ${e.message}`);
+      share.cancel();
+    });
+    return share.done;
   }
 
   // the install screen (hubapp://setup) of an install the controller runs: {view(), retry(), showLog()}

@@ -7,9 +7,9 @@ export const EXTERNAL_MAX = 2048;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"]);
 // the permissions a hub's page may have, and only in its own main frame: the voice (sound only), the "waiting for
-// you" notifications, writing to the clipboard. Not the screen: getDisplayMedia goes past these handlers, and the
-// system picker would show for any frame (hubwindow.harden refuses it)
-const GRANTED = new Set(["media", "notifications", "clipboard-sanitized-write"]);
+// you" notifications, writing to the clipboard, and the screen's ask (display-capture). The last one is only the door to the
+// app's own picker (screenshare.mjs; hubwindow.harden): the page gets a source only from what the person chooses there
+const GRANTED = new Set(["media", "notifications", "clipboard-sanitized-write", "display-capture"]);
 
 export function parse(url) {
   try {

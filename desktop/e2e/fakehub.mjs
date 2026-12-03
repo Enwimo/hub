@@ -13,6 +13,33 @@ function sign(token, n) {
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Test hub</title></head>
 <body><h1 id="h">hub page</h1><a id="dl" href="/file.txt" download>file</a></body></html>`;
 
+const CAPTURE_JS = `
+window.__capture = null;
+async function run(audio) {
+  window.__capture = "asked";
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio });
+    const v = document.createElement("video");
+    v.muted = true;
+    v.srcObject = stream;
+    await v.play();
+    let frames = 0;
+    await new Promise((done) => {
+      const tick = () => { frames++; if (frames >= 3) done(); else v.requestVideoFrameCallback(tick); };
+      v.requestVideoFrameCallback(tick);
+      setTimeout(done, 5000);
+    });
+    window.__capture = { ok: true, frames, width: v.videoWidth, height: v.videoHeight,
+      kinds: stream.getTracks().map((t) => t.kind), label: stream.getVideoTracks()[0]?.label || "" };
+    stream.getTracks().forEach((t) => t.stop());
+  } catch (e) {
+    window.__capture = { ok: false, error: e.name };
+  }
+}
+document.getElementById("go").addEventListener("click", () => run(false));
+document.getElementById("go-audio").addEventListener("click", () => run(true));
+`;
+
 export async function listen(handler, port = 0) {
   const server = http.createServer(handler);
   await new Promise((r) => server.listen(port, "127.0.0.1", r));
@@ -89,6 +116,18 @@ export class FakeHub {
     if (url.pathname === "/file.txt") {
       res.setHeader("Content-Disposition", 'attachment; filename="report.txt"');
       return this.end(res, 200, "text/plain", "hello");
+    }
+    // a plugin that records the screen, as video-feedback does: a click calls plain getDisplayMedia from the page; its answer
+    // (what the stream has, or the error's name) is read back from window.__capture. /capture-frame.html does the same from a
+    // nested frame that was allowed to (allow="display-capture"), the way a careless plugin's view would
+    if (url.pathname === "/capture.js") {
+      return this.end(res, 200, "text/javascript", CAPTURE_JS);
+    }
+    if (url.pathname === "/capture.html" || url.pathname === "/capture-frame.html") {
+      res.setHeader("X-Hub-Script-Hashes", "");
+      const inner = url.pathname === "/capture-frame.html" ? `<iframe id="f" src="/capture.html" allow="display-capture" width="400" height="200"></iframe>` : "";
+      return this.end(res, 200, "text/html; charset=utf-8", `<!doctype html><title>capture</title><h1 id="h">capture</h1>
+<button id="go">record</button> <button id="go-audio" data-audio="1">record with sound</button>${inner}<script src="/capture.js"></script>`);
     }
     if (url.pathname === "/api/x") return this.end(res, 200, "application/json", '{"ok":true}');
     if (url.pathname === "/csp-probe.html") {   // what a careless plugin might do: an inline script, a foreign one

@@ -8,6 +8,7 @@ import * as csp from "./csp.mjs";
 import * as policy from "./policy.mjs";
 import { REQUEST_NONCE_HEX, matches, message, nonce } from "./proof.mjs";
 import * as screens from "./screens.mjs";
+import * as screenshare from "./screenshare.mjs";
 import * as winstate from "./winstate.mjs";
 
 export const UA_WORD = "HubDesktop";
@@ -32,8 +33,9 @@ export function webPreferences(ses) {
 }
 
 // the guard of a hub's session: permissions, the loopback ports, the nonce and the proof of every answer of the hub,
-// downloads. log(line) — the app's own log; onForeign() — an answer of the hub's port failed the proof
-export function harden(ses, hub, { log = () => {}, onForeign = () => {}, version = "0" } = {}) {
+// downloads, the screen. log(line) — the app's own log; onForeign() — an answer of the hub's port failed the proof;
+// share(request) — the picker of a screen to record: a promise of {id, name} the person chose, or null
+export function harden(ses, hub, { log = () => {}, onForeign = () => {}, share = async () => null, version = "0" } = {}) {
   ses.setUserAgent(`${ses.getUserAgent()} ${UA_WORD}/${version}`);
   ses.setPermissionRequestHandler((wc, name, callback, details) => {
     const ok = policy.permission(name, details, hub.entry);
@@ -43,12 +45,22 @@ export function harden(ses, hub, { log = () => {}, onForeign = () => {}, version
   ses.setPermissionCheckHandler((wc, name, origin) => policy.permissionCheck(name, origin, hub.entry));
   ses.setDevicePermissionHandler(() => false);
 
-  // the screen: refused in the window. getDisplayMedia comes here, past the permission handlers, and the system's own
-  // picker could not tell which frame asks; a page that records the screen works in a browser
+  // the screen (spec §3.1): getDisplayMedia comes here, past the permission handlers, and the system's own picker could not
+  // tell which frame asks. So the app asks: only the hub's main frame, the person picks in the app's own window, the page
+  // gets that one source — video, never the sound of the computer. Any other ask, and a no, is a refusal
   ses.setDisplayMediaRequestHandler((request, callback) => {
-    log(`screen refused: ${request.securityOrigin || ""}`);
-    callback({});
-  });
+    if (!screenshare.askOk(request, hub.entry)) {
+      log(`screen refused: ${request?.securityOrigin || ""}`);
+      return callback({});
+    }
+    Promise.resolve(share(request)).then(
+      (source) => callback(source ? { video: { id: source.id, name: source.name } } : {}),
+      (e) => {
+        log(`screen: ${e?.message}`);
+        callback({});
+      },
+    );
+  }, { useSystemPicker: false });
 
   const nonces = new Map();   // request id -> the nonce its headers carried
   ses.webRequest.onBeforeRequest((details, callback) => {

@@ -61,7 +61,15 @@ What decides is in plain modules with their own tests (`menus`, `contextmenu`, `
   an empty one (the "Sign in" button opens it and sets its address later) is never shown, its first address goes to the
   browser.
 - **Permissions.** The hub's main frame only: the microphone for sound, notifications, writing to the clipboard. The
-  screen is refused in the window (a plugin that records it works in a browser).
+  screen goes its own way, below.
+- **Recording the screen** (`screenshare.mjs`, `appui.mjs`, `screencap.mjs`): `getDisplayMedia` skips the permission handlers
+  and the system's picker cannot tell which frame asks, so the app asks itself (`setDisplayMediaRequestHandler`). Only the
+  hub's main frame is heard (a nested frame, another origin, no video asked — refused). The person picks a screen or a window in the
+  app's own sheet (`hubapp://screenpick`, thumbnails from `desktopCapturer`; the picker's own window is not offered); the page
+  gets that one source, video only — never the sound of the computer. The first ask is macOS's own question, "Screen
+  Recording", to Hub.app; refused (or never answered), the sheet says so, names the pane of System Settings and opens it
+  ("quit and open Hub again": macOS applies the right to a new start). A reload of the page, a closed sheet, Cancel — a no.
+  A plugin such as video-feedback calls plain `getDisplayMedia` from the page's main frame.
 - **Content policy.** The page's top document gets the app's policy (`src/csp.mjs`): scripts only from the page
   itself plus its own inline ones by the hashes the hub names (`X-Hub-Script-Hashes`), no eval, network only to the
   page and its "Files", images from anywhere over https. The hub sends no policy itself, so the page in a browser is
