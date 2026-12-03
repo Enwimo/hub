@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 
 import * as hubcmd from "../hubcmd.mjs";
-import * as install from "../install.mjs";
+import * as appinstall from "../install.mjs";
 import * as links from "../links.mjs";
 import * as loginstart from "../loginstart.mjs";
 import * as menus from "../menus.mjs";
@@ -245,7 +245,7 @@ class Native {
     // program of the same name is asked about (spec R15), one that runs is left alone
     const conflictHandler = (type) => {
       const dest = bundle && path.join("/Applications", path.basename(bundle));
-      const what = install.onConflict(type, install.bundleId(bundle), dest && install.bundleId(dest));
+      const what = appinstall.onConflict(type, appinstall.bundleId(bundle), dest && appinstall.bundleId(dest));
       if (what !== "ask") return what === "replace";
       const pick = dialog.showMessageBoxSync({
         type: "warning",
@@ -270,7 +270,7 @@ class Native {
   // "keep both": a copy of this app beside the other one ("Hub 2.app"), out of quarantine as a move would leave it, and
   // the app starts again from there. -> true when it did
   keepBoth(bundle) {
-    const dest = bundle && install.besideName("/Applications", bundle);
+    const dest = bundle && appinstall.besideName("/Applications", bundle);
     if (!dest) return false;
     try {
       execFileSync("/usr/bin/ditto", [bundle, dest]);

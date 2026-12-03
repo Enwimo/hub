@@ -47,7 +47,7 @@ test("the move meets an app of the same name: our earlier copy is replaced, anot
   assert.equal(install.besideName("/Applications", "/x/Hub.app", () => false), "/Applications/Hub 2.app");
   assert.equal(install.besideName("/Applications", "/x/Hub.app", () => true), null);
   const darwin = fs.readFileSync(new URL("../src/platform/darwin.mjs", import.meta.url), "utf8");
-  assert.match(darwin, /install\.onConflict\(type, install\.bundleId\(bundle\), dest && install\.bundleId\(dest\)\)/);
+  assert.match(darwin, /appinstall\.onConflict\(type, appinstall\.bundleId\(bundle\), dest && appinstall\.bundleId\(dest\)\)/);
   for (const k of ["title", "detail", "both", "replace", "cancel"]) assert.match(darwin, new RegExp(`tr\\("app\\.move_other\\.${k}"\\)`));
 });
 
