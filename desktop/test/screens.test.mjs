@@ -22,6 +22,8 @@ test("the status screen has no script, escapes what it shows, and never sends an
   assert.match(screens.status("down", (k) => k, { lang: "ar" }), /dir="rtl"/);
   // an unknown state is "down", never a raw word
   assert.match(screens.status("<x>", (k) => k), /app\.status\.down/);
+  // …nor a name every object has: the address of a status screen is a page's to write
+  for (const odd of ["constructor", "__proto__", "toString", "hasOwnProperty"]) assert.match(screens.status(odd, (k) => k), /app\.status\.down/, odd);
 });
 
 test("every text of the screens is in English and Russian", () => {

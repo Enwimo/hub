@@ -25,7 +25,7 @@ export function known(state) {
 
 // state — one of STATES; tr(key) — the text in the window's language; dark — the system look
 export function status(state, tr, { lang = "en", dark = false } = {}) {
-  const s = STATES[state] || STATES.down;
+  const s = known(state) ? STATES[state] : STATES.down;   // (own keys only: "constructor" is not a state)
   const rtl = lang === "ar";
   const buttons = s.actions
     .map((a, i) => `<a class="b${i ? "" : " p"}" href="hubapp://action/${a}">${esc(tr(BUTTONS[a]))}</a>`)

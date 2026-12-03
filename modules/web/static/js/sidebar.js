@@ -5,6 +5,7 @@ import { askRemove, confirmDlg, go } from "./dialogs.js";
 import { account, post } from "./api.js";
 import { bare, isolate, locale, t, CLOSED } from "./i18n.js";
 import { scheduleNav } from "./schedule.js";
+import { awayNav } from "./away.js";
 import { modelTitle } from "./modelpicker.js";
 import { hubsDue, hubsGroup } from "./hubs.js";
 import { clearSessionQuery, extNavs, ordered, searchHeld, sessionQuery, slotNodes, subgroups, syncSearch, viewQuery }
@@ -15,6 +16,7 @@ import { isOpen, setOpen, foldDefault } from "./fold.js";
 import { matcher, setKeyboards } from "./names.js";
 import { layout, explicitGroup, hasGroup, addGroup, resetLayout, renaming, renameField, keepingEditor, startRenaming,
   groupMenu, iconButton, bindDrag, isDragging, markDirty, NONE } from "./groups.js";
+import { notifyWaiting, waitingItems } from "./notify.js";
 
 const GLYPH = { idle: "●", busy: "⠋", starting: "⠋", dialog: "?", held: "⌨", asleep: "·", failed: "✕", closed: "·", absent: "·" };
 // the row icon follows the core status (a terminal window without a form — working, a sleeping session with a question —
@@ -681,12 +683,9 @@ function attentionPill() {
   p.title = `${label}: ${list.map((s) => s.name).join(", ")}`;
 }
 
-// open questions of all sessions: cards and permission requests (pending) plus tool requests that need you.
-// The pill counts sessions, the tab counts what is waiting for an answer
-function openQuestions() {
-  return S.snap.sessions.filter(waitsOwner)
-    .reduce((n, s) => n + (s.pending || []).length + needsOwner(s).length, 0);
-}
+// open questions of all sessions: cards and permission requests (pending) plus tool requests that need you
+// (notify.js waitingItems — the same list sends the notifications). The pill counts sessions, the tab counts what is
+// waiting for an answer
 
 // the tab itself says that questions wait for you (the sessions of the pill, counted by their questions): "(N) <hub name>"
 // in the title and a red dot on the icon; the number goes to the app badge where the browser has one. It is a state, not
@@ -695,7 +694,8 @@ function openQuestions() {
 // comes from settings; the tab title matches the hub row
 let tabWaits = null;   // null: the first snapshot syncs the app badge even at 0 (a reload keeps the OS badge)
 function tabSignal() {
-  const n = openQuestions(), name = hubLabel();
+  const items = waitingItems(), n = items.length, name = hubLabel();
+  try { notifyWaiting(items); } catch { /* the notifications never stop the title and the badge */ }
   const title = n ? `(${n}) ${name}` : name;
   if (document.title !== title) document.title = title;
   if (n === tabWaits) return;
@@ -748,7 +748,7 @@ function buildList() {
   placeNodes($("slot-sidebar-header"), slotNodes("sidebar.header"));   // in the search row, on the right before ☰
   placeNodes($("slot-sidebar-top"), slotNodes("sidebar.top"));   // plugin slots (ext.js)
   account();   // "Settings" is the first item of the ☰ menu (index.html, api.js), the flame is on it and on ☰; before navMenu: the ☰ mark
-  navMenu([scheduleNav(), ...extNavs(), ...slotNodes("sidebar.nav")]);
+  navMenu([awayNav(), scheduleNav(), ...extNavs(), ...slotNodes("sidebar.nav")]);
   // plugin tiles sit above the search row and earlier in the markup: Tab follows the visual order in every browser (1.30);
   // nodes stay in place — a focused button doesn't lose focus on a new snapshot
   placeNodes($("slot-sidebar-tiles"), slotNodes("sidebar.tiles"));

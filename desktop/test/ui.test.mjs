@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import * as platforms from "../src/platform/index.mjs";
+import * as policy from "../src/policy.mjs";
+import * as ui from "../src/ui.mjs";
+
+const UI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "ui");
+const tr = (k) => `[${k}]`;
+
+test("only the screen's own contents, its top frame and its own host may call the main process", () => {
+  const ok = { url: "hubapp://settings/", isMainFrame: true, mine: true };
+  assert.equal(ui.senderOk(ok, "settings"), true);
+  assert.equal(ui.senderOk({ ...ok, url: "hubapp://settings/#x" }, "settings"), true);
+  assert.equal(ui.senderOk({ ...ok, mine: false }, "settings"), false);                   // not the contents the app made
+  assert.equal(ui.senderOk({ ...ok, isMainFrame: false }, "settings"), false);            // a subframe
+  assert.equal(ui.senderOk(ok, "find"), false);                                           // the other screen's host
+  assert.equal(ui.senderOk({ ...ok, url: "hubapp://find/" }, "settings"), false);
+  for (const url of ["http://127.0.0.1:8787/", "https://settings/", "hubapp://settings.evil/", "hubapp://u@settings/", "hubapp://u:p@settings/",
+    "file:///settings", "about:blank", "", "null", undefined, null, 5, {}]) {
+    assert.equal(ui.senderOk({ ...ok, url }, "settings"), false, String(url));
+  }
+  assert.equal(ui.senderOk(null, "settings"), false);
+});
+
+test("route: the screens' pages and the files they are made of, nothing else", () => {
+  const pages = { settings: () => "<s>", find: () => "<f>" };
+  assert.deepEqual(ui.route("hubapp://settings/", pages), { kind: "html", html: "<s>" });
+  assert.deepEqual(ui.route("hubapp://find", pages), { kind: "html", html: "<f>" });
+  assert.deepEqual(ui.route("hubapp://settings/settings.js", pages), { kind: "js", file: "settings.js" });
+  assert.deepEqual(ui.route("hubapp://settings/settings.css?x=1", pages), { kind: "css", file: "settings.css" });
+  assert.deepEqual(ui.route("hubapp://find/find.js", pages), { kind: "js", file: "find.js" });
+  for (const bad of [
+    "hubapp://settings/find.js", "hubapp://find/settings.js", "hubapp://settings/../preload-settings.cjs", "hubapp://settings/%2e%2e/x",
+    "hubapp://settings/preload-settings.cjs", "hubapp://settings//settings.js", "hubapp://status/", "hubapp://action/retry",
+    "https://settings/", "hubapp://settings/settings.js/", "x", "",
+  ]) assert.equal(ui.route(bad, pages), null, bad);
+  assert.equal(ui.route("hubapp://settings/", {}), null);
+  // every file the table names is there, and nothing but those is served
+  for (const files of Object.values(ui.FILES)) for (const [, [kind, file]] of Object.entries(files)) {
+    assert.ok(fs.existsSync(path.join(UI, file)), file);
+    assert.ok(kind in ui.TYPES);
+  }
+});
+
+test("the pages run no inline script and load nothing from outside; the policy allows only their own files", () => {
+  for (const html of [ui.settingsPage(tr, "en"), ui.findPage(tr, "en")]) {
+    assert.ok(!/<script(?![^>]*\bsrc=)/i.test(html), "an inline script");
+    assert.ok(!/\son[a-z]+\s*=/i.test(html), "an inline handler");
+    assert.ok(!/style\s*=/i.test(html), "an inline style");
+    assert.ok(!/https?:\/\//.test(html), "an address");
+    assert.ok(!/<(iframe|object|embed|form)\b/i.test(html));
+    for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) assert.match(m[1], /^(settings|find)\.(js|css)$/, m[1]);
+  }
+  assert.match(ui.CSP, /default-src 'none'/);
+  assert.match(ui.CSP, /script-src 'self'/);
+  assert.doesNotMatch(ui.CSP, /unsafe/);
+  assert.match(ui.CSP, /connect-src 'none'/);
+  assert.match(ui.CSP, /frame-ancestors 'none'/);
+});
+
+test("the settings page has the three settings and the find page its controls, texts through tr", () => {
+  const s = ui.settingsPage(tr, "ru");
+  for (const id of ['id="sc"', 'id="sc-clear"', 'id="sc-msg"', 'id="login"', 'id="warm"', 'id="note"', 'id="ver"']) assert.ok(s.includes(id), id);
+  for (const key of ["shortcut", "shortcut_hint", "recording", "clear", "busy", "invalid", "login", "login_hint", "warm", "warm_hint", "login_dev", "title", "shortcut_off"]) {
+    assert.ok(s.includes(`[app.settings.${key}]`), key);
+  }
+  assert.match(s, /<html lang="ru" dir="ltr">/);
+  assert.match(ui.settingsPage(tr, "ar"), /dir="rtl"/);
+  const f = ui.findPage(tr, "en");
+  for (const id of ['id="q"', 'id="count"', 'id="prev"', 'id="next"', 'id="done"']) assert.ok(f.includes(id), id);
+  // a text with markup in it stays text
+  assert.ok(ui.settingsPage((k) => '<img src=x onerror="1">&"', "en").includes("&lt;img src=x onerror=&quot;1&quot;&gt;&amp;&quot;"));
+});
+
+test("the screens' scripts use only the bridge's own names and nothing of Node", () => {
+  const preload = fs.readFileSync(path.join(UI, "preload-settings.cjs"), "utf8") + fs.readFileSync(path.join(UI, "preload-find.cjs"), "utf8");
+  // each preload exposes one object with a few calls, and every call is one channel of the main process
+  assert.deepEqual([...preload.matchAll(/ipcRenderer\.(invoke|on|send|sendSync|postMessage)\("([^"]+)"/g)].map((m) => `${m[1]} ${m[2]}`).sort(), [
+    "invoke app:find:close", "invoke app:find:query", "invoke app:settings:fit", "invoke app:settings:get", "invoke app:settings:recording", "invoke app:settings:option", "invoke app:settings:shortcut",
+    "on app:find:focus", "on app:find:result",
+  ].sort());
+  assert.equal([...preload.matchAll(/exposeInMainWorld\("(\w+)"/g)].map((m) => m[1]).join(), "hubApp,hubApp");
+  assert.ok(!/require\((?!"electron")/.test(preload));
+  assert.ok(!/ipcRenderer(?!\.(?:invoke|on)\()/.test(preload.replace(/const \{[^}]*\} = require\("electron"\)/g, "")), "ipcRenderer handed out whole");
+  for (const f of ["settings.js", "find.js"]) {
+    const code = fs.readFileSync(path.join(UI, f), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    assert.ok(!/\b(require|process|eval|Function|innerHTML|outerHTML|document\.write|insertAdjacentHTML)\b/.test(code), f);
+  }
+});
+
+test("platform files: the Mac's own, the others empty; the Mac's file is asked for on another OS only by the e2e of an unpacked app", () => {
+  assert.equal(platforms.choose("darwin", {}, true), "darwin");
+  assert.equal(platforms.choose("win32", {}, true), "win32");
+  assert.equal(platforms.choose("linux", {}, true), "linux");
+  assert.equal(platforms.choose("freebsd", {}, true), "linux");
+  assert.equal(platforms.choose("linux", { HUB_DESKTOP_PLATFORM: "darwin" }, false), "darwin");
+  assert.equal(platforms.choose("linux", { HUB_DESKTOP_PLATFORM: "darwin" }, true), "linux");   // a built app ignores it
+  assert.equal(platforms.choose("linux", { HUB_DESKTOP_PLATFORM: "win32" }, false), "linux");
+  for (const n of platforms.NAMES) assert.ok(fs.existsSync(path.join(UI, "..", "platform", `${n}.mjs`)), n);
+});
+
+test("policy.ownPageOk: the hub's own page in the browser, and only that", () => {
+  const entry = { web: "http://127.0.0.1:8787", files: "http://127.0.0.1:8788" };
+  assert.equal(policy.ownPageOk("http://127.0.0.1:8787/", entry), true);
+  assert.equal(policy.ownPageOk("http://127.0.0.1:8787/#/settings", entry), true);
+  for (const bad of ["http://127.0.0.1:8788/", "http://127.0.0.1:9/", "https://127.0.0.1:8787/", "http://localhost:8787/", "http://u:p@127.0.0.1:8787/",
+    "http://u@127.0.0.1:8787/", "https://example.test/", "javascript:1", "", null, undefined, 5]) assert.equal(policy.ownPageOk(bad, entry), false, String(bad));
+  // it is a way out the general rule keeps shut
+  assert.equal(policy.externalOk("http://127.0.0.1:8787/"), false);
+});

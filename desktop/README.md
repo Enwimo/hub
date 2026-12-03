@@ -1,8 +1,31 @@
 # Hub — the desktop app
 
-A window over the hub's own page on `127.0.0.1`: the menu bar, the Dock, notifications and an install without a
-terminal come later (slices D3–D6). The hub lives without it: its service, sessions and Telegram run with every window
-closed or the app gone. It is not a second server and holds no state of the hub.
+A window over the hub's own page on `127.0.0.1`, with the Mac's own behaviour around it (below). The install without a
+terminal and updates come later (slices D4–D6). The hub lives without it: its service, sessions and Telegram run with
+every window closed or the app gone. It is not a second server and holds no state of the hub.
+
+## On a Mac (`src/platform/darwin.mjs`)
+
+What decides is in plain modules with their own tests (`menus`, `contextmenu`, `waiting`, `shortcut`, `settings`,
+`hubcmd`, `ui`); `darwin.mjs` only puts it on the screen. `win32.mjs` and `linux.mjs` are empty until their slices.
+
+- **Menu bar:** the app (About with the hub's version, Hub settings ⌘, , App settings, Quit), Edit (⌘C and ⌘V work
+  only because the menu is there; find ⌘F ⌘G ⇧⌘G), View, Hub, Window (the hubs' windows), Help. The developer tools
+  only by ⌥⌘I. The Hub menu acts on the hub whose window is in front: restart, turn off, turn on — the hub's own
+  command (`hub`, `hub-<name>`), never launchctl; "Open in the browser" only for a hub that has just proved itself.
+- **Context menu** of a hub's window: cut, copy, paste, spelling, open a link in the browser (only what
+  `policy.externalOk` lets out), copy a link or an image, save an image from the hub.
+- **Find** ⌘F: a bar over the window (`webContents.findInPage`), its own contents with a narrow preload.
+- **The number:** the page writes "(N) name" in its title while N questions wait; the app reads it (it adds nothing of its
+  own) — on the Dock icon and beside the menu bar icon. The icon is a template (it takes the menu bar's tint).
+- **Dock only with a window:** no window shown — the app is `accessory`, out of the Dock; the menu bar icon is its door.
+- **Global shortcut** ⌥⇧Space shows or hides the main hub's window; a key another app holds is said so in the settings.
+- **Open at login** (on by default in an installed app): the app starts with its windows hidden, the pages loaded.
+- **⌘Q** once asks, with "don't show again", and says the hub goes on running; a logout is never held up.
+- **App settings** (`hubapp://settings`): the shortcut, open at login, keep the hub ready in the background. Its
+  window and the find bar have a preload of a few calls through `contextBridge`; the main process answers only the
+  contents it made, top frame, on the screen's own host (`ui.senderOk`), and checks every value again. A hub's window
+  still has no preload and no IPC.
 
 ## What it trusts and what it refuses
 
@@ -42,6 +65,10 @@ node_modules/.bin/electron .      # a window for every hub of this machine
 npm test                          # the main process's decisions, Node only
 xvfb-run -a npm run e2e           # the real Electron against a stand-in hub (Linux; a Mac runs it on its screen)
 ```
+
+`e2e/native.e2e.mjs` runs the Mac's file on Linux too (`HUB_DESKTOP_PLATFORM=darwin`, ignored by a built app) and reads what
+it put on the screen from `globalThis.__hubDesktop` (`HUB_DESKTOP_E2E=1`); what needs a real Mac screen (the menu bar as
+macOS draws it, the Dock, the menu bar icon, the login item, the sheet) is walked by hand from the slice's list.
 
 `tools/test.py tests.test_desktop` runs both (e2e only when Electron is installed and a display is there). On Linux the
 e2e passes `--no-sandbox`: Chromium's OS sandbox needs unprivileged user namespaces, which Ubuntu closes; Electron's own

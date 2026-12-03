@@ -1,7 +1,9 @@
 """Schedule: time (cron, every, one-off, owner time zone), the clock (waits for hubd, one fact per slot), end to end:
 clock -> spool -> hubd -> message to a session with a label, CLI `hub schedule`."""
 import tests  # noqa: F401 — hide the machine's settings (~/.config/hub-core), see tests/__init__.py
+import contextlib
 import datetime
+import io
 import json
 import os
 import shutil
@@ -11,10 +13,12 @@ import tempfile
 import time
 import threading
 import unittest
+from unittest import mock
 from zoneinfo import ZoneInfo
 
+import platforms
 from core import i18n, journal, langdata, reducer, schedule, spool
-from modules.scheduler.clock import Clock, read_status
+from modules.scheduler.clock import HUBD_FRESH, Clock, read_status
 from tests.fakes import tz
 from tests.test_replays import run
 from tests.test_tools import HUB_CLI, HubCase
@@ -324,10 +328,110 @@ class ClockTest(unittest.TestCase):
         held.close()
         self.assertEqual(read_status(self.state, self.now)["state"], "running")
 
+    def due(self):
+        return [e for e in self.spooled() if e["type"] == "schedule.due"]
+
+    def test_a_pulse_late_by_a_slow_tick_is_not_a_dead_hubd(self):
+        """A host under memory pressure: hubd's tick was silent for 30 s (a git call, swap) while it kept writing events —
+        a pulse older than 10 s was taken for a dead hubd and the clock sent no slots for 44 minutes."""
+        self.now += 1800 + 5
+        self.beat(age=30)
+        self.clock.step()
+        self.assertEqual([e["data"] for e in self.due()], [{"slot": ts("2026-09-29 10:30")}])
+
+    def test_a_pulse_a_minute_old_still_waits(self):
+        self.now += 1800 + 5
+        self.beat(age=90)
+        self.clock.step()
+        self.assertEqual(self.due(), [])
+        self.assertEqual(read_status(self.state, self.now)["state"], "waiting")
+
+    def test_going_into_the_wait_and_out_of_it_is_told_once_each(self):
+        """The journal tells how long the clock waited for hubd and what the pulse said (before, nothing: a silent clock could not be
+        told from a hubd that did not come)."""
+        self.beat(age=70)
+        began = self.now
+        self.clock.step()
+        self.now += 20
+        self.clock.step()
+        self.now += 20
+        self.clock.step()
+        self.assertEqual([(e["type"], e["entity"], e["data"], e["src"]) for e in self.spooled()],
+                         [("clock.hubd_waiting", None, {"age": 70.0, "fresh": HUBD_FRESH}, "scheduler")])
+        self.now += 20
+        self.beat()
+        self.clock.step()
+        self.clock.step()
+        self.assertEqual([(e["type"], e["data"]) for e in self.spooled()],
+                         [("clock.hubd_resumed", {"since": began, "waited": 60.0})])
+        self.now += 5
+        self.clock.step()
+        self.assertEqual(self.spooled(), [])   # up and staying up: nothing
+
+    def test_no_pulse_file_is_told_with_no_age(self):
+        self.clock.step()
+        (e,) = self.spooled()
+        self.assertEqual((e["type"], e["data"]["age"]), ("clock.hubd_waiting", None))
+
+    def test_status_that_cannot_be_written_skips_the_pulse_and_does_not_crash_the_clock(self):
+        # 2026-12-03 Windows: os.replace of scheduler.json was refused for the whole 5 s of retries (antivirus, indexer),
+        # PermissionError left step(), the clock exited and hub-up restarted it in the middle of the jobs
+        path = os.path.join(self.state, "scheduler.json")
+        self.beat()
+        err = io.StringIO()
+        with mock.patch.object(platforms.current, "replace", side_effect=PermissionError("[WinError 5] denied")), \
+                contextlib.redirect_stderr(err):
+            self.clock.step()   # hubd is up: the "running" pulse
+            self.now += 10
+            self.clock.step()
+            self.now += 60
+            self.clock.step()
+        self.assertFalse(os.path.exists(path + ".tmp"))
+        self.assertEqual(err.getvalue().count("scheduler.json"), 2)   # the first and the one a minute later, not each turn
+        self.beat()
+        self.clock.step()   # the next pulse is written
+        self.assertEqual(read_status(self.state, self.now)["state"], "running")
+
+    def test_status_that_cannot_be_written_while_hubd_is_down_does_not_crash_either(self):
+        with mock.patch.object(platforms.current, "replace", side_effect=PermissionError("[WinError 5] denied")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.clock.step(), 2)   # no beat: "waiting"
+
+    def test_a_launch_mark_that_cannot_be_written_postpones_the_launch_and_does_not_crash_the_clock(self):
+        out = os.path.join(self.state, "ran.txt")
+        cmd = f"\"{sys.executable}\" -c \"open('{out.replace(chr(92), '/')}', 'a').write('x')\""
+        self.j.append("schedule.set", "gate", {"every": "5m", "command": cmd, "channel": "cli", "owner": True},
+                      ts=self.now)
+        self.now += 300
+        self.beat()
+        self.clock.step()
+        due = [e for e in self.spooled() if e["entity"] == "gate"]
+        self.j.append("schedule.due", "gate", due[0]["data"], ts=self.now)
+        self.clock.step()
+        started = [(e["type"], e["data"]) for e in self.spooled()]
+        self.j.append(started[0][0], "gate", started[0][1], ts=self.now)
+        err = io.StringIO()
+        self.clock.told_status = self.now   # the pulse's failure was just told: it must not hide the mark's
+        with mock.patch.object(platforms.current, "replace", side_effect=PermissionError("[WinError 5] denied")), \
+                contextlib.redirect_stderr(err):
+            self.clock.step()   # the mark cannot be written: nothing is launched, the clock lives
+        self.assertIn("launch mark of gate", err.getvalue())
+        self.assertEqual(self.clock.running, {})
+        self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(self.clock.mark("gate") + ".tmp"))
+        self.clock.step()   # the disk is fine again: launched once
+        for _ in range(100):
+            if self.clock.running:
+                time.sleep(0.05)
+                self.clock.step()
+        self.clock.step()
+        self.assertEqual(open(out).read(), "x")
+
     def test_waits_for_hubd_then_one_fact_per_slot(self):
         self.now += 1800 + 5
         self.clock.step()
-        self.assertEqual(self.spooled(), [])  # no heartbeat: wait, send nothing
+        # no heartbeat: wait, send no slot (only the word that it waits)
+        self.assertEqual([e["type"] for e in self.spooled()], ["clock.hubd_waiting"])
         self.assertEqual(read_status(self.state, self.now)["state"], "waiting")
         self.beat(age=60)
         self.clock.step()
@@ -335,8 +439,9 @@ class ClockTest(unittest.TestCase):
         self.beat()
         wait = self.clock.step()
         items = self.spooled()
-        self.assertEqual([(e["type"], e["entity"], e["data"]) for e in items],
-                         [("schedule.due", "x", {"slot": ts("2026-09-29 10:30")})])
+        self.assertEqual([(e["type"], e["entity"]) for e in items], [("clock.hubd_resumed", None), ("schedule.due", "x")])
+        items = items[1:]
+        self.assertEqual(items[0]["data"], {"slot": ts("2026-09-29 10:30")})
         self.assertEqual(items[0]["src"], "scheduler")
         self.clock.step()
         self.assertEqual(self.spooled(), [])  # the core has not recorded it yet: do not send a second time

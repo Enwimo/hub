@@ -33,6 +33,93 @@ attaches to each session's next message only what it has not seen yet; the page 
   nobody. Now the task gets that result as its reply, also when the agent finishes in the middle of the answer to that
   letter: then the session that wrote and waits gets the answer too, as before. Takes effect after a restart — thanks:
   @DeValar (PR #47)
+- The "working" dots in the session list (the spinner in Classic) now all show the same frame. Each row's animation
+  started when that row became busy, so neighbours showed different frames of the wave side by side; now every working
+  row runs on the page's one clock. Reload the page (⌘R) to get it.
+- A saved recording can now be turned into text from the command line: `hub voice transcribe <file> [--remove]`. A
+  plugin that keeps a recording for later (for example, the sound of a screen recording with comments) can ask the
+  session to transcribe it, and before there was no such command, only the page microphone and Telegram used the
+  hub's voice. The text goes to the output through the same voice as the page microphone; `--remove` deletes the file
+  once its text is out. Voice off, no speech or a failure: the reason is printed and the file stays. Takes effect at
+  once — thanks: @Eugenius-S (PR #51)
+- On macOS a hub browser no longer leaves a copy of Google Chrome in the temporary folder each time it is stopped by force.
+  Chrome copies its app there at every start and removes the copy only when it exits cleanly; a Chrome that hung and
+  was stopped by the hub, or died when memory ran low, left its copy, and the copies piled up until the Mac rebooted
+  (hundreds of GB by `du`, a few GB for real). Now the hub starts its Chrome with that copy turned off, together with any
+  `--disable-features` of your own in `browsers.<name>.args`. Copies already left there stay until a reboot. Linux and
+  Windows are not affected. Takes effect after a restart, for each browser from its next start — thanks: @ManyLattice
+  (PR #50)
+- For plugins of the right-hand panel: `GET /api/history/files` gives only the feed rows that carry a file (a sent
+  file, an attachment, a path in the text), with the same pages and checks as `/api/history`. A panel that lists a
+  session's files no longer has to download and parse the whole chat history to find them. The panel also gets
+  `isOpen()`, `redraw()` (it draws the panel only, the feed keeps its scroll and selection) and `area()`, and
+  `opener: false` for a plugin with its own button in the header, so it does not have to hide the core's button or read
+  the page's markup. Nothing changes until a plugin uses them (Plugin API 1.44, EXTENDING.md). No restart needed for the
+  page part: reload it; the new address needs `hub restart` — thanks: @Eugenius-S (PR #40)
+- A session's card that asks you to accept work now shows the work itself. When a specialist or an executor hands a
+  session its result (a file path or a web address in its message) and the session asks you about it in a card in that
+  same turn, the card carries a "Result" block under the question with those files and addresses as links: on the
+  page, in Telegram and in the card's reminders. Before, the path stayed in the helper's chat, and the card asked you
+  to decide without anything to open. Only what the session's own helpers sent in the current turn counts (an earlier
+  turn's results, the owner's own files and what the question already names are left out; a folder next to files made
+  in it is left out too), at most 5 links. A path counts only where the page links it (under /Users, /home, /tmp and
+  the other roots the page knows, or in the home folder); patterns (`*.json`, `{a,b}`), commands, files with keys or a
+  tool's settings and addresses inside a cluster are not shown, and a key in an address is masked. Needs `hub restart`
+  — thanks: @Eugenius-S (PR #36)
+- Schedule jobs no longer go silent on a host that is short of memory. The schedule clock sends nothing while it thinks hubd
+  is down, and it judged that by a pulse file hubd touched only at the start of each tick; with the machine in swap a tick
+  ran for tens of seconds, the pulse was older than the clock's 10 s, and for 44 minutes not one slot was sent while hubd
+  went on writing events — then all the missed slots came at once. Now hubd also touches the pulse between the steps of a
+  tick and every time it writes an event (at most once a second), and the clock waits for a pulse older than 60 s, not
+  10 s. The clock also leaves two facts in the journal: `clock.hubd_waiting` when it begins to wait for hubd (with how old
+  the pulse was) and `clock.hubd_resumed` when it stops (when the wait began and how long it lasted), one per change, so
+  a silent schedule can be told from a hubd that did not come. Takes effect after a restart — thanks: @GreatMedivack
+- A hub with a large state writes much less to disk. The core rewrote its whole state file (`state.json`, tens of MB
+  on a hub that has lived for months) every 50 events — around 1 MB a second, tens of GB a day, while the journal itself
+  grew by about 0.1 MB a minute. Now a state file over 1 MB is written after 50 events and no sooner than its size /
+  100 KB seconds after the previous one (at most 5 minutes); a smaller one every 50 events, as before. Nothing is lost:
+  the journal still has every event, after a crash the core folds them at start, and commands, the page, `hub show`, the
+  watchdog and the browsers' restart on a Chrome update read the events after the state file too.
+  Takes effect after a restart — thanks: @GreatMedivack
+- The schedule clock no longer exits in the middle of the jobs when its status file cannot be written. On Windows the
+  clock's pulse file `scheduler.json` can stay locked by an antivirus or an indexer for longer than the 5 s of retries;
+  the `PermissionError` left the loop, the clock exited and `hub-up` restarted it. Now that pulse is skipped (the
+  leftover temp file is removed, one line a minute goes to the log) and the next turn writes it again. The same holds
+  for the launch mark of a command job: if it cannot be written, the command is not started this turn (a restart could
+  run it twice) and the next turn tries again. Takes effect after a restart — thanks: @Eugenius-S (PR #54)
+- When the core clears the liaison's conversation by itself (a free liaison past 60 thousand tokens needs no memory:
+  its rules come with every message), the feed no longer shows a bare "/clear" from the core. The row says what
+  happened and why: "the core cleared the liaison's conversation: 61k tokens, the limit is 60k — it needs no memory,
+  its rules come with every message". The cause and the numbers come from the core, written on the message; the command
+  itself reaches Claude Code as before, and messages from before the update look as they did. Takes effect after a
+  restart
+- Going away is easier to find. The hints of the "/" commands in the message box now go on after the name: type `/away `
+  and the popup lists what it takes — until you're back, for N hours (up to 30 days: a vacation), `deputies`, and each
+  of your deputies by name with their area; arrows choose, Tab or Enter completes, a second Enter runs. The same for
+  `/spec on|off`, `/model`, `/effort`, `/compact` and `/restart`; the arguments are described next to each command in
+  `commands.js`, one source for the popup. The ☰ menu has a new "Away…" item: a small panel with the length (until
+  you're back, 3 hours, a day, a week, two weeks, or any number of hours), the deputies to hand their areas to — all or
+  some of them, with their areas — and a link to External hubs where a deputy's card is; while you are away it shows
+  since when and gives "I'm back". It makes the same requests as `/away` and `/back`. The deputies' names come from the
+  snapshot (`owner.deputy_list`): needs `hub restart web`; reload the page
+- A long Codex session comes up again. When the host continued a Codex conversation after a restart or a crash, Codex
+  answered with the whole history of the conversation in one line, and the hub read that line whole: for a thread whose
+  rollout was several gigabytes the hub ran out of memory, the Codex process vanished and the session kept restarting.
+  Now the host asks Codex for the thread without its history (it only needs the id, the model and the folder), so the
+  answer is small whatever the length of the conversation, and the conversation continues as before. Takes effect after
+  a restart — thanks: @GreatMedivack
+- The page can show a system notification for each new question that waits for you: the session's name and the first
+  140 characters of the question; a click opens its card, an answered question takes its notification away, and a page
+  in front sends none. In a browser it is off: turn it on in Settings → Look → Notifications (the browser asks for
+  permission then; the choice is kept in that browser). Telegram notifies as before. No restart needed: reload the page
+- Ready for the Hub desktop app (coming for macOS): `hub open` opens the app's window of this hub when the app is
+  installed, and the browser as before when it is not or does not answer within 10 s. The page and "Files" can prove to
+  the app that they are this hub, so a program that takes the hub's port while it is down cannot pose as it. Nothing
+  changes for a browser. Takes effect after a restart
+
+### For sessions
+- A recording on disk into text: `hub voice transcribe <file>`; add `--remove` when the file is not needed after it.
+  It fails with the reason and keeps the file when the hub's voice is off or nothing was recognized.
 
 ## 2026-12-02
 - An executor's working copy is now locked in git (`git worktree lock`, reason "hub session <name>"): a plain
