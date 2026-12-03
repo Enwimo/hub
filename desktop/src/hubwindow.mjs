@@ -121,9 +121,12 @@ export function create(hub, ses, saved) {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#1c1c1e" : "#f5f5f7",
     webPreferences: webPreferences(ses),
   });
-  if (saved?.maximized) win.maximize();
-  if (saved?.fullscreen) win.setFullScreen(true);
-  win.once("ready-to-show", () => hub.reveal());
+  // maximized and full screen wait for the first reveal (Hub.reveal): on a Mac they would make a hidden window visible,
+  // and a window the login started is to stay hidden
+  hub.saved = saved;
+  win.once("ready-to-show", () => {
+    if (!hub.quiet) hub.reveal();   // a window the login started stays hidden: its page works, the menu bar icon is the door
+  });
   return win;
 }
 

@@ -116,6 +116,14 @@ export function permissionCheck(name, origin, entry) {
   return parse(origin || "")?.origin === parse(entry.web)?.origin;
 }
 
+// the hub's own page in the browser ("Hub → Open in the browser", the one address externalOk never lets out): its web
+// origin over http, no user or password in it. The caller opens it only for a hub that has just proved itself — a
+// program on the port would be handed the hub's cookie otherwise
+export function ownPageOk(url, entry) {
+  const u = typeof url === "string" ? parse(url) : null;
+  return !!u && u.protocol === "http:" && !u.username && !u.password && u.origin === parse(entry.web)?.origin;
+}
+
 // a download: only from the hub's own origins
 export function downloadOk(url, entry) {
   return isHub(url, entry);

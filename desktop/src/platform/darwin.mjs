@@ -1,0 +1,384 @@
+// The Mac's own behaviour (spec §4, §14): the menu bar, the Dock (badge, "accessory" with no window), the menu bar icon
+// with the "waiting for you" number, the quit sheet, the offer to move into Applications, the Hub menu's commands.
+// What decides is in pure modules (menus, waiting, hubcmd, shortcut) and is tested without a window; this file only puts
+// it on the screen. Every Mac-only call of Electron is optional (`?.`): the app's e2e runs this file on Linux
+// (HUB_DESKTOP_PLATFORM=darwin) and reads what it applied from `applied`.
+import { BrowserWindow, Menu, Tray, app, dialog, nativeImage, powerMonitor, shell } from "electron";
+import fs from "node:fs";
+import path from "node:path";
+
+import * as hubcmd from "../hubcmd.mjs";
+import * as links from "../links.mjs";
+import * as menus from "../menus.mjs";
+import * as policy from "../policy.mjs";
+import { hello } from "../proof.mjs";
+import * as waiting from "../waiting.mjs";
+
+export const traits = Object.freeze({ keepWarm: true });
+
+// a spec (menus.mjs) → an Electron template: a press is run(name, ...args)
+function template(specs, run) {
+  return specs.map(({ action, submenu, ...rest }) => {
+    const item = { ...rest };
+    if (action) item.click = () => run(...action);
+    if (submenu) item.submenu = template(submenu, run);
+    return item;
+  });
+}
+
+class Native {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.tray = null;
+    this.keys = {};          // the last spec of each menu: a menu is rebuilt only when it changed
+    this.applied = {};       // what was put on the screen last (the e2e reads it)
+    this.pending = false;
+    this.sheetOpen = false;  // the quit sheet is on the screen
+    this.policy = null;
+  }
+
+  start() {
+    this.tray = this.makeTray();
+    powerMonitor.on("shutdown", () => this.ctx.markQuitting());   // never hold up a logout or a restart
+    this.refresh();
+  }
+
+  makeTray() {
+    try {
+      const image = nativeImage.createFromPath(path.join(this.ctx.root, "src", "assets", "trayTemplate.png"));
+      image.setTemplateImage(true);   // monochrome: the menu bar tints it for its look
+      const tray = new Tray(image);
+      tray.setIgnoreDoubleClickEvents?.(true);
+      return tray;
+    } catch (e) {
+      this.ctx.log(`tray: ${e.message}`);
+      return null;
+    }
+  }
+
+  // anything the menus, the number or the Dock depend on changed (a window shown or hidden, a title, a hub's state)
+  changed({ windows = false } = {}) {
+    this.windowsMoved = this.windowsMoved || windows;
+    if (this.pending) return;
+    this.pending = true;
+    setImmediate(() => {
+      this.pending = false;
+      const moved = this.windowsMoved;
+      this.windowsMoved = false;
+      this.refresh({ activation: moved });
+    });
+  }
+
+  // the hub the menus act on: the one whose window is in front, else the one that was, else the main hub
+  current() {
+    const hubs = this.ctx.hubs();
+    return this.ctx.focusedHub()?.name || this.ctx.lastHub() || (hubs.find((h) => h.name === "main") || hubs[0])?.name || null;
+  }
+
+  model() {
+    return {
+      appName: app.getName(),
+      appVersion: app.getVersion(),
+      hubs: this.ctx.hubs().map((h) => ({ name: h.name, title: h.title(), waiting: h.waiting, state: h.state })),
+      current: this.current(),
+    };
+  }
+
+  hub() {
+    const name = this.current();
+    return name ? this.ctx.hubs().find((h) => h.name === name) || null : null;
+  }
+
+  refresh({ activation = false } = {}) {
+    const model = this.model();
+    const tr = (k, p) => this.ctx.tr(k, p);
+    const run = (name, ...args) => this.run(name, ...args);
+    const menu = (spec) => Menu.buildFromTemplate(template(spec, run));
+    const count = waiting.total(model.hubs);
+    // each part on its own: a menu bar icon that cannot be made must not keep the menu bar, the number or the Dock from working
+    const steps = [
+      () => this.put("bar", menus.menuBar(model, tr), (spec) => Menu.setApplicationMenu(menu(spec))),
+      () => this.put("tray", menus.trayMenu(model, tr), (spec) => this.tray?.setContextMenu(menu(spec))),
+      () => this.tell("trayTitle", waiting.trayTitle(count), (v) => this.tray?.setTitle?.(v, { fontType: "monospacedDigit" })),
+      () => this.tell("trayTip", menus.trayState(model, tr), (v) => this.tray?.setToolTip(v)),
+      () => this.put("dock", menus.dockMenu(model, tr), (spec) => app.dock?.setMenu(menu(spec))),
+      () => this.tell("badge", count, (v) => app.setBadgeCount(v)),
+      () => activation && this.activate(),
+    ];
+    for (const step of steps) {
+      try {
+        step();
+      } catch (e) {
+        this.ctx.log(`refresh: ${e.message}`);
+      }
+    }
+  }
+
+  // a value put on the screen only when it changed
+  tell(name, value, apply) {
+    if (this.applied[name] === value) return;
+    apply(value);
+    this.applied[name] = value;
+  }
+
+  put(name, spec, apply) {
+    const key = JSON.stringify(spec);
+    if (key === this.keys[name]) return;
+    apply(spec);
+    this.keys[name] = key;
+    this.applied[name] = spec;
+  }
+
+  // Dock only with a window: with none shown the app is "accessory" (the menu bar icon is its door), with one it is "regular"
+  activate() {
+    const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).map((w) => ({ visible: w.isVisible(), minimized: w.isMinimized() }));
+    this.setPolicy(waiting.activationFor(windows));
+  }
+
+  setPolicy(policyName) {
+    if (this.policy === policyName) return;
+    this.policy = policyName;
+    this.applied.policy = policyName;
+    try {
+      app.setActivationPolicy?.(policyName);
+      if (policyName === "regular") app.dock?.show();
+    } catch (e) {
+      this.ctx.log(`activation policy: ${e.message}`);
+    }
+  }
+
+  // before a window is shown: the app must be "regular" first, or the window opens without the focus
+  willShow() {
+    this.setPolicy("regular");
+  }
+
+  didShow() {
+    app.focus?.({ steal: true });
+  }
+
+  // an app started by the login: no window, no Dock, the menu bar icon only (the hub's windows are made hidden)
+  startedAtLogin() {
+    try {
+      return !!app.getLoginItemSettings().wasOpenedAtLogin || process.env.HUB_DESKTOP_AT_LOGIN === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  settled() {
+    this.activate();
+  }
+
+  // ⌘Q: the sheet says the hub goes on, until the person ticks "don't show again". true — the quit is held: while the
+  // sheet is open every further ⌘Q is held too, and Cancel leaves the app running
+  beforeQuit(event) {
+    const store = this.ctx.settings.store;
+    if (process.env.HUB_DESKTOP_QUIT_NOTICE === "0" || !store.get().quitNotice) return false;
+    event.preventDefault();
+    if (this.sheetOpen) return true;
+    this.sheetOpen = true;
+    const front = BrowserWindow.getFocusedWindow();
+    const tr = (k) => this.ctx.tr(k);
+    dialog.showMessageBox(front && front.isVisible() ? front : undefined, {
+      type: "info",
+      message: tr("app.quit.title"),
+      detail: tr("app.quit.detail"),
+      buttons: [tr("app.quit.confirm"), tr("app.quit.cancel")],
+      defaultId: 0,
+      cancelId: 1,
+      checkboxLabel: tr("app.quit.never"),
+    }).then(({ response, checkboxChecked }) => {
+      this.sheetOpen = false;
+      if (checkboxChecked) store.set({ quitNotice: false });
+      if (response === 0) this.ctx.quit();
+    }).catch(() => {
+      this.sheetOpen = false;
+      this.ctx.quit();
+    });
+    return true;
+  }
+
+  // an app that runs from a dmg or from Downloads (App Translocation) offers to move into Applications: the hub's
+  // service must not be tied to a path that disappears
+  async offerMove() {
+    const store = this.ctx.settings.store;
+    if (!app.isPackaged || app.isInApplicationsFolder?.() !== false || !store.get().moveNotice) return;
+    const tr = (k) => this.ctx.tr(k);
+    const { response, checkboxChecked } = await dialog.showMessageBox({
+      type: "question",
+      message: tr("app.move.title"),
+      detail: tr("app.move.detail"),
+      buttons: [tr("app.move.yes"), tr("app.move.no")],
+      defaultId: 0,
+      cancelId: 1,
+      checkboxLabel: tr("app.move.never"),
+    });
+    if (checkboxChecked) store.set({ moveNotice: false });
+    if (response !== 0) return;
+    try {
+      app.moveToApplicationsFolder({ conflictHandler: (type) => type === "exists" });   // replace an old copy, never a running one
+    } catch (e) {
+      this.ctx.log(`move to Applications: ${e.message}`);
+    }
+  }
+
+  // ---- what a menu item does -------------------------------------------------------------------------------------
+
+  run(name, ...args) {
+    const fn = Object.hasOwn(ACTIONS, name) ? ACTIONS[name] : null;
+    if (!fn) return this.ctx.log(`menu action unknown: ${name}`);
+    try {
+      const out = fn.call(this, ...args);
+      if (out && typeof out.catch === "function") out.catch((e) => this.ctx.log(`menu ${name}: ${e.message}`));
+    } catch (e) {
+      this.ctx.log(`menu ${name}: ${e.message}`);
+    }
+  }
+
+  external(url) {
+    if (policy.externalOk(url)) shell.openExternal(url);
+    else this.ctx.log(`not opened: ${String(url).slice(0, 200)}`);
+  }
+
+  // the window in front
+  frontWindow() {
+    const win = BrowserWindow.getFocusedWindow();
+    return win && !win.isDestroyed() ? win : null;
+  }
+
+  // the window ⌘F searches: the window in front when it is a hub's (its main one or a child), else the current hub's own
+  // window when it is shown (a window with no focus: the app is not the one in front)
+  findTarget() {
+    const front = this.frontWindow();
+    if (front && this.ctx.hubOfContents(front.webContents)) return front;
+    const win = this.hub()?.win;
+    return win && !win.isDestroyed() && win.isVisible() ? win : null;
+  }
+
+  async command(verb) {
+    const hub = this.hub();
+    if (!hub) return;
+    const tr = (k, p) => this.ctx.tr(k, p);
+    const front = this.frontWindow();
+    if (verb === "off") {
+      const { response } = await dialog.showMessageBox(front && front.isVisible() ? front : undefined, {
+        type: "warning",
+        message: tr("app.cmd.off_title", { name: hub.title() }),
+        detail: tr("app.cmd.off_detail"),
+        buttons: [tr("app.cmd.off_yes"), tr("app.cmd.cancel")],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (response !== 0) return;
+    }
+    const result = await hubcmd.run(verb, hub.entry);
+    if (!result.ok) {
+      this.ctx.log(`hub ${verb} ${hub.name}: ${result.code} ${result.message}`);
+      await dialog.showMessageBox({
+        type: "error",
+        message: tr("app.cmd.failed", { name: hub.title() }),
+        detail: result.code === null && /^no command/.test(result.message) ? tr("app.cmd.no_command", { name: hubcmd.commandName(hub.name) || hub.name }) : result.message,
+      });
+      return;
+    }
+    // the window finds out what happened: the status screen after "off", the page after "on". After "restart" it is left
+    // alone: the page reconnects by itself and keeps its route and its draft (the new token is read on the first mismatch)
+    if (verb === "restart") return;
+    for (const ms of [1500, 6000]) setTimeout(() => { hub.wait = 2000; hub.connect(); }, ms).unref?.();
+  }
+
+}
+
+const ACTIONS = {
+  about() {
+    const hub = this.hub();
+    const tr = (k, p) => this.ctx.tr(k, p);
+    app.setAboutPanelOptions({
+      applicationName: app.getName(),
+      applicationVersion: app.getVersion(),
+      version: hub?.info?.version ? tr("app.about.hub", { version: hub.info.version }) : "",
+    });
+    app.showAboutPanel();
+  },
+  hubSettings() {
+    this.hub()?.go({ hub: this.current(), hash: "#/settings" });
+  },
+  appSettings() {
+    this.willShow();
+    this.ctx.appui.openSettings();
+    this.didShow();
+  },
+  updateHub() {
+    this.hub()?.go({ hub: this.current(), hash: "#/updates" });
+  },
+  async openBrowser() {
+    const hub = this.hub();
+    if (!hub || hub.state !== "ok") return;
+    // the state was true when the page loaded: ask now. Another program may hold the port by this time, and the browser
+    // would hand it the hub's cookie
+    const got = await hello(hub.entry, hub.token);
+    if (got.state !== "ok") {
+      this.ctx.log(`not opened in the browser: ${hub.name} answered ${got.state}`);
+      hub.wait = 2000;
+      hub.connect();   // the window says what is on the port
+      return;
+    }
+    const url = `${hub.entry.web}/`;
+    if (policy.ownPageOk(url, hub.entry)) shell.openExternal(url);
+  },
+  restartHub() {
+    return this.command("restart");
+  },
+  offHub() {
+    return this.command("off");
+  },
+  onHub() {
+    return this.command("on");
+  },
+  showLog() {
+    const hub = this.hub();
+    if (!hub) return;
+    const file = path.join(hub.entry.state, "logs", "hub-up.log");
+    if (fs.existsSync(file)) shell.showItemInFolder(file);
+    else shell.openPath(hub.entry.state);
+  },
+  showFolder() {
+    const hub = this.hub();
+    if (hub) shell.openPath(hub.entry.state);
+  },
+  reveal(name) {
+    this.ctx.hubFor(name, { guess: name === "main" })?.reveal();
+  },
+  revealWaiting() {
+    const top = this.ctx.hubs().filter((h) => h.waiting > 0).sort((a, b) => b.waiting - a.waiting)[0];
+    top?.reveal();
+  },
+  open() {
+    (this.hub() || this.ctx.hubFor("main", { guess: true }))?.reveal();
+  },
+  find() {
+    this.ctx.appui.openFind(this.findTarget());
+  },
+  findNext() {
+    this.ctx.appui.findStep(this.findTarget(), true);
+  },
+  findPrev() {
+    this.ctx.appui.findStep(this.findTarget(), false);
+  },
+  docs() {
+    this.external(links.DOCS);
+  },
+  report() {
+    this.external(links.REPORT);
+  },
+  quit() {
+    app.quit();
+  },
+};
+
+export function install(ctx) {
+  const native = new Native(ctx);
+  native.start();
+  if (process.env.HUB_DESKTOP_E2E === "1") globalThis.__hubDesktop = native;
+  return native;
+}

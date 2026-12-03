@@ -1,15 +1,24 @@
 // The hub's desktop app (desktop/README.md): a window over each hub's own page on 127.0.0.1. The hub lives without it —
 // its service, sessions and Telegram run with every window closed or the app gone; the app only shows.
-import { app, nativeTheme, protocol } from "electron";
+import { BrowserWindow, app, nativeTheme, protocol } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { AppSettings } from "./appsettings.mjs";
+import { AppUi } from "./appui.mjs";
+import * as ctxmenu from "./ctxmenu.mjs";
 import * as hubs from "./hubs.mjs";
 import * as i18n from "./i18n.mjs";
 import * as policy from "./policy.mjs";
+import * as darwin from "./platform/darwin.mjs";
+import * as platforms from "./platform/index.mjs";
+import * as linux from "./platform/linux.mjs";
+import * as win32 from "./platform/win32.mjs";
 import { Token, hello } from "./proof.mjs";
 import * as screens from "./screens.mjs";
+import { Store } from "./settings.mjs";
+import * as waiting from "./waiting.mjs";
 import * as hubwindow from "./hubwindow.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
@@ -67,8 +76,19 @@ const windows = {
   },
 };
 
+// what is of one OS only (spec §14): darwin.mjs has the Mac's menus, Dock, menu bar icon; the others are empty for now
+const platform = { darwin, win32, linux }[platforms.choose(process.platform, process.env, app.isPackaged)];
+let native = null;       // the running platform file (platform.install), or null
+let appSettings = null;  // the app's own settings in effect (appsettings.mjs)
+let appui = null;        // the settings window and the find bar (appui.mjs)
+let lastFocused = null;  // the name of the hub whose window was in front last
+
 let quitting = false;
 const open = new Map();   // hub name -> Hub
+
+function changed(opts) {
+  native?.changed(opts);
+}
 
 class Hub {
   constructor(entry) {
@@ -82,6 +102,8 @@ class Hub {
     this.timer = null;
     this.wait = RETRY_MS;
     this.asking = null;   // the hello on its way: one at a time
+    this.waiting = 0;     // the questions waiting for the owner: the page's own count, from its title "(N) name"
+    this.quiet = false;   // the window is made but not shown (the app started by the login)
   }
 
   // a window opened before the main hub was installed: where it lives may only now be known (its agent, its folder)
@@ -91,6 +113,10 @@ class Hub {
     if (!found) return;
     this.entry = found;
     this.token = new Token(found.state);
+  }
+
+  get name() {
+    return this.entry.name;
   }
 
   title() {
@@ -117,9 +143,17 @@ class Hub {
     const win = hubwindow.create(this, ses, windows.read()[this.entry.name]);
     this.win = win;
     this.state = "starting";   // a new window knows nothing yet: a route asked now waits for hello (go)
-    win.webContents.on("page-title-updated", () => win.setTitle(this.title()));
+    this.revealed = false;
+    win.webContents.on("page-title-updated", (event, title) => {
+      win.setTitle(this.title());
+      const n = waiting.fromTitle(title);
+      if (n !== this.waiting) {
+        this.waiting = n;
+        changed();
+      }
+    });
     win.on("close", (event) => {
-      windows.save(this.entry.name, win);
+      if (this.revealed) windows.save(this.entry.name, win);   // a window never shown holds the default place, not the person's
       if (quitting || !keepWarm()) return;
       event.preventDefault();   // closing hides: the page stays alive behind it, the next open is at once
       win.hide();
@@ -127,8 +161,16 @@ class Hub {
     win.on("closed", () => {
       if (this.win !== win) return;
       this.win = null;
+      this.waiting = 0;
       clearTimeout(this.timer);
+      changed({ windows: true });
     });
+    for (const ev of ["show", "hide", "minimize", "restore"]) win.on(ev, () => changed({ windows: true }));
+    win.on("focus", () => {
+      lastFocused = this.name;
+      changed();
+    });
+    win.on("blur", () => changed());
     this.connect();
     return win;
   }
@@ -138,10 +180,18 @@ class Hub {
   }
 
   reveal() {
+    this.quiet = false;
     const win = this.window();
+    this.revealed = true;
+    native?.willShow();   // a Mac app with no window is out of the Dock: it must be back in it before the window shows
+    const saved = this.saved;   // the place it had: applied once, at the first show
+    this.saved = null;
+    if (saved?.maximized) win.maximize();
+    if (saved?.fullscreen) win.setFullScreen(true);
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
+    native?.didShow();
   }
 
   // the hub's page when hello proves it is ours; the app's status screen otherwise, tried again after a pause
@@ -160,10 +210,15 @@ class Hub {
     if (!this.alive()) return;   // closed (or quitting) while hello was on its way
     if (this.win !== win) return this.connect();   // a new window came meanwhile: its own hello
     if (got.state === "ok") {
+      // a window already on the hub's page (the hub still answered, or came back with the page alive) is left alone: a
+      // reload would take its route, its draft and its scroll away
+      const staying = this.state === "ok" && !this.pending && policy.isHub(win.webContents.getURL(), this.entry);
       this.info = got.info;
       this.entry = { ...this.entry, files: hubs.filesFrom(got.info, this.entry.files) };
       this.state = "ok";
+      changed();
       this.wait = RETRY_MS;
+      if (staying) return;
       const route = this.pending;
       this.pending = null;
       const url = route?.files && this.entry.files ? `${this.entry.files}/` : `${this.entry.web}/${route?.hash || ""}`;
@@ -172,6 +227,7 @@ class Hub {
     }
     if (got.state !== this.state || !this.win.webContents.getURL().startsWith("hubapp://status")) {
       this.state = got.state;
+      changed();
       this.win.loadURL(hubwindow.statusUrl(got.state)).catch((e) => log(`status ${this.entry.name}: ${e.message}`));
     }
     log(`hub ${this.entry.name}: ${got.state}`);
@@ -184,6 +240,7 @@ class Hub {
   foreign() {
     if (this.state !== "ok" || !this.alive()) return;
     this.state = "foreign";
+    changed();
     this.win.loadURL(hubwindow.statusUrl("foreign")).catch(() => {});
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.connect(), RETRY_MS);
@@ -221,10 +278,44 @@ class Hub {
 }
 
 // closing a window hides it where the app stays reachable without one: the Dock and the menu bar of a Mac. Elsewhere
-// (no tray yet) closing the last window quits, or the app would run on with nothing to bring it back
+// (no tray yet) closing the last window quits, or the app would run on with nothing to bring it back.
+// The person's "keep the hub ready in the background" setting says no: windows close for real (no page behind them, no
+// notifications until the next open), and the app stays, as an accessory with its menu bar icon — that icon is its door
 function keepWarm() {
   const set = process.env.HUB_DESKTOP_KEEP_WARM;
-  return set === "1" || (set !== "0" && process.platform === "darwin");
+  if (set === "1") return true;
+  return set !== "0" && platform.traits.keepWarm && (appSettings ? appSettings.store.get().keepWarm : true);
+}
+
+// the language of the app's own menus and screens: the main hub's, else any hub's, else the system's
+function uiLang() {
+  const hub = open.get(hubs.MAIN) || [...open.values()][0];
+  return hub ? hub.lang() : i18n.pick(ROOT, app.getPreferredSystemLanguages());
+}
+
+function tr(key, params) {
+  return i18n.t(ROOT, uiLang(), key, params);
+}
+
+// the person turned "keep the hub ready" off: the hidden windows go for real, with their pages and notifications
+function settingChanged(key) {
+  if (key !== "keepWarm" || keepWarm()) return;
+  for (const hub of open.values()) if (hub.alive() && !hub.win.isVisible() && !hub.win.isMinimized()) hub.win.close();
+}
+
+// the global shortcut: the main hub's window shows, or hides when it is the one in front
+function toggleMain() {
+  const hub = hubFor(hubs.MAIN, { guess: true });
+  if (!hub) return;
+  const win = hub.alive() ? hub.win : null;
+  const verb = waiting.toggleAction({ exists: !!win, visible: win?.isVisible(), focused: win?.isFocused(), minimized: win?.isMinimized() });
+  if (verb === "hide") win.hide();
+  else hub.reveal();
+}
+
+function quitNow() {
+  quitting = true;
+  app.quit();
 }
 
 function hubOf(contents) {
@@ -271,10 +362,16 @@ function linkIn(argv) {
 }
 
 // with no link: every hub of the machine gets its window; none at all — the main one's, which says so
-function openAll() {
+// quiet: the windows are made and load their pages, but stay hidden (the app started by the login)
+function openAll({ quiet = false } = {}) {
   const found = hubs.all();
   if (!found.length) log("no hub on this machine");
-  for (const name of found.length ? found.map((e) => e.name) : [hubs.MAIN]) hubFor(name, { guess: true })?.window();
+  for (const name of found.length ? found.map((e) => e.name) : [hubs.MAIN]) {
+    const hub = hubFor(name, { guess: true });
+    if (!hub) continue;
+    hub.quiet = quiet;
+    hub.window();
+  }
 }
 
 function showAll() {
@@ -287,6 +384,10 @@ const coldLinks = [];   // links macOS handed over before "ready" (open-url): th
 function start() {
   app.on("web-contents-created", (event, contents) => {
     hubwindow.guard(contents, { hubOf, onAction, log });
+    contents.on("context-menu", (e, params) => {
+      const hub = hubOf(contents);
+      if (hub) ctxmenu.show(contents, hub, params, { tr, log });
+    });
   });
   app.on("second-instance", (event, argv) => {
     const url = linkIn(argv);
@@ -298,7 +399,11 @@ function start() {
     else coldLinks.push(url);
   });
   app.on("activate", showAll);
-  app.on("before-quit", () => { quitting = true; });
+  app.on("before-quit", (event) => {
+    if (!quitting && native?.beforeQuit(event)) return;   // the sheet "the hub keeps running" holds the first ⌘Q
+    quitting = true;
+  });
+  app.on("will-quit", () => appSettings?.stop());
   app.on("window-all-closed", () => {
     // the windows only hide; this comes with quitting, or with "keep warm" off: the app has nothing to show
     if (process.platform !== "darwin") app.quit();
@@ -306,8 +411,28 @@ function start() {
   app.whenReady().then(() => {
     nativeTheme.themeSource = "system";
     log(`start ${app.getVersion()} electron ${process.versions.electron}`);
+    appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log });
+    appui = new AppUi({ root: ROOT, tr, lang: uiLang, settings: appSettings, log, windowsChanged: () => changed({ windows: true }) });
+    native = platform.install({
+      root: ROOT, log, settings: appSettings, appui, tr,
+      hubs: () => [...open.values()],
+      hubFor,
+      hubOfContents: hubOf,
+      toggleMain,
+      focusedHub: () => {
+        const win = BrowserWindow.getFocusedWindow();
+        return win ? [...open.values()].find((h) => h.win === win) || null : null;
+      },
+      lastHub: () => lastFocused,
+      quit: quitNow,
+      markQuitting: () => { quitting = true; },
+    });
+    if (native) appSettings.start();   // the shortcut and the login item are the Mac's for now: Windows and Linux have no quiet start or menu bar icon yet
+    const atLogin = !!native?.startedAtLogin();
     const urls = [...coldLinks.splice(0), linkIn(process.argv)].filter(Boolean);
     const shown = urls.map((u) => link(u)).filter(Boolean).length;   // every link: each `hub open` waits for its ack
-    if (!shown) openAll();
+    if (!shown) openAll({ quiet: atLogin });
+    if (atLogin) native.settled();   // with no window shown, the Dock has no place for the app
+    else native?.offerMove();
   });
 }
