@@ -699,7 +699,7 @@ function start() {
     appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log });
     appui = new AppUi({ root: ROOT, tr, lang: uiLang, settings: appSettings, log, windowsChanged: () => changed({ windows: true }) });
     native = platform.install({
-      root: ROOT, log, settings: appSettings, appui, tr,
+      root: ROOT, log, settings: appSettings, appui, tr, e2e: E2E_KNOBS,
       hubs: () => [...open.values()],
       hubFor,
       hubOfContents: hubOf,

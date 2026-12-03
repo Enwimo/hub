@@ -463,6 +463,7 @@ const ACTIONS = {
 export function install(ctx) {
   const native = new Native(ctx);
   native.start();
-  if (process.env.HUB_DESKTOP_E2E === "1") globalThis.__hubDesktop = native;
+  // the e2e's handle on the app: a checkout or an e2e build only (ctx.e2e, main.mjs E2E_KNOBS) — a release ignores it
+  if (ctx.e2e === true && process.env.HUB_DESKTOP_E2E === "1") globalThis.__hubDesktop = native;
   return native;
 }

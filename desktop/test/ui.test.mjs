@@ -116,6 +116,12 @@ test("the build's mode, as the build wrote it: only an e2e build lets its e2e as
   assert.match(main, /const E2E_KNOBS = !app\.isPackaged \|\| platforms\.buildMode\(ROOT\) === "e2e";/);
   assert.match(main, /if \(!E2E_KNOBS\) for \(const k of \["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"\]\) delete process\.env\[k\];/);
   assert.match(main, /platforms\.choose\(process\.platform, process\.env, !E2E_KNOBS\)/);
+  // the e2e's handle on the app (globalThis.__hubDesktop) too: HUB_DESKTOP_E2E=1 opens nothing in a release
+  assert.match(main, /platform\.install\(\{[^}]*\be2e: E2E_KNOBS\b/);
+  const darwin = fs.readFileSync(path.join(UI, "..", "platform", "darwin.mjs"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+  const sets = darwin.split("\n").filter((l) => l.includes("__hubDesktop"));
+  assert.deepEqual(sets.map((l) => l.trim()),
+    ['if (ctx.e2e === true && process.env.HUB_DESKTOP_E2E === "1") globalThis.__hubDesktop = native;']);
 });
 
 test("policy.ownPageOk: the hub's own page in the browser, and only that", () => {
