@@ -29,11 +29,11 @@ function env(h, extra = {}) {
   const e = { ...process.env, HOME: h.home, XDG_CONFIG_HOME: path.join(h.home, ".config"),
     HUB_DESKTOP_USER_DATA: path.join(h.home, "app-data"), HUB_DESKTOP_PLATFORM: "darwin", HUB_DESKTOP_E2E: "1",
     HUB_DESKTOP_QUIT_NOTICE: "0", HUB_DELIVER_URL: stand?.url, HUB_DELIVER_KEY: stand?.key,
-    STUB_OUT: path.join(h.home, "stub.jsonl"), STUB_TOKEN: h.token, TMPDIR: path.join(h.home, "tmp"), ...extra };
+    STUB_OUT: path.join(h.home, "stub.jsonl"), STUB_TOKEN: h.token, ...extra };
+  // TMPDIR stays the run's: Chromium's singleton socket lives under it, and a deeper folder passes the socket path limit
   delete e.ELECTRON_RUN_AS_NODE;
   for (const k of Object.keys(e)) if (/^HUB_(STATE_DIR|CONFIG_DIR|SESSION|INSTALL)$/.test(k)) delete e[k];   // never a live hub's
   for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
-  fs.mkdirSync(e.TMPDIR, { recursive: true });
   return e;
 }
 
