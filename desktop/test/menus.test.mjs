@@ -63,7 +63,11 @@ test("the app menu: settings of the hub ⌘, and of the app, quit", () => {
   assert.equal(byLabel(app, "app.menu.hub_settings").accelerator, "Command+,");
   assert.deepEqual(byLabel(app, "app.menu.hub_settings").action, ["hubSettings"]);
   assert.deepEqual(byLabel(app, "app.menu.app_settings").action, ["appSettings"]);
-  assert.equal(app.find((i) => i.role === "quit").label, '<app.menu.quit:{"name":"Hub"}>');
+  // the app's own Quit, not the role: its press alone asks the sheet (a signal or a log out never waits on it)
+  const quit = byLabel(app, "app.menu.quit");
+  assert.deepEqual([quit.label, quit.accelerator, quit.action, quit.role],
+    ['<app.menu.quit:{"name":"Hub"}>', "Command+Q", ["quit"], undefined]);
+  assert.ok(!app.some((i) => i.role === "quit"));
   assert.ok(["services", "hide", "hideOthers", "unhide"].every((r) => app.some((i) => i.role === r)));
   // no hub at all: its settings have nowhere to go
   assert.equal(byLabel(menus.menuBar(model([], null), tr)[0].submenu, "app.menu.hub_settings").enabled, false);

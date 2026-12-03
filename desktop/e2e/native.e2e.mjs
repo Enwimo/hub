@@ -56,6 +56,9 @@ async function hubPage() {
 }
 
 const applied = () => app.evaluate(() => globalThis.__hubDesktop?.applied);
+// ⌘Q: the app menu's own Quit item, as the press of the keys reaches it
+const pressQuit = () => app.evaluate(({ Menu }) =>
+  Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.accelerator === "Command+Q").click());
 const bar = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => ({
   label: i.label, role: i.role,
   items: (i.submenu?.items || []).map((s) => ({ label: s.label, role: s.role, type: s.type, accelerator: s.accelerator ?? null, visible: s.visible, enabled: s.enabled })),
@@ -430,21 +433,21 @@ test("⌘Q: the sheet says the hub goes on, holds every ⌘Q while it is open, C
     dialog.showMessageBox = (...a) => new Promise((resolve) => { globalThis.__sheets.push(a.at(-1)); globalThis.__answer = resolve; });
   });
   const exited = new Promise((r) => app.process().once("exit", () => r(true)));
-  await app.evaluate(({ app: a }) => a.quit());
+  await pressQuit();
   assert.ok(await until(async () => (await app.evaluate(() => globalThis.__sheets)).length === 1));
   const [sheet] = await app.evaluate(() => globalThis.__sheets);
   assert.equal(sheet.message, "The hub keeps running");
   assert.deepEqual(sheet.buttons, ["Quit", "Cancel"]);
   assert.equal(sheet.checkboxLabel, "Don't show this again");
   // a second ⌘Q with the sheet open neither quits nor opens a second sheet
-  await app.evaluate(({ app: a }) => a.quit());
+  await pressQuit();
   assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 1000))]), false);
   assert.equal((await app.evaluate(() => globalThis.__sheets)).length, 1);
   // Cancel: the app is still there, and the next ⌘Q asks again (nobody said "don't show again")
   await app.evaluate(() => globalThis.__answer({ response: 1, checkboxChecked: false }));
   assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 1000))]), false);
   assert.equal((await app.windows()).length >= 1, true);
-  await app.evaluate(({ app: a }) => a.quit());
+  await pressQuit();
   assert.ok(await until(async () => (await app.evaluate(() => globalThis.__sheets)).length === 2));
   await app.evaluate(() => globalThis.__answer({ response: 0, checkboxChecked: false }));   // Quit
   assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 10000))]), true);
@@ -454,7 +457,7 @@ test("⌘Q: the sheet says the hub goes on, holds every ⌘Q while it is open, C
   await hubPage();
   await app.evaluate(({ dialog }) => { globalThis.__sheets = 0; dialog.showMessageBox = async () => { globalThis.__sheets++; return { response: 0, checkboxChecked: true }; }; });
   const exited2 = new Promise((r) => app.process().once("exit", () => r(true)));
-  await app.evaluate(({ app: a }) => a.quit());
+  await pressQuit();
   assert.equal(await Promise.race([exited2, new Promise((r) => setTimeout(() => r(false), 10000))]), true);
   assert.equal(JSON.parse(fs.readFileSync(path.join(hub.home, "app-data", "app-settings.json"), "utf8")).quitNotice, false);
   // and the next run quits with no sheet at all
@@ -462,7 +465,7 @@ test("⌘Q: the sheet says the hub goes on, holds every ⌘Q while it is open, C
   await hubPage();
   await app.evaluate(({ dialog }) => { globalThis.__sheets = 0; dialog.showMessageBox = async () => { globalThis.__sheets++; return { response: 1, checkboxChecked: false }; }; });
   const exited3 = new Promise((r) => app.process().once("exit", () => r(true)));
-  await app.evaluate(({ app: a }) => a.quit());
+  await pressQuit();
   assert.equal(await Promise.race([exited3, new Promise((r) => setTimeout(() => r(false), 10000))]), true);
 });
 
@@ -474,6 +477,21 @@ test("a logout or a restart is never held up by the sheet", async () => {
   const exited = new Promise((r) => app.process().once("exit", () => r(true)));
   await app.evaluate(({ powerMonitor, app: a }) => { powerMonitor.emit("shutdown", { preventDefault() {} }); a.quit(); });
   assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 10000))]), true);
+});
+
+test("a quit by anything but the Quit item — SIGTERM (kill <pid>), the Dock's Quit — goes at once, the sheet never asked", async () => {
+  hub = await new FakeHub().start();
+  for (const quit of [() => app.process().kill("SIGTERM"), () => app.evaluate(({ app: a }) => a.quit())]) {
+    app = await launch(hub, { HUB_DESKTOP_QUIT_NOTICE: "" });
+    await hubPage();
+    await app.evaluate(({ dialog }) => {   // a sheet nobody answers: it would hold the app for good
+      globalThis.__sheets = 0;
+      dialog.showMessageBox = () => { globalThis.__sheets++; return new Promise(() => {}); };
+    });
+    const exited = new Promise((r) => app.process().once("exit", () => r(true)));
+    await quit();
+    assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 10000))]), true);
+  }
 });
 
 test("the hub's window still has no bridge, preload or IPC with all of this on", async () => {

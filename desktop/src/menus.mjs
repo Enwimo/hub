@@ -64,7 +64,8 @@ function appMenu(model, tr) {
       { label: tr("app.menu.hide_others"), role: "hideOthers" },
       { label: tr("app.menu.show_all"), role: "unhide" },
       SEP,
-      { label: tr("app.menu.quit", { name: model.appName }), role: "quit" },
+      // its own item, not the role: the sheet "the hub keeps running" belongs to this press only (darwin.mjs askQuit)
+      { label: tr("app.menu.quit", { name: model.appName }), accelerator: "Command+Q", action: ["quit"] },
     ],
   };
 }

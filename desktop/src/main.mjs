@@ -794,10 +794,9 @@ function start() {
     else coldLinks.push(url);
   });
   app.on("activate", showAll);
-  app.on("before-quit", (event) => {
-    if (!quitting && native?.beforeQuit(event)) return;   // the sheet "the hub keeps running" holds the first ⌘Q
-    quitting = true;
-  });
+  // every quit goes through: the sheet "the hub keeps running" is the Quit menu item's own (platform/darwin.mjs askQuit),
+  // never here, where a signal or a log out would wait on it with nobody at the screen
+  app.on("before-quit", () => { quitting = true; });
   app.on("will-quit", () => appSettings?.stop());
   app.on("window-all-closed", () => {
     // the windows only hide; this comes with quitting, with "keep warm" off, or with a removed hub's window gone. Where the

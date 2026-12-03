@@ -193,12 +193,14 @@ class Native {
     this.activate();
   }
 
-  // ⌘Q: the sheet says the hub goes on, until the person ticks "don't show again". true — the quit is held: while the
-  // sheet is open every further ⌘Q is held too, and Cancel leaves the app running
-  beforeQuit(event) {
+  // the person's own Quit (⌘Q, the menu bar icon's Quit): the sheet says the hub goes on, until the person ticks "don't
+  // show again". true — the quit is held: while the sheet is open every further ⌘Q is held too, and Cancel leaves the app
+  // running. Only there: every other quit (a signal — `kill <pid>`, the Dock's Quit, a log out, an update's restart) has
+  // nobody at the screen to answer it, and a sheet in before-quit would hold the app for good (Electron turns SIGTERM
+  // into app.quit(), and a JavaScript handler of the signal never runs in its main process)
+  askQuit() {
     const store = this.ctx.settings.store;
     if (process.env.HUB_DESKTOP_QUIT_NOTICE === "0" || !store.get().quitNotice) return false;
-    event.preventDefault();
     if (this.sheetOpen) return true;
     this.sheetOpen = true;
     const front = BrowserWindow.getFocusedWindow();
@@ -508,7 +510,7 @@ const ACTIONS = {
     this.external(links.REPORT);
   },
   quit() {
-    app.quit();
+    if (!this.askQuit()) this.ctx.quit();
   },
 };
 
