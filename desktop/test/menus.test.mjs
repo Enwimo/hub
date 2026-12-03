@@ -190,6 +190,11 @@ test("every app.* text the code asks for is in the English and the Russian catal
     }
   };
   scan(SRC);
+  // the build writes the text the system shows for the app: the microphone's reason in Info.plist (its MIC)
+  const build = path.join(SRC, "..", "..", "tools", "package", "desktop.py");
+  const mic = fs.readFileSync(build, "utf8").match(/^MIC = "(app\.[a-z_]+\.[a-z_]+)"/m);
+  assert.ok(mic, "tools/package/desktop.py names no MIC");
+  used.add(mic[1]);
   assert.ok(used.size > 80, `found ${used.size} keys`);
   const missing = [...used].filter((k) => !(k in en) || !(k in ru));
   assert.deepEqual(missing, []);
