@@ -333,6 +333,20 @@ def on_this_machine(server):
     return urllib.parse.urlsplit(server).hostname in ("127.0.0.1", "localhost", "::1")
 
 
+def stand_only(server, doc):
+    """Stop(2) unless the server's releases.json is a stand's: none yet, or only an ad hoc desktop app — no channel,
+    no script, no environment, no notarized app people download."""
+    if doc is None:
+        return
+    if not isinstance(doc, dict):
+        raise Stop(2, f"{server}: its releases.json is not a stand's")
+    hub = [k for k in ("channels", "scripts", "runtime") if doc.get(k)]
+    desk = doc.get("desktop")
+    if hub or (desk and (not isinstance(desk, dict) or desk.get("sign") != "adhoc")):
+        raise Stop(2, f"{server} serves {', '.join(hub) or 'a notarized desktop app'}: not a stand — an ad hoc "
+                      "build never goes there")
+
+
 def desktop(c, a):
     """The desktop app of one release (the sheet tools/package/desktop.py wrote, its files beside it): the zip and the
     .dmg of each platform go to /v1/desktop/, then releases.json "desktop" names them (its desktop_min and desktop_ok
@@ -358,10 +372,7 @@ def desktop(c, a):
         if not getattr(a, "stand", False) or not on_this_machine(c.server):
             raise Stop(2, f"{a.sheet}: signed {sheet.get('sign')}, not notarized — people get the Developer ID's "
                           "notarized build only; this one goes only to a stand on this machine, with --stand")
-        doc, _ = c.doc("/v1/releases.json")
-        if isinstance(doc, dict) and doc.get("channels"):
-            raise Stop(2, f"{c.server} names releases of the hub (channels {', '.join(sorted(doc['channels']))}): "
-                          "not a stand — an ad hoc build never goes there")
+        stand_only(c.server, c.doc("/v1/releases.json")[0])
     if not sheet["builds"] or set(sheet["builds"]) - set(DESKTOP_PLATFORMS):
         raise Stop(2, f"{a.sheet}: builds of {', '.join(DESKTOP_PLATFORMS)} only")
     folder = os.path.dirname(os.path.abspath(a.sheet))
@@ -393,12 +404,14 @@ def desktop(c, a):
 
     def edit(d):
         d = d or {"channels": {}}
+        if not signed:
+            stand_only(c.server, d)          # again on what is written over: it may have changed since the look
         was = d.get("desktop") or {}
         builds = {}
         for platform, ext, _, name, size, digest in files:
             builds.setdefault(platform, {})[ext] = ref("desktop", name, size, digest)
         d["desktop"] = {**{k: was[k] for k in ("desktop_min", "desktop_ok") if was.get(k)}, "version": version,
-                        "notes": notes, "builds": builds,
+                        "notes": notes, "builds": builds, "sign": "developer-id" if signed else "adhoc",
                         "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         return d
     c.change("/v1/releases.json", edit)

@@ -72,7 +72,9 @@ IDS = {"team": "com.icons8.hub.desktop", "open": "com.icons8.hub.app"}
 ARCHES = ("arm64", "x64")
 SIGNING = os.path.join("~", ".config", "hub-core", "sign-mac.json")
 BUDGET = os.path.join(DESKTOP, "build", "budget.json")
-VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?")     # what Squirrel.Mac and CFBundleShortVersionString take
+# numbers only: macOS and Squirrel.Mac compare CFBundleVersion, which takes no pre-release mark (1.0.0-beta.1 and
+# 1.0.0-beta.2 would be one version to them)
+VERSION = re.compile(r"\d+\.\d+\.\d+")
 LANG = re.compile(r"[a-z]{2}(-[A-Z]{2})?")
 MAX_ZIP = 400 << 20          # Electron's zip for one processor is ≈ 120 MB
 NODE_MIN = (22, 12)          # @electron/packager's own minimum
@@ -91,11 +93,11 @@ class Stop(Exception):
 
 # --- small helpers
 
-def run(cmd, cwd=None, env=None, timeout=3600, check=True):
-    """(code, stdout, stderr); Refused on a failure when check — with what the program said."""
+def run(cmd, cwd=None, env=None, timeout=3600, check=True, given=None):
+    """(code, stdout, stderr); Refused on a failure when check — with what the program said. given: its stdin."""
     try:
         r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
-                           stdin=subprocess.DEVNULL)
+                           **({"input": given} if given is not None else {"stdin": subprocess.DEVNULL}))
     except OSError as e:
         raise Refused(f"{os.path.basename(cmd[0])} cannot start here: {e.strerror or e}") from None
     except subprocess.TimeoutExpired:
@@ -168,6 +170,15 @@ def settings(path, notarize=True):
     return s
 
 
+KEYCHAIN_LOCK = 3600   # seconds: the build's keychain locks itself after this (every signing unlocks it first)
+
+
+def stale_keychain(path):
+    """A keychain of an earlier build (its temporary work folder), not one of the account's own."""
+    return os.path.basename(path) == "signing.keychain-db" and \
+        os.path.basename(os.path.dirname(path)).startswith("hub-desktop-build-")
+
+
 def listed_keychains():
     _, out, _ = run(["security", "list-keychains", "-d", "user"])
     return [x.strip().strip('"') for x in out.splitlines() if x.strip()]
@@ -192,26 +203,32 @@ class Keychain:
             raise
 
     def open(self, s, work):
-        had = [k for k in listed_keychains() if os.path.basename(k) != "signing.keychain-db"]   # before create-keychain adds ours
+        # the list as it was, read before create-keychain adds ours; a keychain an earlier build left behind (killed
+        # before it could clean up) is dropped from it, nothing else
+        had = [k for k in listed_keychains() if not stale_keychain(k)]
         self.path = os.path.join(work, "signing.keychain-db")
         self.password = secrets.token_urlsafe(24)
         run(["security", "create-keychain", "-p", self.password, self.path])
         try:
-            # no auto-lock, not on sleep either: a notarization waits for hours, and the .dmg is signed after it
-            run(["security", "set-keychain-settings", self.path])
+            # locks itself after an hour, not on sleep: a notarization waits for hours and the .dmg is signed after it,
+            # so every signing unlocks it first (unlock()); a build killed midway leaves it locked
+            run(["security", "set-keychain-settings", "-u", "-t", str(KEYCHAIN_LOCK), self.path])
             self.unlock()
-            # the .p12's own password never goes on a command line (ps shows it): openssl reads it from its file and
-            # the certificate is wrapped again under a password of this build alone, in the build's own folder
+            # the .p12's own password never goes on a command line (ps shows it): openssl reads it on its stdin and
+            # wraps the certificate again under a password of this build alone; the key is never readable by others
+            with open(os.path.expanduser(s["p12_password_file"])) as f:
+                p12_password = f.read().strip()
             fresh = secrets.token_urlsafe(24)
             pem, p12 = os.path.join(work, "identity.pem"), os.path.join(work, "identity.p12")
+            mask = os.umask(0o077)
             try:
                 run([OPENSSL, "pkcs12", "-in", os.path.expanduser(s["p12"]), "-nodes", "-out", pem,
-                     "-passin", "file:" + os.path.expanduser(s["p12_password_file"])])
-                os.chmod(pem, 0o600)
-                run([OPENSSL, "pkcs12", "-export", "-in", pem, "-out", p12, "-passout", "pass:" + fresh])
+                     "-passin", "stdin"], given=p12_password + "\n")
+                run([OPENSSL, "pkcs12", "-export", "-in", pem, "-out", p12, "-passout", "stdin"], given=fresh + "\n")
                 run(["security", "import", p12, "-k", self.path, "-P", fresh, "-T", "/usr/bin/codesign",
                      "-f", "pkcs12"])
             finally:
+                os.umask(mask)
                 for p in (pem, p12):
                     if os.path.exists(p):
                         os.unlink(p)
@@ -375,8 +392,7 @@ def plan(staged, flavor, mode):
 def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None):
     """Hub.app (unsigned, fuses flipped) by package.mjs; its path."""
     microphone = texts()["en"][MIC]
-    # CFBundleVersion is numbers only (macOS compares it); a pre-release mark stays in the short version
-    job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version.split("-")[0],
+    job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version,
            "bundleId": IDS[flavor],
            "flavor": flavor, "mode": mode, "zipDir": zip_dir, "icon": icon, "microphone": microphone}
     path = os.path.join(os.path.dirname(staged), f"job-{arch}.json")
@@ -765,7 +781,7 @@ def build_one(a, arch, staged, want, s, keychain, work):
 
 def build(a):
     if not VERSION.fullmatch(a.version):
-        raise Stop(f"version {a.version!r}: X.Y.Z (Squirrel.Mac and macOS compare it)")
+        raise Stop(f"version {a.version!r}: X.Y.Z, numbers only (Squirrel.Mac and macOS compare it)")
     if a.flavor == "open" and a.sign == "developer-id":
         raise Stop("the open build is signed ad hoc only")
     if sys.platform != "darwin" and not a.assemble_only:

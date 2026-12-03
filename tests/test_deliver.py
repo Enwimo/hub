@@ -954,6 +954,14 @@ class Upload(Stand):
         self.assertIn("not a stand", err)
         self.assertNotIn("desktop", self.releases())
         self.assertEqual(self.up("desktop", self.desktop_sheet(sign="developer-id", notarized=True), "--send")[0], 0)
+        self.assertEqual(self.releases()["desktop"]["sign"], "developer-id")
+
+    def test_a_server_with_a_notarized_app_alone_is_no_stand_either(self):
+        self.assertEqual(self.up("desktop", self.desktop_sheet(sign="developer-id", notarized=True), "--send")[0], 0)
+        code, _, err = self.up("desktop", self.desktop_sheet(), "--stand", "--send")
+        self.assertEqual(code, 2)
+        self.assertIn("not a stand", err)
+        self.assertEqual(self.releases()["desktop"]["sign"], "developer-id")
 
     def test_the_bigger_environments_go_in_parts_as_the_apps_do(self):
         big = os.path.join(self.dir, "agents-hub-v1.9.0-linux-arm64.tar.gz")
@@ -1028,7 +1036,7 @@ class Desktop(Install):
                     {**ok, "builds": {}}, {**ok, "builds": {"linux-x64": builds["mac-arm64"]}},
                     {**ok, "builds": {"mac-arm64": {"zip": builds["mac-arm64"]["zip"]}}},
                     {**ok, "builds": other}, {**ok, "desktop_min": "soon"}, {**ok, "notes": "text"},
-                    {**ok, "extra": 1}, "1.0.0"):
+                    {**ok, "extra": 1}, {**ok, "sign": "self"}, "1.0.0"):
             self.assertEqual(self.put_desktop(bad)[0], 400, bad)
         # a file of another kind cannot pass for the app's, nor the app's name for another release's file
         self.assertEqual(self.put_file("desktop", "Hub-1.0.0-mac-arm64.tar.gz", b"x")[0], 404)

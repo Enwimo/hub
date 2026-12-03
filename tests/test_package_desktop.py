@@ -198,6 +198,7 @@ class Pieces(unittest.TestCase):
     def test_the_open_build_is_ad_hoc_only_and_a_version_is_x_y_z(self):
         self.assertEqual(self.main("--out", self.root, "--flavor", "open", "--sign", "developer-id")[0], 2)
         self.assertEqual(self.main("--out", self.root, "--version", "1.2")[0], 2)
+        self.assertEqual(self.main("--out", self.root, "--version", "1.0.0-beta.1")[0], 2)   # CFBundleVersion: numbers
         self.assertEqual(self.main("--out", self.root, "--arch", "ppc")[0], 2)
 
     def main(self, *args):
@@ -261,6 +262,29 @@ class Settings(unittest.TestCase):
         os.chmod(self.pw, 0o600)
         os.chmod(self.p8, 0o640)
         self.assertIn("chmod 600", self.refused())
+
+    def test_assembling_only_never_opens_the_signing_settings(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(self.m, "stage", side_effect=self.m.Refused("staged")):
+            code = self.m.main(["--out", os.path.join(self.root, "out"), "--assemble-only", "--sign", "developer-id",
+                                "--signing", self.path])     # no settings there: not asked for
+        self.assertEqual(code, 1)
+        self.assertIn("staged", err.getvalue())
+
+    def test_a_network_failure_fetching_electron_is_a_refusal_with_its_reason(self):
+        import urllib.error
+        staged = os.path.join(self.root, "stage")
+        put(os.path.join(staged, "package.json"), json.dumps({"devDependencies": {"electron": "45.6.0"}}).encode())
+        put(os.path.join(staged, "node_modules", "electron", "package.json"), b'{"version": "45.6.0"}')
+        put(os.path.join(staged, "node_modules", "electron", "checksums.json"),
+            json.dumps({"electron-v45.6.0-darwin-arm64.zip": "0" * 64}).encode())
+
+        def down(url, timeout):
+            raise urllib.error.URLError("no route to host")
+        with self.assertRaises(self.m.Refused) as e:
+            self.m.electron_zip(staged, "arm64", os.path.join(self.root, "cache"), opener=down)
+        self.assertIn("no route to host", str(e.exception))
 
     def test_the_cli_refuses_with_code_2_and_builds_nothing(self):
         out = os.path.join(self.root, "out")
@@ -328,16 +352,22 @@ elif tool == "security":
         out = "\n".join(rows) + "\n     %d valid identities found\n" % len(rows)
     elif args[:1] == ["create-keychain"]:
         open(args[-1], "w").write("kc")
+        state["lists"].append(args[-1])           # as the real one does: the new keychain joins the search list
     elif args[:1] == ["delete-keychain"]:
         os.unlink(args[-1])
+        state["lists"] = [k for k in state["lists"] if k != args[-1]]     # and leaves the search list
 elif tool == "xcrun":
-    if args[:2] == ["notarytool", "submit"]:
+    if args[:2] == ["notarytool", "submit"] and os.environ.get("FAKE_NOTARY") == "auth":
+        err, code = "Error: HTTP status code: 401. Unable to authenticate.\n", 1
+    elif args[:2] == ["notarytool", "submit"]:
         n = len([c for c in state["calls"] if c[:3] == ["xcrun", "notarytool", "submit"]])
         out = json.dumps({"id": "sub-%d" % n, "status": os.environ.get("FAKE_NOTARY", "Accepted")})
     elif args[:2] == ["notarytool", "log"]:
         out = json.dumps({"status": "Invalid", "issues": [{"message": "The binary is not signed."}]})
 elif tool == "openssl":
+    state.setdefault("stdin", []).append(sys.stdin.read() if "stdin" in args else None)
     open(args[args.index("-out") + 1], "w").write("pem" if "-nodes" in args else "p12")
+    state.setdefault("modes", []).append(oct(os.stat(args[args.index("-out") + 1]).st_mode & 0o777))
 elif tool == "spctl":
     err = "%s: accepted\nsource=Notarized Developer ID\n" % args[-1]
 elif tool == "ditto":
@@ -378,7 +408,7 @@ class DeveloperID(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         p12, pw, p8 = (put(os.path.join(self.root, n), data) for n, data in (
-            ("id.p12", b"x"), ("id.pw", b"the-p12-password\n"), ("key.p8", b"x")))
+            ("id.p12", b"x"), ("id.pw", b" the-p12-password\r\n"), ("key.p8", b"x")))   # written on Windows
         os.chmod(pw, 0o600)
         os.chmod(p8, 0o600)
         self.signing = os.path.join(self.root, "sign.json")
@@ -458,7 +488,10 @@ class DeveloperID(unittest.TestCase):
         self.assertIn(["security", "delete-keychain", kc], calls)
         # the .p12's password is read by openssl from its file, never on a command line; nothing of it is left
         self.assertFalse([c for c in calls if any("the-p12-password" in x for x in c)])
-        self.assertIn(["security", "set-keychain-settings", kc], calls)    # no lock on sleep or after a while
+        # locks itself after an hour, never on sleep (a notarization waits for hours)
+        self.assertIn(["security", "set-keychain-settings", "-u", "-t", "3600", kc], calls)
+        self.assertEqual(st["stdin"][0], "the-p12-password\n")      # read on stdin, the file's spaces and CR dropped
+        self.assertEqual(set(st["modes"]), {"0o600"})                # the unwrapped key is never readable by others
         self.assertFalse([n for n in os.listdir(os.path.join(self.root, "work")) if n.startswith("identity.")])
         # the app is stapled before the update's zip is made of it; the .dmg is signed, notarized and stapled
         order = [" ".join(c[:3]) for c in calls]
@@ -484,6 +517,20 @@ class DeveloperID(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.out, "desktop-1.0.0.json")))
         self.assertEqual(st["lists"], ["/Users/x/Library/Keychains/login.keychain-db"])
         self.assertFalse(os.path.exists(os.path.join(self.root, "work", "signing.keychain-db")))
+
+    def test_the_search_list_gets_back_what_it_held_less_an_earlier_builds_leftover(self):
+        own = ["/Users/x/Library/Keychains/login.keychain-db", "/Users/x/Library/Keychains/signing.keychain-db"]
+        left = "/private/var/folders/T/hub-desktop-build-old/signing.keychain-db"     # a killed build's
+        with mock.patch.dict(os.environ, {"FAKE_LIST": json.dumps(own[:1] + [left] + own[1:])}):
+            code, text, st = self.run_build("--arch", "arm64", "--no-notarize", "--no-dmg")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(st["lists"], own)
+
+    def test_notarytools_own_words_when_it_answers_no_json(self):
+        with mock.patch.dict(os.environ, {"FAKE_NOTARY": "auth"}):
+            code, text, _ = self.run_build("--arch", "arm64", "--no-dmg")
+        self.assertEqual(code, 1)
+        self.assertIn("Unable to authenticate", text)
 
     def test_an_empty_search_list_is_never_touched(self):
         # `security list-keychains -s` cannot write an empty list back: the build signs through --keychain alone
