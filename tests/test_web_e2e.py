@@ -1781,12 +1781,12 @@ class PageInChrome(test_web.WebTest):
         # a browser tab: off by default (several tabs, Telegram already tells); the tick in Settings → Look turns it on and
         # asks the browser's permission on the click; a page in front sends none
         self.waiting_pair()
-        tick = ("[...document.querySelectorAll('label.opt')].find((l) => l.textContent.includes('Questions waiting for you'))"
+        tick = ("[...document.querySelectorAll('label.opt')].find((l) => l.textContent.includes('Notify about questions waiting'))"
                 ".querySelector('input')")
         got = self.page({"local": {"hub.settingsTab": "theme"}},
                         {"go": f"http://127.0.0.1:{self.port}/#/settings", "init": self.NOTES.replace(
                             "N.permission = 'granted'", "N.permission = 'default'")},
-                        {"wait": "Questions waiting for you"}, {"eval": f"{tick}.checked"})
+                        {"wait": "Notify about questions waiting"}, {"eval": f"{tick}.checked"})
         self.assertFalse(got[-1]["eval"])
         self.ev("permission.requested", "a", request_id="r1", tool="Bash", input={"command": "ls"})
         got = self.page({"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})

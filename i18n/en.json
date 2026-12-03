@@ -6027,7 +6027,7 @@
  "web.notify.hint": "A system notification for each new question, when the page is not in front. The choice is kept in this browser",
  "web.notify.question": "A question waits for your answer",
  "web.notify.title": "Notifications",
- "web.notify.waiting": "Questions waiting for you",
+ "web.notify.waiting": "Notify about questions waiting for you",
  "web.plugins.asks_more": "By the catalog's words, the new version asks for more: {list}",
  "web.plugins.available": "Available to install",
  "web.plugins.available_head": "Available to install · {count}",
