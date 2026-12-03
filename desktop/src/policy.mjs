@@ -26,7 +26,9 @@ export function isLoopback(u) {
   if (!u) return false;
   const host = u.hostname.toLowerCase().replace(/\.$/, "");
   return LOOPBACK_NAMES.has(host) || host.endsWith(".localhost") || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
-    || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host) || /^\[::ffff:127\./.test(host);
+    // any IPv4 inside IPv6 (mapped ::ffff:a.b.c.d, compatible ::a.b.c.d): the hub's page never needs one, and
+    // ::ffff:0.0.0.0 or ::7f00:1 reach this machine
+    || /^\[::(ffff:)?[0-9a-f]{1,4}:[0-9a-f]{1,4}\]$/.test(host) || /^\[::(ffff:)?\d+\.\d+\.\d+\.\d+\]$/.test(host);
 }
 
 // the hub's own origins: its page and its "Files"
@@ -45,13 +47,14 @@ function hubPort(u, entry) {
 }
 
 // may the OS open this address in the default browser? Only http, https and mailto, parsed by the WHATWG parser, no
-// longer than EXTERNAL_MAX, without a user or a password in it (a phishing form: https://bank.example@evil.example/)
+// longer than EXTERNAL_MAX, without a user or a password in it (a phishing form: https://bank.example@evil.example/),
+// and never this machine: the browser would hand whatever listens on that port the hub's cookie (bound to the host)
 export function externalOk(url) {
   if (typeof url !== "string" || url.length > EXTERNAL_MAX) return false;
   const u = parse(url);
   if (!u || !EXTERNAL_SCHEMES.has(u.protocol)) return false;
   if (u.username || u.password) return false;
-  if (u.protocol !== "mailto:" && !u.hostname) return false;
+  if (u.protocol !== "mailto:" && (!u.hostname || isLoopback(u))) return false;
   return true;
 }
 

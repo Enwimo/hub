@@ -10,6 +10,8 @@ test("the browser gets only http, https and mailto, short, without a user in the
   const bad = [
     "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "hubapp://status", "agentshub://open",
     "https://user:pw@example.test/", "https://bank.example@evil.example/", "smb://host/share", "ftp://example.test",
+    // this machine: the browser would give the program on that port the hub's cookie
+    "http://127.0.0.1:9000/", "http://localhost:8787/", "http://[::1]:1/", "http://x.localhost/",
     "https://" + "a".repeat(policy.EXTERNAL_MAX), "not a url", "", null,
   ];
   for (const u of ok) assert.equal(policy.externalOk(u), true, u);
@@ -22,8 +24,8 @@ test("the top frame stays on the hub's two origins, the rest goes to the browser
   assert.equal(policy.navigation("hubapp://status/?state=down", HUB), "allow");
   assert.equal(policy.navigation("https://example.test/", HUB), "external");
   // the same host on another port, the same port by another name — not the hub
-  assert.equal(policy.navigation("http://127.0.0.1:9999/", HUB), "external");
-  assert.equal(policy.navigation("http://localhost:8787/", HUB), "external");
+  assert.equal(policy.navigation("http://127.0.0.1:9999/", HUB), "deny");
+  assert.equal(policy.navigation("http://localhost:8787/", HUB), "deny");
   assert.equal(policy.navigation("http://127.0.0.1:8787.evil.example/", HUB), "deny");
   assert.equal(policy.navigation("file:///etc/passwd", HUB), "deny");
   assert.equal(policy.navigation("javascript:alert(1)", HUB), "deny");
@@ -49,7 +51,7 @@ test("a loopback request is the hub's or nothing: the cookies are bound to the h
   for (const u of ["http://127.0.0.1:9000/", "http://localhost:8787/", "http://[::1]:8787/", "http://127.0.0.2:8787/",
     "http://0.0.0.0:8787/", "ws://127.0.0.1:9229/", "http://LOCALHOST:1/", "http://localhost.:8787/",
     "http://x.localhost:5432/", "http://[::ffff:127.0.0.1]:9222/json", "http://2130706433:9000/", "http://0x7f.1:9000/",
-    "http://[0:0:0:0:0:0:0:1]:8787/"]) {
+    "http://[0:0:0:0:0:0:0:1]:8787/", "http://[::ffff:0.0.0.0]:9222/json", "http://[::7f00:1]:9222/"]) {
     assert.equal(policy.request(u, HUB), "cancel", u);
   }
   assert.equal(policy.request("https://example.test/a.png", HUB), "pass");

@@ -81,6 +81,16 @@ class Hub {
     this.pending = null;   // a route asked for before the page was there
     this.timer = null;
     this.wait = RETRY_MS;
+    this.asking = null;   // the hello on its way: one at a time
+  }
+
+  // a window opened before the main hub was installed: where it lives may only now be known (its agent, its folder)
+  located() {
+    if (!this.entry.guess) return;
+    const found = hubs.mainHub();
+    if (!found) return;
+    this.entry = found;
+    this.token = new Token(found.state);
   }
 
   title() {
@@ -137,9 +147,18 @@ class Hub {
   // the hub's page when hello proves it is ours; the app's status screen otherwise, tried again after a pause
   async connect() {
     clearTimeout(this.timer);
-    if (!this.alive()) return;
-    const got = await hello(this.entry, this.token);
+    if (!this.alive() || this.asking) return;   // a hello already on its way decides for this one too
+    const win = this.win;
+    this.located();
+    let got;
+    try {
+      this.asking = hello(this.entry, this.token);
+      got = await this.asking;
+    } finally {
+      this.asking = null;
+    }
     if (!this.alive()) return;   // closed (or quitting) while hello was on its way
+    if (this.win !== win) return this.connect();   // a new window came meanwhile: its own hello
     if (got.state === "ok") {
       this.info = got.info;
       this.entry = { ...this.entry, files: hubs.filesFrom(got.info, this.entry.files) };
@@ -213,11 +232,11 @@ function hubOf(contents) {
   return null;
 }
 
-function hubFor(name) {
+// guess: with no hub installed at all, the main hub where it would be — its window says the hub is not running and
+// opens its page once one comes up (Hub.located). A link never guesses: it names a hub that is there
+function hubFor(name, { guess = false } = {}) {
   if (open.has(name)) return open.get(name);
-  // the main hub is always there to show: with nothing installed yet its window says the hub is not running, and opens
-  // its page once a hub comes up
-  const entry = hubs.all().find((e) => e.name === name) || (name === hubs.MAIN ? hubs.mainDefault() : null);
+  const entry = hubs.all().find((e) => e.name === name) || (guess && name === hubs.MAIN ? hubs.mainDefault() : null);
   if (!entry) return null;
   const hub = new Hub(entry);
   open.set(name, hub);
@@ -255,7 +274,7 @@ function linkIn(argv) {
 function openAll() {
   const found = hubs.all();
   if (!found.length) log("no hub on this machine");
-  for (const name of found.length ? found.map((e) => e.name) : [hubs.MAIN]) hubFor(name)?.window();
+  for (const name of found.length ? found.map((e) => e.name) : [hubs.MAIN]) hubFor(name, { guess: true })?.window();
 }
 
 function showAll() {
@@ -263,7 +282,7 @@ function showAll() {
   else openAll();
 }
 
-let coldLink = null;   // a link macOS handed over before "ready" (open-url): it decides what opens first
+const coldLinks = [];   // links macOS handed over before "ready" (open-url): they decide what opens first
 
 function start() {
   app.on("web-contents-created", (event, contents) => {
@@ -276,7 +295,7 @@ function start() {
   app.on("open-url", (event, url) => {   // macOS: agentshub:// links
     event.preventDefault();
     if (app.isReady()) link(url);
-    else coldLink = url;
+    else coldLinks.push(url);
   });
   app.on("activate", showAll);
   app.on("before-quit", () => { quitting = true; });
@@ -287,8 +306,8 @@ function start() {
   app.whenReady().then(() => {
     nativeTheme.themeSource = "system";
     log(`start ${app.getVersion()} electron ${process.versions.electron}`);
-    const url = coldLink || linkIn(process.argv);
-    coldLink = null;
-    if (!(url && link(url))) openAll();
+    const urls = [...coldLinks.splice(0), linkIn(process.argv)].filter(Boolean);
+    const shown = urls.map((u) => link(u)).filter(Boolean).length;   // every link: each `hub open` waits for its ack
+    if (!shown) openAll();
   });
 }

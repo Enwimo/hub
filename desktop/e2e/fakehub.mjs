@@ -13,30 +13,43 @@ function sign(token, n) {
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Test hub</title></head>
 <body><h1 id="h">hub page</h1><a id="dl" href="/file.txt" download>file</a></body></html>`;
 
-export async function listen(handler) {
+export async function listen(handler, port = 0) {
   const server = http.createServer(handler);
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise((r) => server.listen(port, "127.0.0.1", r));
   return server;
+}
+
+// a port nobody listens on now
+export async function freePort() {
+  const s = await listen(() => {});
+  const port = s.address().port;
+  await new Promise((r) => s.close(r));
+  return port;
 }
 
 export class FakeHub {
   // mode: "honest" (hello and proof right), "foreign" (wrong proof everywhere), "old" (no hello), "noproof" (hello
   // right, the rest without the proof — the port was taken after hello)
-  constructor() {
+  // main: the machine's main hub (~/.hub-core, no registry entry, ports from HUB_WEB_PORT/HUB_FILES_PORT); else the
+  // instance "maps" of the registry
+  constructor({ main = false, home = null } = {}) {
     this.mode = "honest";
+    this.main = main;
     this.token = crypto.randomBytes(32).toString("hex");
     this.requests = [];
-    this.home = fs.mkdtempSync(path.join(os.tmpdir(), "hub-desktop-e2e-"));
-    this.state = path.join(this.home, ".hub-maps");
-    fs.mkdirSync(this.state);
-    fs.writeFileSync(path.join(this.state, "page-local"), JSON.stringify({ token: this.token }), { mode: 0o600 });
+    this.home = home || fs.mkdtempSync(path.join(os.tmpdir(), "hub-desktop-e2e-"));
+    this.state = path.join(this.home, main ? ".hub-core" : ".hub-maps");
   }
 
-  async start() {
-    this.web = await listen((req, res) => this.serve("web", req, res));
-    this.files = await listen((req, res) => this.serve("files", req, res));
+  // ports: {web, files} to listen on (a hub that comes up where the app already looks), else any free ones
+  async start(ports = {}) {
+    fs.mkdirSync(this.state, { recursive: true });
+    fs.writeFileSync(path.join(this.state, "page-local"), JSON.stringify({ token: this.token }), { mode: 0o600 });
+    this.web = await listen((req, res) => this.serve("web", req, res), ports.web);
+    this.files = await listen((req, res) => this.serve("files", req, res), ports.files);
     this.webUrl = `http://127.0.0.1:${this.web.address().port}`;
     this.filesUrl = `http://127.0.0.1:${this.files.address().port}`;
+    if (this.main) return this;
     const reg = path.join(this.home, ".config", "agents-hub", "hubs");
     fs.mkdirSync(reg, { recursive: true });
     fs.writeFileSync(path.join(reg, "maps.json"), JSON.stringify({

@@ -55,9 +55,15 @@ function entry(name, state, ports, title, service) {
 
 // the main hub: its launchd agent (macOS; its state folder and ports from the agent's variables) or the default state
 // folder ~/.hub-core; null when there is neither
-export function mainHub({ home = os.homedir(), platform = process.platform } = {}) {
+// the main hub's ports when nothing names others: HUB_WEB_PORT / HUB_FILES_PORT of the environment, as `hub` takes them
+// (bin/hub web_port), else 8787/8788
+function mainPorts(env) {
+  return { web: port(env.HUB_WEB_PORT) || DEFAULT_PORTS.web, files: port(env.HUB_FILES_PORT) || DEFAULT_PORTS.files };
+}
+
+export function mainHub({ home = os.homedir(), platform = process.platform, env = process.env } = {}) {
   let state = path.join(home, ".hub-core");
-  const ports = { ...DEFAULT_PORTS };
+  const ports = mainPorts(env);
   let service = null;
   if (platform === "darwin") {
     const plist = path.join(home, "Library", "LaunchAgents", "com.hub-core.plist");
@@ -95,8 +101,8 @@ export function instances({ env = process.env, home = os.homedir(), platform = p
 }
 
 // the main hub where it would be installed: the window of a machine with no hub yet
-export function mainDefault({ home = os.homedir() } = {}) {
-  return entry(MAIN, path.join(home, ".hub-core"), { ...DEFAULT_PORTS }, null, null);
+export function mainDefault({ home = os.homedir(), env = process.env } = {}) {
+  return { ...entry(MAIN, path.join(home, ".hub-core"), mainPorts(env), null, null), guess: true };
 }
 
 export function all(opts = {}) {

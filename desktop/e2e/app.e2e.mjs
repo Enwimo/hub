@@ -9,7 +9,7 @@ import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright";
 
-import { FakeHub, listen } from "./fakehub.mjs";
+import { FakeHub, freePort, listen } from "./fakehub.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const EXE = path.join(ROOT, "node_modules", "electron", "dist",
@@ -243,12 +243,15 @@ test("a program on the page's port relaying the nonce to the real Files gets now
 });
 
 test("no hub on this machine: the main hub's window says it is not running, then opens it once it comes", async () => {
-  hub = await new FakeHub().start();
-  fs.rmSync(path.join(hub.home, ".config", "agents-hub"), { recursive: true });
-  app = await launch(hub);
+  // the main hub's ports by HUB_WEB_PORT/HUB_FILES_PORT, as `hub` takes them: never a live hub's 8787
+  const ports = { web: await freePort(), files: await freePort() };
+  hub = new FakeHub({ main: true });
+  app = await launch(hub, { HUB_WEB_PORT: String(ports.web), HUB_FILES_PORT: String(ports.files) });
   const win = await app.firstWindow();
-  await win.waitForSelector("main[data-state]", { timeout: 15000 });
-  assert.ok(["down", "foreign", "old", "busy"].includes(await win.locator("main").getAttribute("data-state")));
+  await win.waitForSelector('main[data-state="down"]', { timeout: 15000 });
+  await hub.start(ports);   // installed and up: the window finds it by itself
+  await win.waitForURL((u) => u.href.startsWith(hub.webUrl), { timeout: 30000 });
+  await win.waitForSelector("#h");
 });
 
 test("away from a Mac, closing the last window quits: nothing runs on without a way back", async () => {
