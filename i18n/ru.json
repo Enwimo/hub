@@ -36,6 +36,7 @@
  "agent_file.no_profile": "(профиль не записан)",
  "agent_file.profile": "## Профиль",
  "agent_file.title": "# Агент {name}: {about}",
+ "app.plist.microphone": "Хаб включает микрофон, когда вы надиктовываете сообщение на странице хаба.",
  "app.status.busy": "Хаб занят",
  "app.status.down": "Хаб не запущен",
  "app.status.down_hint": "Служба поднимает его после сбоя. Окно откроет хаб, как только он ответит.",

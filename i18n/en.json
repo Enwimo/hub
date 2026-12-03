@@ -36,6 +36,7 @@
  "agent_file.no_profile": "(no profile written)",
  "agent_file.profile": "## Profile",
  "agent_file.title": "# Agent {name}: {about}",
+ "app.plist.microphone": "Hub uses the microphone when you dictate a message on the hub's page.",
  "app.status.busy": "The hub is busy",
  "app.status.down": "The hub is not running",
  "app.status.down_hint": "Its service brings it back after a crash. This window opens the hub as soon as it answers.",

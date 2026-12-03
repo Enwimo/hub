@@ -48,3 +48,21 @@ e2e passes `--no-sandbox`: Chromium's OS sandbox needs unprivileged user namespa
 renderer sandbox stays on and is checked.
 
 The texts are the `app.*` keys of the core's catalogs (`i18n/`); a built app carries a copy of them.
+
+## Build
+
+```sh
+python3 tools/package/desktop.py --out DIR                          # ad hoc, Apple Silicon and Intel (a Mac)
+python3 tools/package/desktop.py --out DIR --sign developer-id      # signed, notarized, stapled (the signing settings)
+python3 tools/package/desktop.py --out DIR --assemble-only --arch arm64   # any OS: assembled and checked, unsigned
+python3 tools/package/desktop.py check DIR/…/Hub.app                # every check of a built app again
+```
+
+The build takes `desktop/` as the lock pins it (`npm ci --ignore-scripts`), Electron's zip for macOS by the sum the
+locked `electron` package names, assembles `Hub.app` with `@electron/packager` (`build/package.mjs`), flips the fuses
+of `build/fuses.mjs`, signs every program from the inside out with exactly the entitlements of `SIGNED_WITH`, and makes
+the update's zip and the `.dmg`. Each step is checked before the next (`tools/package/desktop.py` names them all); a
+size over `build/budget.json` stops a release. The Developer ID's settings live outside the repository
+(`~/.config/hub-core/sign-mac.json`); without them `--sign developer-id` is refused and names what it needs. The team's
+notarized build goes to the delivery server with `upload.py <server> desktop <sheet>`; people get it by the link
+`/i/<key>/Hub-mac-arm64.dmg` (or `-mac-x64`), the same from release to release.

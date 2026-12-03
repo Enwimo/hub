@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 import urllib.error
 import urllib.request
@@ -882,6 +883,68 @@ class Upload(Stand):
             f.write(b"changed")
         self.assertEqual(self.up("shell", env, "--platform", "mac-x64", "--runtime", "1", "--send")[0], 3)
 
+    def desktop_sheet(self, sign="adhoc", flavor="team", mode="release", notarized=False, platforms=("mac-arm64",)):
+        builds = {}
+        for plat in platforms:
+            part = {}
+            for ext in ("zip", "dmg"):
+                name = f"Hub-1.0.0-{plat}.{ext}"
+                data = f"{ext} of {plat}".encode() * 20          # bigger than one part (CHUNK is 64 here)
+                with open(os.path.join(self.dir, name), "wb") as f:
+                    f.write(data)
+                part[ext] = {"name": name, "size": len(data), "sha256": sha(data)}
+            if notarized:
+                part["notarized"] = {"app": "id-1", "dmg": "id-2"}
+            builds[plat] = part
+        path = os.path.join(self.dir, "desktop-1.0.0.json")
+        with open(path, "w") as f:
+            json.dump({"version": "1.0.0", "flavor": flavor, "mode": mode, "sign": sign, "builds": builds}, f)
+        return path
+
+    def test_the_desktop_app_of_a_sheet_goes_in_and_releases_json_names_it(self):
+        sheet = self.desktop_sheet(platforms=("mac-arm64", "mac-x64"))
+        code, out, err = self.up("desktop", sheet)
+        self.assertEqual((code, self.releases()), (0, None), err)
+        self.assertIn("a dry run", out)
+        self.assertEqual(self.up("desktop", sheet, "--send")[0], 0)
+        desk = self.releases()["desktop"]
+        self.assertEqual((desk["version"], sorted(desk["builds"])), ("1.0.0", ["mac-arm64", "mac-x64"]))
+        self.assertEqual(self.call("GET", desk["builds"]["mac-x64"]["dmg"]["url"], key=READ)[2], b"dmg of mac-x64" * 20)
+        self.assertEqual(self.call("GET", f"/i/{READ}/Hub-mac-arm64.dmg")[2], b"dmg of mac-arm64" * 20)
+        # the minimum and the "broken below" a release set stay when the next one goes in
+        st, h, body = self.call("GET", "/v1/releases.json", key=WRITE)
+        doc = json.loads(body)
+        doc["desktop"]["desktop_min"] = "1.0.0"
+        self.assertEqual(self.call("PUT", "/v1/releases.json", json.dumps(doc).encode(), key=WRITE,
+                                   headers={"If-Match": h["ETag"]})[0], 200)
+        self.assertEqual(self.up("desktop", sheet, "--send")[0], 0)
+        self.assertEqual(self.releases()["desktop"]["desktop_min"], "1.0.0")
+
+    def test_only_the_teams_release_build_and_its_own_files(self):
+        for kw in ({"mode": "e2e"}, {"flavor": "open"}):
+            code, _, err = self.up("desktop", self.desktop_sheet(**kw), "--send")
+            self.assertEqual(code, 2, kw)
+        sheet = self.desktop_sheet()
+        with open(os.path.join(self.dir, "Hub-1.0.0-mac-arm64.dmg"), "ab") as f:
+            f.write(b"changed after the build")
+        code, _, err = self.up("desktop", sheet, "--send")
+        self.assertEqual(code, 2)
+        self.assertIn("not the file the sheet names", err)
+        self.assertIsNone(self.releases())
+
+    def test_an_ad_hoc_build_never_goes_to_a_server_people_download_from(self):
+        send = sys.modules["deliver_send"]
+        far = types.SimpleNamespace(server="https://deliver.example.test")
+        a = types.SimpleNamespace(sheet=self.desktop_sheet(), notes=None, send=True)
+        with self.assertRaises(send.Stop) as e:
+            send.desktop(far, a)
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("stand", str(e.exception))
+        a.sheet = self.desktop_sheet(sign="developer-id", notarized=False)
+        with self.assertRaises(send.Stop):
+            send.desktop(far, a)
+        self.assertEqual(self.up("desktop", self.desktop_sheet(sign="developer-id", notarized=True))[0], 0)
+
     def test_the_bigger_environments_go_in_parts_as_the_apps_do(self):
         big = os.path.join(self.dir, "agents-hub-v1.9.0-linux-arm64.tar.gz")
         data = os.urandom(64 * 3 + 10)         # CHUNK is 64 in this test
@@ -890,6 +953,77 @@ class Upload(Stand):
         self.assertEqual(self.up("shell", big, "--platform", "linux-arm64", "--runtime", "1", "--send")[0], 0)
         self.assertEqual(self.call("GET", "/v1/app/agents-hub-v1.9.0-linux-arm64.tar.gz", key=READ)[2], data)
 
+
+
+class Desktop(Install):
+    """The desktop app (tools/package/desktop.py): its zip and .dmg are files of /v1/desktop/, releases.json "desktop"
+    names the current ones, and /i/<key>/Hub-<platform>.dmg — the link people get — gives the current .dmg."""
+    ZIP, DMG = b"zip of the app", b"dmg of the app"
+
+    def files(self, version="1.0.0", platforms=("mac-arm64", "mac-x64")):
+        builds = {}
+        for plat in platforms:
+            for ext, data in (("zip", self.ZIP + plat.encode() + version.encode()),
+                              ("dmg", self.DMG + plat.encode() + version.encode())):
+                name = f"Hub-{version}-{plat}.{ext}"
+                self.assertIn(self.put_file("desktop", name, data)[0], (200, 201), name)
+                builds.setdefault(plat, {})[ext] = {"url": f"/v1/desktop/{name}", "sha256": sha(data), "size": len(data)}
+        return builds
+
+    def put_desktop(self, desktop):
+        st, h, body = self.call("GET", "/v1/releases.json", key=WRITE)
+        doc = json.loads(body) if st == 200 else {}
+        doc["desktop"] = desktop
+        head = {"If-Match": h["ETag"]} if st == 200 else {"If-None-Match": "*"}
+        return self.call("PUT", "/v1/releases.json", json.dumps(doc).encode(), key=WRITE, headers=head)
+
+    def test_the_link_people_get_gives_the_current_dmg_under_its_own_name(self):
+        self.assertEqual(self.put_desktop({"version": "1.0.0", "builds": self.files()})[0], 200)
+        st, h, body = self.call("GET", f"/i/{READ}/Hub-mac-arm64.dmg")
+        self.assertEqual((st, body), (200, self.DMG + b"mac-arm641.0.0"))
+        self.assertEqual(h["Content-Disposition"], 'attachment; filename="Hub-1.0.0-mac-arm64.dmg"')
+        self.assertIn("no-store", h["Cache-Control"])        # the link names the current one: never kept by a proxy
+        self.assertEqual(self.call("GET", f"/i/{READ}/Hub-mac-x64.dmg")[2], self.DMG + b"mac-x641.0.0")
+        tag = h["ETag"]
+        # a new release: the same link, the new file; a download of the old one resumed gets the whole new one
+        self.assertEqual(self.put_desktop({"version": "1.0.1", "builds": self.files("1.0.1")})[0], 200)
+        st, h, body = self.call("GET", f"/i/{READ}/Hub-mac-arm64.dmg", headers={"Range": "bytes=5-", "If-Range": tag})
+        self.assertEqual((st, body), (200, self.DMG + b"mac-arm641.0.1"))
+        st, h, body = self.call("GET", f"/i/{READ}/Hub-mac-arm64.dmg",
+                                headers={"Range": "bytes=5-", "If-Range": h["ETag"]})
+        self.assertEqual((st, body), (206, (self.DMG + b"mac-arm641.0.1")[5:]))
+        # the files themselves by the build key, as every file
+        self.assertEqual(self.call("GET", "/v1/desktop/Hub-1.0.0-mac-x64.zip", key=READ)[2], self.ZIP + b"mac-x641.0.0")
+        self.assertEqual(self.call("GET", "/v1/desktop/Hub-1.0.0-mac-x64.zip")[0], 401)
+
+    def test_every_other_ask_of_a_dmg_is_a_bare_404(self):
+        self.assertEqual(self.call("GET", f"/i/{READ}/Hub-mac-arm64.dmg")[:3:2], (404, b""))    # nothing published
+        self.assertEqual(self.put_desktop({"version": "1.0.0", "builds": self.files(platforms=("mac-arm64",))})[0], 200)
+        for path in (f"/i/{READ}/Hub-mac-x64.dmg",                     # not in this release
+                     f"/i/{WRITE}/Hub-mac-arm64.dmg", "/i/wrong/Hub-mac-arm64.dmg",
+                     f"/i/{READ}/Hub-linux-x64.dmg", f"/i/{READ}/Hub-mac-arm64.zip", f"/i/{READ}/Hub.dmg",
+                     f"/i/{READ}/Hub-1.0.0-mac-arm64.dmg"):
+            st, h, body = self.call("GET", path)
+            self.assertEqual((st, body), (404, b""), path)
+        self.assertFalse([line for line in self.logs if READ in line], self.logs)
+
+    def test_releases_json_names_the_desktop_app_only_in_its_form(self):
+        builds = self.files()
+        ok = {"version": "1.0.0", "builds": builds, "notes": {"en": "First"}, "desktop_min": "1.0.0",
+              "desktop_ok": "0.9.0", "published_at": "2026-12-03T10:00:00Z"}
+        self.assertEqual(self.put_desktop(ok)[0], 200)
+        other = json.loads(json.dumps(builds))
+        other["mac-arm64"]["zip"]["sha256"] = "0" * 64
+        for bad in ({**ok, "version": "1.0"}, {**ok, "version": "1.0.1"},          # the files are of 1.0.0
+                    {**ok, "builds": {}}, {**ok, "builds": {"linux-x64": builds["mac-arm64"]}},
+                    {**ok, "builds": {"mac-arm64": {"zip": builds["mac-arm64"]["zip"]}}},
+                    {**ok, "builds": other}, {**ok, "desktop_min": "soon"}, {**ok, "notes": "text"},
+                    {**ok, "extra": 1}, "1.0.0"):
+            self.assertEqual(self.put_desktop(bad)[0], 400, bad)
+        # a file of another kind cannot pass for the app's, nor the app's name for another release's file
+        self.assertEqual(self.put_file("desktop", "Hub-1.0.0-mac-arm64.tar.gz", b"x")[0], 404)
+        self.assertEqual(self.put_file("desktop", "Hub-1.0.0-mac-arm64.exe", b"x")[0], 404)
+        self.assertEqual(self.put_file("desktop", "Hub-1.0.0-mac-arm64.dmg", b"other")[0], 409)   # never replaced
 
 
 @cut.needs_deliver()

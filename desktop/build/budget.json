@@ -1,0 +1,5 @@
+{
+ "_": "The size budget of a release, in bytes (tools/package/desktop.py): a file over it stops the release. The first measured build plus 15%, rounded up to a megabyte: Electron 45.6.0, ad hoc, 2026-12-03 — arm64 app 264.7 MB, zip 120.5 MB, dmg 129.7 MB; x64 app 271.1 MB, zip 126.8 MB, dmg 137.3 MB.",
+ "mac-arm64": {"app": 305000000, "zip": 139000000, "dmg": 150000000},
+ "mac-x64": {"app": 312000000, "zip": 146000000, "dmg": 158000000}
+}

@@ -14,6 +14,10 @@ To the delivery server of the team build (app spec §4.1, deliver/server.py) —
             (the install script, deploy/oneline/; stored as install-V.sh|ps1 with <server> — or --address, the
             public one when <server> is a tunnel — written in at its @@HUB_DELIVER_URL@@, ASCII only, made current
             in releases.json)
+  upload.py <server> desktop <desktop-V.json> [--notes FILE] [--send]
+            (the desktop app: the zip and the .dmg of each platform the sheet of tools/package/desktop.py names, then
+            releases.json "desktop"; only the team's notarized release build — an ad hoc one to a stand on this
+            machine only)
   upload.py <server> min team|open --version V [--reason FILE] [--since YYYY-MM-DD] [--stops a,b] [--send]
   upload.py <server> show
 
