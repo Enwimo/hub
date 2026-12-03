@@ -10,15 +10,17 @@ export const FUSES = {
   EnableNodeCliInspectArguments: false,          // --inspect to the main process
   EnableEmbeddedAsarIntegrityValidation: true,   // a changed app.asar does not start
   OnlyLoadAppFromAsar: true,                     // the code only from the checked app.asar
-  EnableCookieEncryption: true,                  // the team's build; the open one (ad hoc) turns it off below
+  EnableCookieEncryption: true,                  // a Developer ID build only: an ad hoc one turns it off below
   GrantFileProtocolExtraPrivileges: false,       // file: is not used
 };
 
-// flavor: "team" (Developer ID) or "open" (ad hoc: the Keychain would ask again after every update); mode: "release"
-// or "e2e"
-export function fuses({ flavor = "team", mode = "release" } = {}) {
+// flavor: "team" or "open"; mode: "release" or "e2e"; sign: "developer-id" or "adhoc" (the open build always, a team
+// build without its certificate, a check build). The key of the cookies lives in the login Keychain, and its item lets
+// in the program that made it: by its Developer ID that is every later build, by an ad hoc signature only that one
+// build — every rebuild would ask the person for the Keychain's password, from each of its processes
+export function fuses({ flavor = "team", mode = "release", sign = "developer-id" } = {}) {
   const out = { ...FUSES };
-  if (flavor === "open") out.EnableCookieEncryption = false;
+  if (flavor === "open" || sign !== "developer-id") out.EnableCookieEncryption = false;
   if (mode === "e2e") out.EnableNodeCliInspectArguments = true;
   return out;
 }

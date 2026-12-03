@@ -572,8 +572,10 @@ class DeveloperID(unittest.TestCase):
         os.makedirs(work)
         apps = os.path.join(self.root, "apps")
 
-        def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, check=False):
+        def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, check=False,
+                     sign="developer-id"):
             self.scripts.append(script)
+            self.signs.append(("assemble", sign))
             app_ = fake_app(os.path.join(apps, arch), version, flavor)
             if check:   # a check build is its own app: its identifier says so
                 path = os.path.join(app_, "Contents", "Info.plist")
@@ -584,6 +586,11 @@ class DeveloperID(unittest.TestCase):
                     plistlib.dump(info, f)
             return app_
         self.scripts = []
+        self.signs = []   # (what, the signature it was told): the fuses of the plan and of the app follow it
+
+        def plan(staged, flavor, mode, sign="developer-id"):
+            self.signs.append(("plan", sign))
+            return PLAN
         self.seed_src = factory_out(self.root)
         cl, ch = put(os.path.join(self.root, "c", "claude"), THIN), put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
         entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
@@ -597,7 +604,7 @@ class DeveloperID(unittest.TestCase):
             return put(target, b"dmg of " + app.encode())
 
         for name, value in (("stage", lambda w, v, npm=True, mode="release", only=None: os.path.join(w, "stage")),
-                            ("plan", lambda s, f, mo: PLAN), ("electron_of", lambda s: ("45.6.0", {})),
+                            ("plan", plan), ("electron_of", lambda s: ("45.6.0", {})),
                             ("electron_zip", lambda s, a, c: c), ("assemble", assemble),
                             ("fuses_of", lambda s, a: dict(PLAN["fuses"])), ("make_dmg", make_dmg),
                             ("chromium_of", lambda s, v: {"chromium": "156", "node": "24"}),
@@ -638,6 +645,7 @@ class DeveloperID(unittest.TestCase):
         with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
             sheet = json.load(f)
         self.assertEqual((sheet["sign"], sheet["team"], sheet["electron"]), ("developer-id", TEAM, "45.6.0"))
+        self.assertEqual({s for _, s in self.signs}, {"developer-id"})
         for plat in ("mac-arm64", "mac-x64"):
             part = sheet["builds"][plat]
             self.assertEqual(set(part["notarized"]), {"app", "app-lean", "app-seeded", "dmg"})
@@ -838,6 +846,8 @@ class DeveloperID(unittest.TestCase):
         self.assertFalse([c for c in calls if c[0] in ("security", "xcrun")])
         with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
             self.assertEqual(json.load(f)["sign"], "adhoc")
+        # its fuses are an ad hoc build's (no cookie key in the Keychain: build/fuses.mjs), planned and flipped so
+        self.assertEqual(self.signs, [("plan", "adhoc"), ("assemble", "adhoc")])
 
 
 def real_cache():

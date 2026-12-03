@@ -713,14 +713,17 @@ def node_json(staged, *args, timeout=600):
         raise Refused(f"package.mjs {args[0]}: no answer ({(err or out).strip()[-500:]})") from None
 
 
-def plan(staged, flavor, mode):
-    """What this build must carry (build/package.mjs plan): fuses, entitlements per program, name, scheme, macOS."""
-    return node_json(staged, "plan", f"{flavor}:{mode}")
+def plan(staged, flavor, mode, sign="developer-id"):
+    """What this build must carry (build/package.mjs plan): fuses, entitlements per program, name, scheme, macOS.
+    sign: how it is signed — an ad hoc build keeps its cookies without the Keychain (build/fuses.mjs)."""
+    return node_json(staged, "plan", f"{flavor}:{mode}:{sign}")
 
 
-def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, os_name="darwin", check=False):
+def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, os_name="darwin", check=False,
+             sign="developer-id"):
     """Hub.app (unsigned, fuses flipped) by package.mjs, with install/install.sh (script: its bytes, install_script)
-    among its resources; its path. os_name linux: the same app for Linux, only for the e2e of a packaged app."""
+    among its resources; its path. os_name linux: the same app for Linux, only for the e2e of a packaged app. sign: how
+    desktop.py will sign it (the fuses differ)."""
     microphone = texts()["en"][MIC]
     extra = os.path.join(os.path.dirname(staged), f"extra-{os_name}-{arch}")
     shutil.rmtree(extra, ignore_errors=True)
@@ -729,7 +732,7 @@ def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, scrip
         f.write(script if script is not None else install_script(flavor)[0])
     job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version, "platform": os_name,
            "bundleId": bundle_of(flavor, check), "extra": [os.path.join(extra, "install")],
-           "flavor": flavor, "mode": mode, "zipDir": zip_dir, "icon": icon, "microphone": microphone}
+           "flavor": flavor, "mode": mode, "sign": sign, "zipDir": zip_dir, "icon": icon, "microphone": microphone}
     path = os.path.join(os.path.dirname(staged), f"job-{os_name}-{arch}.json")
     with open(path, "w") as f:
         json.dump(job, f)
@@ -1111,7 +1114,7 @@ def build_one(a, arch, staged, want, s, keychain, work):
         if not os.path.exists(icon):
             macapp._deploy_app().make_icon(os.path.join(REPO, "modules", "web", "favicon.svg"), icon)
     check = bool(a.only_hub)
-    app = assemble(staged, out, arch, a.version, a.flavor, a.mode, zip_dir, icon, a.script, check=check)
+    app = assemble(staged, out, arch, a.version, a.flavor, a.mode, zip_dir, icon, a.script, check=check, sign=a.sign)
     bad = check_bundle(app, want, a.flavor, a.version, a.bound, check=check)
     got = fuses_of(staged, app)
     bad += check_fuses(got, want["fuses"])
@@ -1210,7 +1213,7 @@ def build(a):
         staged = stage(work, a.version, mode=a.mode, only=a.only_hub)
         source_into(staged, url, key, a.pages, a.sign)
         report_into(staged, a)
-        want = plan(staged, a.flavor, a.mode)
+        want = plan(staged, a.flavor, a.mode, a.sign)
         version, _ = electron_of(staged)
         if s:
             keychain = Keychain(s, work)
@@ -1251,7 +1254,7 @@ def check(a):
     work = tempfile.mkdtemp(prefix="hub-desktop-check-")
     try:
         staged = stage(work, a.version)
-        want = plan(staged, a.flavor, a.mode)
+        want = plan(staged, a.flavor, a.mode, a.sign)
         bad = check_bundle(app, want, a.flavor, a.version, a.sign == "developer-id") + \
             check_fuses(fuses_of(staged, app), want["fuses"])
         if sys.platform == "darwin":

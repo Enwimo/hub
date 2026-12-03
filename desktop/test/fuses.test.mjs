@@ -25,6 +25,16 @@ test("the open build has no cookie encryption; only the e2e build keeps the insp
   assert.deepEqual(Object.keys(a).filter((k) => a[k] !== b[k]), ["EnableNodeCliInspectArguments"]);
 });
 
+test("only a Developer ID build keeps its cookies' key in the Keychain: an ad hoc one would ask after every rebuild", () => {
+  assert.equal(fuses({ sign: "developer-id" }).EnableCookieEncryption, true);
+  assert.equal(fuses({ flavor: "team", sign: "adhoc" }).EnableCookieEncryption, false);
+  assert.equal(fuses({ flavor: "team", mode: "e2e", sign: "adhoc" }).EnableCookieEncryption, false);
+  // and that fuse alone
+  const a = fuses({ sign: "developer-id" });
+  const b = fuses({ sign: "adhoc" });
+  assert.deepEqual(Object.keys(a).filter((k) => a[k] !== b[k]), ["EnableCookieEncryption"]);
+});
+
 test("two entitlements, each with its reason", () => {
   assert.deepEqual(Object.keys(ENTITLEMENTS).sort(), ["com.apple.security.cs.allow-jit", "com.apple.security.device.audio-input"]);
   for (const why of Object.values(ENTITLEMENTS)) assert.ok(why.length > 10);
