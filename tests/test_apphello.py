@@ -249,8 +249,8 @@ class OpenTheApp(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, code, "", "")
         return run
 
-    def opened(self, run=None, name=None, system="Darwin", wait=10):
-        return desktop.open_app(self.state, name, run=run or self.runner(), system=system, wait=wait, step=0.01)
+    def opened(self, run=None, name=None, os_name="mac", wait=10):
+        return desktop.open_app(self.state, name, run=run or self.runner(), os_name=os_name, wait=wait, step=0.01)
 
     def test_no_app_no_open(self):
         self.assertIsNone(self.opened())   # no desktop.json
@@ -263,7 +263,8 @@ class OpenTheApp(unittest.TestCase):
 
     def test_only_on_a_mac(self):
         self.link({"bundle_id": "com.example.hub", "path": self.app})
-        self.assertIsNone(self.opened(system="Linux"))
+        self.assertIsNone(self.opened(os_name="linux"))
+        self.assertIsNone(self.opened(os_name="windows"))
         self.assertEqual(self.calls, [])
 
     def test_the_app_acknowledges_its_window(self):

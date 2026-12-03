@@ -6,10 +6,11 @@ did not answer, not a Mac — False, and `hub open` opens the browser, as before
 The link only navigates (the app drops what it does not know): a site can open agentshub:// too."""
 import json
 import os
-import platform
 import secrets
 import subprocess
 import time
+
+import platforms
 
 LINK = "desktop.json"
 ACK = "desktop-open.ack"
@@ -41,11 +42,11 @@ def _acked(state_dir, nonce):
 OPENED, SILENT, FAILED = "opened", "silent", "failed"
 
 
-def open_app(state_dir, name=None, run=subprocess.run, system=None, wait=WAIT, step=STEP):
+def open_app(state_dir, name=None, run=subprocess.run, os_name=None, wait=WAIT, step=STEP):
     """Open the app's window of this hub (name: its instance name, None — the main hub), all within wait s. ->
     OPENED — the app acknowledged it; SILENT — it started but did not acknowledge in time; FAILED — `open` could not
     start it; None — no app here (or not a Mac). Anything but OPENED: the browser then."""
-    if (system or platform.system()) != "Darwin":
+    if (os_name or platforms.current.APP_OS) != "mac":
         return None
     path = app_path(state_dir)
     if not path:
