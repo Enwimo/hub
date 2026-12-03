@@ -4,7 +4,8 @@ course for the app (HUB_INSTALL_PROGRESS), then the hub's state folder with the 
 (STUB_TOKEN), and records what it got (STUB_OUT). Its switches, files the e2e makes: STUB_HOLD — it waits while that file
 is there (the screen can be looked at); STUB_FAIL_ONCE — it fails once, with words, and removes the file.
 
-    python3 installstand.py     prints {"url", "key"} on one line, serves until its stdin closes
+    python3 installstand.py     prints {"url", "key", "seeds"} on one line, serves until its stdin closes
+                                (seeds: a folder of an app's Resources/seed for every build, <seeds>/<build>)
 
 Nothing of it reaches a live hub: the e2e runs the app with a temporary HOME, and the delivery server keeps its data in a
 temporary folder of its own."""
@@ -34,7 +35,8 @@ def say(**o):
             f.write(json.dumps(o) + "\n")
 argv = sys.argv[1:]
 with open(os.environ["STUB_OUT"], "a") as f:
-    f.write(json.dumps({"argv": argv, "app": os.environ.get("HUB_INSTALL_APP"), "state": os.environ.get("HUB_STATE_DIR")}) + "\n")
+    f.write(json.dumps({"argv": argv, "app": os.environ.get("HUB_INSTALL_APP"), "state": os.environ.get("HUB_STATE_DIR"),
+                        "seed": os.environ.get("HUB_INSTALL_SEED")}) + "\n")
 say(step="code")
 hold = os.environ.get("STUB_HOLD")
 end = time.time() + 60
@@ -112,14 +114,23 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}"
     doc = {"channels": {}, "runtime": {"current": 1, "shells": {}}}
+    seeds = os.path.join(data, "seeds")   # an app's Resources/seed for every build: install.json and the archive
     for build in BUILDS:
         arc = archive(f"agents-hub-v9.9.9-{build}")
         name = f"agents-hub-v9.9.9-{build}.tar.gz"
         st = call(url, "PUT", f"/v1/app/{name}?offset=0&size={len(arc)}&sha256={sha(arc)}", arc)[0]
         assert st in (200, 201), st
         doc["runtime"]["shells"][build] = {"url": f"/v1/app/{name}", "sha256": sha(arc), "size": len(arc), "runtime": 1}
+        seed = os.path.join(seeds, build)
+        os.makedirs(seed)
+        with open(os.path.join(seed, name), "wb") as f:
+            f.write(arc)
+        with open(os.path.join(seed, "install.json"), "w") as f:
+            json.dump({"platform": build, "flavor": "team", **doc["runtime"]["shells"][build], "name": name}, f)
+        with open(os.path.join(seed, "seed.json"), "w") as f:
+            json.dump({"v": 1, "platform": build, "flavor": "team"}, f)
     assert call(url, "PUT", "/v1/releases.json", json.dumps(doc).encode(), {"If-None-Match": "*"})[0] == 200
-    print(json.dumps({"url": url, "key": READ}), flush=True)
+    print(json.dumps({"url": url, "key": READ, "seeds": seeds}), flush=True)
     try:
         sys.stdin.read()   # until the e2e closes it
     finally:

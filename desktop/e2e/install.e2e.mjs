@@ -146,9 +146,24 @@ test("no hub on the machine: the install screen runs the line's script, shows it
   assert.ok(await until(async () => !app.windows().some((w) => w.url().startsWith("hubapp://setup"))), "the install screen stays");
   const [run] = runs(hub);
   assert.ok(run.argv.includes("--no-open") && run.argv.includes("--yes"), run.argv.join(" "));
+  assert.ok(!run.seed, run.seed);   // an app with no copy of its release: the delivery server's (install.sh passes "")
   // a checkout names its own folder, a built app its own: no bundle (not a Mac), nothing linked
   assert.equal(run.app, PACKAGED ? path.dirname(PACKAGED) : ROOT);
   assert.equal(fs.existsSync(path.join(hub.state, "desktop.json")), false);
+});
+
+test("the self-contained app installs a new hub from its own copy, with no delivery server at all", { skip: checkoutOnly("HUB_DESKTOP_SEED") || needsStand() }, async () => {
+  hub = await mainHub();
+  await hub.start(hub.ports, { bare: true });
+  // the build of this machine as install.sh picks it (uname): its seed, as Resources/seed of an app built for it
+  const build = `${process.platform === "darwin" ? "mac" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
+  const seed = path.join(stand.seeds, build);
+  app = await launch(hub, { ...ports(hub), HUB_DESKTOP_SEED: seed, HUB_DELIVER_URL: "http://127.0.0.1:1" });
+  const page = await windowAt(hub.webUrl);
+  await page.waitForSelector("#h");
+  const [run] = runs(hub);
+  assert.equal(run.seed, seed);   // setup.py takes Claude Code and Chrome there
+  assert.ok(fs.existsSync(path.join(seed, `agents-hub-v9.9.9-${build}.tar.gz`)), "the app's copy is gone");
 });
 
 test("the install stops: its words, its log, and Try again runs it once more", { skip: needsStand() }, async () => {
