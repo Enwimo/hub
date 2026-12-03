@@ -32,8 +32,11 @@ const DENIED_MAX = 50;
 // start); the app's e2e asks for less (HUB_DESKTOP_STUCK_MS), a built app never
 const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0 ? Number(process.env.HUB_DESKTOP_STUCK_MS) : 120000;
 
-// the e2e's ports of the main hub (hubs.mjs mainPorts) are never a built app's
-if (app.isPackaged) for (const k of ["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"]) delete process.env[k];
+// the e2e's steering (the main hub's ports of hubs.mjs mainPorts, the Mac's platform file) is taken by a checkout and
+// by a built app of the e2e mode (tools/package/desktop.py writes it; never published) — never by a release: without
+// its ports the e2e of a built app would ask the machine's own hub
+const E2E_KNOBS = !app.isPackaged || platforms.buildMode(ROOT) === "e2e";
+if (!E2E_KNOBS) for (const k of ["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"]) delete process.env[k];
 
 // a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
 if (process.env.HUB_DESKTOP_USER_DATA) {
@@ -97,8 +100,7 @@ const windows = {
 };
 
 // what is of one OS only (spec §14): darwin.mjs has the Mac's menus, Dock, menu bar icon; the others are empty for now
-const platform = { darwin, win32, linux }[platforms.choose(process.platform, process.env,
-  app.isPackaged && platforms.buildMode(ROOT) !== "e2e")];
+const platform = { darwin, win32, linux }[platforms.choose(process.platform, process.env, !E2E_KNOBS)];
 let native = null;       // the running platform file (platform.install), or null
 let appSettings = null;  // the app's own settings in effect (appsettings.mjs)
 let appui = null;        // the settings window and the find bar (appui.mjs)

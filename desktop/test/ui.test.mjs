@@ -111,9 +111,11 @@ test("the build's mode, as the build wrote it: only an e2e build lets its e2e as
   assert.equal(platforms.buildMode("/x", read({ hubBuild: { mode: "debug" } })), null);
   assert.equal(platforms.buildMode("/x", read({ name: "hub-desktop" })), null);     // a checkout
   assert.equal(platforms.buildMode("/x", () => { throw new Error("no file"); }), null);
-  // main.mjs: a built app takes the e2e's platform only when its build is an e2e one
+  // main.mjs: a built app takes the e2e's platform and its hub's ports only when its build is an e2e one
   const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
-  assert.match(main, /platforms\.choose\(process\.platform, process\.env,\s*app\.isPackaged && platforms\.buildMode\(ROOT\) !== "e2e"\)/);
+  assert.match(main, /const E2E_KNOBS = !app\.isPackaged \|\| platforms\.buildMode\(ROOT\) === "e2e";/);
+  assert.match(main, /if \(!E2E_KNOBS\) for \(const k of \["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"\]\) delete process\.env\[k\];/);
+  assert.match(main, /platforms\.choose\(process\.platform, process\.env, !E2E_KNOBS\)/);
 });
 
 test("policy.ownPageOk: the hub's own page in the browser, and only that", () => {
