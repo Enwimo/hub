@@ -956,19 +956,30 @@ shell_ok() {   # an environment folder this script finished: its mark, its platf
   esac
 }
 
+of_seed() {   # of_seed <environment>: without --seed any; with it only the one unpacked from the app's own archive - an
+  # earlier app's environment of the same runtime carries that app's installer and code, not this one's
+  [ -z "$SEED" ] || grep -q "\"sha256\": *\"$SHELL_SHA\"" "$1/.agents-hub-shell.json" 2>/dev/null
+}
+
 pick_env() {   # ENV: the environment of this release's runtime the hub runs on, or the default folder; a broken one is
   # left as it is (a running hub holds it) and a new one goes next to it - the pointer moves, the old one is removed later
-  local base="$ROOT/shells/$SHELL_RUNTIME-$HUB_INSTALL_FLAVOR" shells cur n
+  local base="$ROOT/shells/$SHELL_RUNTIME-$HUB_INSTALL_FLAVOR" shells cur n d
   shells=$(cd "$ROOT/shells" && pwd -P) || shells=
   cur=$(cd "$1/app" 2>/dev/null && pwd -P) || cur=
   [ -n "$shells" ] && [ "${cur%/*}" = "$shells" ] || cur=
   case ${cur##*/} in
     "$SHELL_RUNTIME-$HUB_INSTALL_FLAVOR"-[0-9]*)
       ENV="$ROOT/shells/${cur##*/}"
-      shell_ok "$ENV" && return 0 ;;
+      of_seed "$ENV" && shell_ok "$ENV" && return 0 ;;
   esac
   ENV=$base
-  shell_ok "$ENV" && return 0
+  of_seed "$ENV" && shell_ok "$ENV" && return 0
+  if [ -n "$SEED" ]; then   # the app's archive unpacked next to another one by a run before (an install tried again)
+    for d in "$base"-[0-9]*; do
+      case $d in *.part) continue ;; esac
+      [ -d "$d" ] && of_seed "$d" && shell_ok "$d" && { ENV=$d; return 0; }
+    done
+  fi
   if [ -e "$base" ] || [ -L "$base" ]; then
     n=$(date +%s)
     while [ -e "$base-$n" ] || [ -e "$base-$n.part" ]; do n=$((n + 1)); done

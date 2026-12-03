@@ -1009,6 +1009,31 @@ class FromApp(Stand):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("from the app's seed", r.stderr)
 
+    def test_a_newer_app_installs_from_its_own_seed_not_an_earlier_apps_environment(self):
+        # an earlier app (or the line) left an environment of the same runtime: it carries that app's installer and code,
+        # so the newer app's archive goes next to it; tried again, the run takes the one it unpacked
+        folder = self.seed()
+        self.assertEqual(self.from_app("--from-app", self.app, "--seed", folder).returncode, 0)
+        old = os.path.join(self.root, "shells", "1-team")
+        self.arc = archive(extra=[("NEWER", b"the newer app's")])
+        platforms.current.rmtree(folder)
+        folder = self.seed()
+        r = self.from_app("--from-app", self.app, "--seed", folder)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        env = self.got()["argv"][self.got()["argv"].index("--env") + 1]
+        self.assertNotEqual(env, old)
+        self.assertTrue(os.path.isfile(os.path.join(env, "NEWER")))
+        with open(os.path.join(env, ".agents-hub-shell.json")) as f:
+            self.assertEqual(json.load(f)["sha256"], sha(self.arc))
+        self.assertFalse(os.path.isfile(os.path.join(old, "NEWER")))   # the earlier one stays as it was
+        r = self.from_app("--from-app", self.app, "--seed", folder)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.got()["argv"][self.got()["argv"].index("--env") + 1], env)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.root, "shells"))), sorted({"1-team", os.path.basename(env)}))
+        r = self.install()   # the line itself (no seed): whichever environment of the runtime is whole, as ever
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.got()["argv"][self.got()["argv"].index("--env") + 1], old)
+
     def test_a_damaged_seed_or_one_of_another_computer_is_refused_in_words(self):
         for kw, words in (({"data": self.arc + b"x"}, "does not match its sha256"),
                           ({"data": b""}, "does not match its sha256"),
