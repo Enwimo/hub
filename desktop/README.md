@@ -35,6 +35,9 @@ What decides is in plain modules with their own tests (`menus`, `contextmenu`, `
   fd 3: the steps, the bar with the megabytes and the time left; a failure in words with "Try again" and the install
   log. Nothing is asked. Done — the hub's window takes its place; the rest (Claude Code, Chrome, the sign-in) is on the
   page's own setup bar. Started at login it installs nothing; right after the last hub was removed it waits for a press.
+- **A check build** (`desktop.py --only-hub <name>`, tried on a person's own Mac) sees only its hubs and installs only
+  its own one instance on the same screen (`install.sh … --instance <name>`): never a main hub, never another hub's
+  folder or command.
 - **The main hub's folder without its service:** its window offers Repair (the same install for that folder). **A
   service that has not brought the hub up for two minutes:** its log and Start the hub (`hub on`).
 - **The link with the service:** a hub that proves itself gets `<state>/desktop.json` `{"bundle_id","path"}` (0600),

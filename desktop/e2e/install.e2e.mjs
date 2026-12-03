@@ -166,6 +166,24 @@ test("the self-contained app installs a new hub from its own copy, with no deliv
   assert.ok(fs.existsSync(path.join(seed, `agents-hub-v9.9.9-${build}.tar.gz`)), "the app's copy is gone");
 });
 
+test("a check build made for its own instance installs that instance on the same screen, never a main hub", { skip: checkoutOnly("HUB_DESKTOP_ONLY") || needsStand() }, async () => {
+  hub = new FakeHub();   // the instance "maps": its ports answer, its folder, token and registry file come with the install
+  hub.ports = { web: await freePort(), files: await freePort() };
+  await hub.start(hub.ports, { bare: true });
+  const main = await mainHub();   // a main hub's ports the check build must never ask
+  await main.start(main.ports, { bare: true });
+  app = await launch(hub, { ...ports(main), HUB_DESKTOP_ONLY: "maps", STUB_PORTS: `${hub.ports.web},${hub.ports.files}` });
+  await windowAt("hubapp://setup/");
+  const page = await windowAt(hub.webUrl);
+  await page.waitForSelector("#h");
+  const [run, ...more] = runs(hub);
+  assert.equal(more.length, 0);
+  assert.equal(run.argv[run.argv.indexOf("--instance") + 1], "maps", run.argv.join(" "));
+  assert.equal(fs.existsSync(path.join(hub.home, ".hub-core")), false);   // no main hub was put in place
+  assert.deepEqual(main.requests, []);
+  main.close();
+});
+
 test("the install stops: its words, its log, and Try again runs it once more", { skip: needsStand() }, async () => {
   hub = await mainHub();
   await hub.start(hub.ports, { bare: true });

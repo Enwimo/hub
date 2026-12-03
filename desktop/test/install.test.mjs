@@ -21,6 +21,13 @@ test("the app's own release goes to a new hub's install only, and only when it i
   assert.equal(install.seedPath({ packaged: false, env: { HUB_DESKTOP_SEED: "/t/seed" }, exists: all }), "/t/seed");
 });
 
+test("the script's words after --from-app: the app's copy, and a check build's own instance — never a main hub of its own", () => {
+  assert.deepEqual(install.argsFor({}), []);
+  assert.deepEqual(install.argsFor({ seed: "/A/seed" }), ["--seed", "/A/seed"]);
+  assert.deepEqual(install.argsFor({ seed: "/A/seed", instance: "hubapp" }), ["--seed", "/A/seed", "--instance", "hubapp"]);
+  assert.deepEqual(install.argsFor({ instance: "hubapp" }), ["--instance", "hubapp"]);
+});
+
 test("where the script is and which path the app names: never the development Electron", () => {
   assert.equal(install.installerPath({ packaged: true, resources: "/A/Hub.app/Contents/Resources", root: "/r", env: { HUB_DESKTOP_INSTALLER: "/x" } }),
     "/A/Hub.app/Contents/Resources/install/install.sh");   // a built app never takes it from the environment

@@ -38,8 +38,11 @@ const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0
 // by a built app of the e2e mode (tools/package/desktop.py writes it; never published) — never by a release: without
 // its ports the e2e of a built app would ask the machine's own hub
 const E2E_KNOBS = !app.isPackaged || platforms.buildMode(ROOT) === "e2e";
-// a check build (desktop.py --only-hub): the hubs it may see, by name; null — all of this machine's
-const ONLY = app.isPackaged ? platforms.buildOnly(ROOT) : null;
+// a check build (desktop.py --only-hub): the hubs it may see, by name; null — all of this machine's. A checkout takes
+// them from HUB_DESKTOP_ONLY (the e2e of a check build's first run), a built app only from its build
+const ONLY = app.isPackaged ? platforms.buildOnly(ROOT) : platforms.onlyOf(process.env.HUB_DESKTOP_ONLY || null);
+// the hub the setup screen installs when none of the app's hubs is there: the main one, or a check build's own instance
+const OWN = platforms.installs(ONLY, hubs.MAIN);
 // a check build is another app (its own identifier, tools/package/desktop.py): its data, log and single-instance lock
 // apart too — a person's own Hub on that machine keeps its windows, settings and lock, and nothing of it is trashed
 if (ONLY && !process.env.HUB_DESKTOP_USER_DATA) {
@@ -554,14 +557,15 @@ function linkApp(hub) {
     .then(({ code, stderr }) => log(`associate ${hub.name}: ${code} ${stderr.trim().split("\n").at(-1) || ""}`));
 }
 
-// the install of the main hub on the setup screen: the line's install.sh of this release (install.mjs). mode "install"
-// (no hub here), "repair" (its folder without its service), "idle" (a hub was just removed: installing again waits for
-// a press)
+// the install of the app's hub on the setup screen (the main one; a check build's own instance): the line's install.sh
+// of this release (install.mjs). mode "install" (no hub here), "repair" (the main hub's folder without its service),
+// "idle" (a hub was just removed: installing again waits for a press)
 class Setup {
   constructor() {
     this.course = new install.Course();
     this.mode = "install";
     this.state = null;
+    this.name = null;   // the hub this run puts in place (start)
     this.running = null;
   }
 
@@ -583,6 +587,8 @@ class Setup {
     }
     this.mode = mode;
     this.state = state;
+    // a repair is the main hub's (its folder with no service); an install puts in place the app's own hub (OWN)
+    this.name = mode === "repair" ? hubs.MAIN : OWN;
     this.course.reset();
     appui.openSetup(this);
     const script = installer();
@@ -592,7 +598,7 @@ class Setup {
                                     env: E2E_KNOBS ? process.env : {} });
     log(`install (${mode}): ${script}${seed ? ` --seed ${seed}` : ""}`);
     this.running = install.run({
-      script, app: self, state, args: seed ? ["--seed", seed] : [],
+      script, app: self, state, args: install.argsFor({ seed, instance: this.name === hubs.MAIN ? null : this.name }),
       onLine: (o) => {
         this.course.feed(o);
         appui.pushSetup();
@@ -609,7 +615,7 @@ class Setup {
   // the hub is there: its window (hello, then the page) takes the place of the setup screen
   done() {
     forgotten.clear();   // a hub is installed again: none is passed over any more
-    const hub = hubFor(hubs.MAIN, { guess: true });
+    const hub = hubFor(this.name || hubs.MAIN, { guess: true });
     if (!hub) return;
     hub.located();
     hub.downSince = null;
@@ -740,7 +746,7 @@ function linkIn(argv) {
 function openAll({ quiet = false } = {}) {
   const found = present();
   if (!found.length) log("no hub on this machine");
-  if (!found.length && !mainAllowed()) {   // a check build installs no hub: its own is put in place by hand
+  if (!found.length && !OWN) {   // a check build for several instances installs none: they are put in place by hand
     if (!quiet && !checkNone) {   // one at a time: every Dock click and second launch comes here
       checkNone = dialog.showMessageBox({ type: "info", buttons: [tr("app.update.ok")], message: tr("app.check.none_title"),
         detail: tr("app.check.none", { names: ONLY.join(", ") }) }).finally(() => { checkNone = null; });

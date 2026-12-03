@@ -38,6 +38,12 @@ export function seedPath({ packaged, resources, mode = "install", env = process.
   return seed && exists(seed) ? seed : null;
 }
 
+// the words after `--from-app <app>`: the app's own copy (seedPath) and, for a check build's own hub, its instance —
+// install.sh puts that one in place (hub-<name>, ~/.hub-<name>, its own free ports), never the machine's main hub
+export function argsFor({ seed = null, instance = null } = {}) {
+  return [...(seed ? ["--seed", seed] : []), ...(instance ? ["--instance", instance] : [])];
+}
+
 // the app's own path for --from-app and desktop.json: a built Mac app's bundle (…/Hub.app); elsewhere its folder. A
 // checkout run (Electron's own app) names none — HUB_DESKTOP_APP_PATH, the e2e's stand-in bundle, aside: a hub must never
 // be linked to the development Electron

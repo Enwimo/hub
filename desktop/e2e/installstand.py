@@ -49,8 +49,16 @@ if once and os.path.exists(once):
     sys.exit(1)
 say(step="code", ok=True)
 say(step="service")
-state = os.environ.get("HUB_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".hub-core")
+inst = argv[argv.index("--instance") + 1] if "--instance" in argv else None
+home = os.path.expanduser("~")
+state = os.environ.get("HUB_STATE_DIR") or os.path.join(home, f".hub-{inst}" if inst else ".hub-core")
 os.makedirs(state, exist_ok=True)
+if inst:   # an instance is its registry file, with the ports the e2e's stand-in hub listens on (STUB_PORTS "web,files")
+    web, files = (int(p) for p in os.environ["STUB_PORTS"].split(","))
+    reg = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "agents-hub", "hubs")
+    os.makedirs(reg, exist_ok=True)
+    with open(os.path.join(reg, inst + ".json"), "w") as f:
+        json.dump({"name": inst, "state": state, "ports": {"web": web, "files": files}}, f)
 fd = os.open(os.path.join(state, "page-local"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
     json.dump({"token": os.environ["STUB_TOKEN"]}, f)

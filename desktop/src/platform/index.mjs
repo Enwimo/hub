@@ -11,11 +11,26 @@ export const NAMES = Object.freeze(["darwin", "win32", "linux"]);
 export function buildOnly(root, read = (f) => fs.readFileSync(f, "utf8")) {
   try {
     const only = JSON.parse(read(path.join(root, "package.json"))).hubBuild?.only;
-    return Array.isArray(only) && only.length && only.every((n) => typeof n === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(n))
-      ? only : null;
+    return Array.isArray(only) ? onlyOf(only) : null;   // the build writes a list, never words
   } catch {
     return null;
   }
+}
+
+// a list of hub names (an array, or the comma-separated words of a checkout's HUB_DESKTOP_ONLY) or null: any word that is
+// not a hub's name refuses the whole list
+export function onlyOf(only) {
+  const list = typeof only === "string" ? only.split(",").map((n) => n.trim()).filter(Boolean) : only;
+  return Array.isArray(list) && list.length && list.every((n) => typeof n === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(n))
+    ? list : null;
+}
+
+// the hub the app installs on a machine with none of its hubs: the main one; a check build made for one instance of its
+// own — that instance (install.sh --instance), so a check walks the real first run and never puts a main hub on a
+// person's machine; null — none (a check build for several instances: they are put in place by hand)
+export function installs(only, main = "main") {
+  if (!only || only.includes(main)) return main;
+  return only.length === 1 ? only[0] : null;
 }
 
 // a check build's own data folder (under the system's app data): one per set of hubs, so check builds for different

@@ -121,6 +121,21 @@ test("a check build's hubs, as the build wrote them; anything else — every hub
   assert.ok(main.indexOf("platforms.checkFolder(ONLY)") < main.indexOf("requestSingleInstanceLock"), "the folder before the lock");
 });
 
+test("the hub the setup screen installs: the main one; a check build's one instance — itself; several — none", () => {
+  assert.equal(platforms.installs(null), "main");
+  assert.equal(platforms.installs(["main"]), "main");
+  assert.equal(platforms.installs(["main", "hubapp"]), "main");
+  assert.equal(platforms.installs(["hubapp"]), "hubapp");   // a person's machine: its own instance, not a main hub
+  assert.equal(platforms.installs(["a", "b"]), null);
+  // a checkout's HUB_DESKTOP_ONLY: the same names as a build's, anything odd refuses the whole list
+  assert.deepEqual(platforms.onlyOf("hubapp"), ["hubapp"]);
+  assert.deepEqual(platforms.onlyOf(" a, b "), ["a", "b"]);
+  for (const bad of [null, "", ",", "Bad", "a,Bad", 5, []]) assert.equal(platforms.onlyOf(bad), null, String(bad));
+  const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
+  assert.match(main, /const OWN = platforms\.installs\(ONLY, hubs\.MAIN\);/);
+  assert.match(main, /if \(!found\.length && !OWN\) \{/);   // the "no hub for this build" sheet only with nothing to install
+});
+
 test("the build's mode, as the build wrote it: only an e2e build lets its e2e ask for the Mac's file", () => {
   const read = (doc) => () => JSON.stringify(doc);
   assert.equal(platforms.buildMode("/x", read({ hubBuild: { mode: "e2e" } })), "e2e");
