@@ -8,10 +8,12 @@ const STATES = {
   starting: { title: "app.status.starting", hint: "app.status.starting_hint", actions: [] },
   busy: { title: "app.status.busy", hint: "app.status.retrying", actions: [] },
   down: { title: "app.status.down", hint: "app.status.down_hint", actions: ["retry"] },
-  old: { title: "app.status.old", hint: "app.status.old_hint", actions: ["browser", "retry"] },
+  // no hello: an older hub — or any program on the port, nothing proves which. No "open in the browser" here: the
+  // browser would hand that program the hub's cookie (bound to 127.0.0.1, not to the port)
+  old: { title: "app.status.old", hint: "app.status.old_hint", actions: ["retry"] },
   foreign: { title: "app.status.foreign", hint: "app.status.foreign_hint", actions: ["retry"] },
 };
-const BUTTONS = { retry: "app.status.retry", browser: "app.status.open_browser" };
+const BUTTONS = { retry: "app.status.retry" };
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

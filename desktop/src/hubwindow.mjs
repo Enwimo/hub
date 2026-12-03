@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import * as policy from "./policy.mjs";
-import { REQUEST_NONCE_HEX, matches, nonce } from "./proof.mjs";
+import { REQUEST_NONCE_HEX, matches, message, nonce } from "./proof.mjs";
 import * as screens from "./screens.mjs";
 import * as winstate from "./winstate.mjs";
 
@@ -63,10 +63,11 @@ export function harden(ses, hub, { log = () => {}, onForeign = () => {}, version
     nonces.delete(details.id);
     const got = Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === "x-hub-proof")?.[1];
     const proof = Array.isArray(got) ? got[0] : got;
-    let ok = matches(hub.token.get(), n, proof);
+    const msg = message(n, details.url);   // the port this answer came from is in what the hub signed
+    let ok = matches(hub.token.get(), msg, proof);
     if (!ok) {
       hub.token.stamp = null;   // the hub restarted: its new token
-      ok = matches(hub.token.get(), n, proof);
+      ok = matches(hub.token.get(), msg, proof);
     }
     if (ok) return callback({});
     // no proof: nothing of this answer reaches the page. A 503 is the hub out of threads (its busy page is written
@@ -134,6 +135,8 @@ export function guard(contents, { hubOf, onAction, log = () => {}, open = (url) 
     log("webview refused");
     event.preventDefault();
   });
+  // a window any window of the hub opens (its main one or a child): an empty one is a trampoline
+  contents.on("did-create-window", (child, details) => adopt(child, details.url));
   const onNavigate = (event, url, mainFrame) => {
     if (TRAMPOLINES.has(contents)) {   // its first address goes to the browser, the window closes
       event.preventDefault();
@@ -196,7 +199,7 @@ const TRAMPOLINES = new WeakSet();
 
 // called on "did-create-window" of a hub's contents with the child and the url it was opened with
 export function adopt(child, url) {
-  if (policy.windowOpen(url, { web: "http://0.invalid" }) !== "trampoline") return;
+  if (!policy.isTrampoline(url)) return;
   TRAMPOLINES.add(child.webContents);
   // a page that never gives it an address: gone after a minute, as the page's own wait
   setTimeout(() => { if (!child.isDestroyed()) child.close(); }, 65000).unref?.();

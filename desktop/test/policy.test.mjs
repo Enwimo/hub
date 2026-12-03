@@ -47,7 +47,9 @@ test("a loopback request is the hub's or nothing: the cookies are bound to the h
   assert.equal(policy.request("http://127.0.0.1:8787/api/stream", HUB), "hub");
   assert.equal(policy.request("http://127.0.0.1:8788/home/x/a.png", HUB), "hub");
   for (const u of ["http://127.0.0.1:9000/", "http://localhost:8787/", "http://[::1]:8787/", "http://127.0.0.2:8787/",
-    "http://0.0.0.0:8787/", "ws://127.0.0.1:9229/", "http://LOCALHOST:1/"]) {
+    "http://0.0.0.0:8787/", "ws://127.0.0.1:9229/", "http://LOCALHOST:1/", "http://localhost.:8787/",
+    "http://x.localhost:5432/", "http://[::ffff:127.0.0.1]:9222/json", "http://2130706433:9000/", "http://0x7f.1:9000/",
+    "http://[0:0:0:0:0:0:0:1]:8787/"]) {
     assert.equal(policy.request(u, HUB), "cancel", u);
   }
   assert.equal(policy.request("https://example.test/a.png", HUB), "pass");
@@ -95,9 +97,10 @@ test("a link of the app only navigates; anything odd in it is refused whole", ()
   }
 });
 
-test("the status screen's presses: two verbs, nothing else", () => {
+test("the status screen's presses: one verb, nothing else", () => {
   assert.equal(policy.action("hubapp://action/retry"), "retry");
-  assert.equal(policy.action("hubapp://action/browser"), "browser");
+  // "open in the browser" of an unproven port would hand its program the hub's cookie
+  assert.equal(policy.action("hubapp://action/browser"), null);
   assert.equal(policy.action("hubapp://action/quit"), null);
   assert.equal(policy.action("hubapp://status/?state=down"), null);
   assert.equal(policy.action("https://action/retry"), null);

@@ -9,12 +9,14 @@ import * as screens from "../src/screens.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-test("the status screen has no script, escapes what it shows and presses only the two actions", () => {
+test("the status screen has no script, escapes what it shows, and never sends an unproven port to the browser", () => {
   const html = screens.status("old", (k) => (k === "app.status.old" ? "<b>&</b>" : k), { lang: "en" });
   assert.doesNotMatch(html, /<script/i);
   assert.match(html, /&lt;b&gt;&amp;&lt;\/b&gt;/);
-  const links = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["hubapp://action/browser", "hubapp://action/retry"]);
+  for (const state of ["old", "foreign", "down", "busy", "starting"]) {
+    const links = [...screens.status(state, (k) => k).matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(links.every((l) => l === "hubapp://action/retry"), `${state}: ${links}`);
+  }
   assert.match(screens.CSP, /default-src 'none'/);
   assert.doesNotMatch(screens.CSP, /script-src/);
   assert.match(screens.status("down", (k) => k, { lang: "ar" }), /dir="rtl"/);

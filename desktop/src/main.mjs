@@ -1,6 +1,6 @@
 // The hub's desktop app (desktop/README.md): a window over each hub's own page on 127.0.0.1. The hub lives without it —
 // its service, sessions and Telegram run with every window closed or the app gone; the app only shows.
-import { app, BrowserWindow, nativeTheme, protocol, shell } from "electron";
+import { app, nativeTheme, protocol } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,12 @@ import * as hubwindow from "./hubwindow.mjs";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
 const RETRY_MS = 2000;
 const RETRY_MAX_MS = 15000;
+
+// a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
+if (process.env.HUB_DESKTOP_USER_DATA) {
+  app.setPath("userData", process.env.HUB_DESKTOP_USER_DATA);
+  app.setAppLogsPath(path.join(process.env.HUB_DESKTOP_USER_DATA, "logs"));
+}
 
 // every renderer in the OS sandbox, whatever a window asks (security checklist 4); before "ready"
 app.enableSandbox();
@@ -100,7 +106,7 @@ class Hub {
     }
     const win = hubwindow.create(this, ses, windows.read()[this.entry.name]);
     this.win = win;
-    win.webContents.on("did-create-window", (child, details) => hubwindow.adopt(child, details.url));
+    this.state = "starting";   // a new window knows nothing yet: a route asked now waits for hello (go)
     win.webContents.on("page-title-updated", () => win.setTitle(this.title()));
     win.on("close", (event) => {
       windows.save(this.entry.name, win);
@@ -108,9 +114,17 @@ class Hub {
       event.preventDefault();   // closing hides: the page stays alive behind it, the next open is at once
       win.hide();
     });
-    win.on("closed", () => { if (this.win === win) this.win = null; });
+    win.on("closed", () => {
+      if (this.win !== win) return;
+      this.win = null;
+      clearTimeout(this.timer);
+    });
     this.connect();
     return win;
+  }
+
+  alive() {
+    return !!this.win && !this.win.isDestroyed();
   }
 
   reveal() {
@@ -123,7 +137,9 @@ class Hub {
   // the hub's page when hello proves it is ours; the app's status screen otherwise, tried again after a pause
   async connect() {
     clearTimeout(this.timer);
+    if (!this.alive()) return;
     const got = await hello(this.entry, this.token);
+    if (!this.alive()) return;   // closed (or quitting) while hello was on its way
     if (got.state === "ok") {
       this.info = got.info;
       this.entry = { ...this.entry, files: hubs.filesFrom(got.info, this.entry.files) };
@@ -140,16 +156,17 @@ class Hub {
       this.win.loadURL(hubwindow.statusUrl(got.state)).catch((e) => log(`status ${this.entry.name}: ${e.message}`));
     }
     log(`hub ${this.entry.name}: ${got.state}`);
-    if (got.state === "old") return;   // waits for a press: "Try again" or "Open in the browser"
+    if (got.state === "old") return;   // waits for a press: "Try again"
     this.timer = setTimeout(() => this.connect(), this.wait);
     this.wait = Math.min(this.wait * 2, RETRY_MAX_MS);
   }
 
   // an answer of the hub's port failed its proof: the page goes, the status screen says so and we ask again
   foreign() {
-    if (this.state !== "ok") return;
+    if (this.state !== "ok" || !this.alive()) return;
     this.state = "foreign";
-    this.win?.loadURL(hubwindow.statusUrl("foreign")).catch(() => {});
+    this.win.loadURL(hubwindow.statusUrl("foreign")).catch(() => {});
+    clearTimeout(this.timer);
     this.timer = setTimeout(() => this.connect(), RETRY_MS);
   }
 
@@ -184,8 +201,11 @@ class Hub {
   }
 }
 
+// closing a window hides it where the app stays reachable without one: the Dock and the menu bar of a Mac. Elsewhere
+// (no tray yet) closing the last window quits, or the app would run on with nothing to bring it back
 function keepWarm() {
-  return process.env.HUB_DESKTOP_KEEP_WARM !== "0";
+  const set = process.env.HUB_DESKTOP_KEEP_WARM;
+  return set === "1" || (set !== "0" && process.platform === "darwin");
 }
 
 function hubOf(contents) {
@@ -195,7 +215,9 @@ function hubOf(contents) {
 
 function hubFor(name) {
   if (open.has(name)) return open.get(name);
-  const entry = hubs.all().find((e) => e.name === name);
+  // the main hub is always there to show: with nothing installed yet its window says the hub is not running, and opens
+  // its page once a hub comes up
+  const entry = hubs.all().find((e) => e.name === name) || (name === hubs.MAIN ? hubs.mainDefault() : null);
   if (!entry) return null;
   const hub = new Hub(entry);
   open.set(name, hub);
@@ -204,12 +226,9 @@ function hubFor(name) {
 
 function onAction(verb, contents) {
   const hub = hubOf(contents);
-  if (!hub) return;
-  if (verb === "retry") {
+  if (hub && verb === "retry") {
     hub.wait = RETRY_MS;
     hub.connect();
-  } else if (verb === "browser") {
-    shell.openExternal(`${hub.entry.web}/`);
   }
 }
 
@@ -232,18 +251,19 @@ function linkIn(argv) {
   return (argv || []).find((a) => typeof a === "string" && a.startsWith("agentshub:"));
 }
 
-// with no link: every hub of the machine gets its window; none at all — the main one's status screen
+// with no link: every hub of the machine gets its window; none at all — the main one's, which says so
 function openAll() {
   const found = hubs.all();
-  if (!found.length) {
-    log("no hub on this machine");
-    return;
-  }
-  for (const entry of found) {
-    const hub = hubFor(entry.name);
-    hub?.window();
-  }
+  if (!found.length) log("no hub on this machine");
+  for (const name of found.length ? found.map((e) => e.name) : [hubs.MAIN]) hubFor(name)?.window();
 }
+
+function showAll() {
+  if (open.size) for (const hub of open.values()) hub.reveal();
+  else openAll();
+}
+
+let coldLink = null;   // a link macOS handed over before "ready" (open-url): it decides what opens first
 
 function start() {
   app.on("web-contents-created", (event, contents) => {
@@ -251,18 +271,14 @@ function start() {
   });
   app.on("second-instance", (event, argv) => {
     const url = linkIn(argv);
-    if (url) link(url);
-    else for (const hub of open.values()) hub.reveal();
+    if (!(url && link(url))) showAll();
   });
   app.on("open-url", (event, url) => {   // macOS: agentshub:// links
     event.preventDefault();
     if (app.isReady()) link(url);
-    else app.whenReady().then(() => link(url));
+    else coldLink = url;
   });
-  app.on("activate", () => {
-    if (open.size) for (const hub of open.values()) hub.reveal();
-    else openAll();
-  });
+  app.on("activate", showAll);
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => {
     // the windows only hide; this comes with quitting, or with "keep warm" off: the app has nothing to show
@@ -271,7 +287,8 @@ function start() {
   app.whenReady().then(() => {
     nativeTheme.themeSource = "system";
     log(`start ${app.getVersion()} electron ${process.versions.electron}`);
-    const url = linkIn(process.argv);
+    const url = coldLink || linkIn(process.argv);
+    coldLink = null;
     if (!(url && link(url))) openAll();
   });
 }

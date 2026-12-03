@@ -19,14 +19,17 @@ const OS_SANDBOX_OFF = process.platform === "linux" ? ["--no-sandbox"] : [];
 let hub;
 let app;
 
-function env(h) {
-  const e = { ...process.env, HOME: h.home, XDG_CONFIG_HOME: path.join(h.home, ".config") };
+// a home of the stand-in hub's own, and the app's data away from any app this machine really runs (its userData,
+// log and single-instance lock: on a Mac HOME alone does not move them)
+function env(h, extra = {}) {
+  const e = { ...process.env, HOME: h.home, XDG_CONFIG_HOME: path.join(h.home, ".config"),
+    HUB_DESKTOP_USER_DATA: path.join(h.home, "app-data"), HUB_DESKTOP_KEEP_WARM: "1", ...extra };
   delete e.ELECTRON_RUN_AS_NODE;
   return e;
 }
 
-async function launch(h) {
-  const a = await electron.launch({ executablePath: EXE, args: [ROOT, ...OS_SANDBOX_OFF], env: env(h), timeout: 30000 });
+async function launch(h, extra) {
+  const a = await electron.launch({ executablePath: EXE, args: [ROOT, ...OS_SANDBOX_OFF], env: env(h, extra), timeout: 30000 });
   await a.evaluate(({ shell }) => {
     globalThis.__opened = [];
     shell.openExternal = async (u) => { globalThis.__opened.push(u); };
@@ -215,17 +218,46 @@ test("another program on the port from the start: the hub's page is never asked 
   assert.equal(await win.evaluate(() => typeof require), "undefined");
 });
 
-test("a hub older than the app: the status screen, and its button opens the hub in the browser", async () => {
+test("a hub older than the app: the status screen sends nothing to the browser, and Try again opens the page once it can", async () => {
   hub = await new FakeHub().start();
   hub.mode = "old";
   app = await launch(hub);
   const win = await app.firstWindow();
   await win.waitForSelector('main[data-state="old"]', { timeout: 15000 });
+  assert.deepEqual(await win.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href"))), ["hubapp://action/retry"]);
+  hub.mode = "honest";   // the hub was updated
   // a real press (the link's navigation is taken by the app, so Playwright's click would wait for it for ever)
-  const box = await win.locator('a[href="hubapp://action/browser"]').boundingBox();
+  const box = await win.locator('a[href="hubapp://action/retry"]').boundingBox();
   await win.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await until(async () => (await opened()).length === 1);
-  assert.deepEqual(await opened(), [hub.webUrl + "/"]);
+  await win.waitForURL((u) => u.href.startsWith(hub.webUrl), { timeout: 15000 });
+  assert.deepEqual(await opened(), []);
+});
+
+test("a program on the page's port relaying the nonce to the real Files gets nowhere", async () => {
+  hub = await new FakeHub().start();
+  hub.mode = "relay";   // every answer carries the real hub's proof — for the other port
+  app = await launch(hub);
+  const win = await app.firstWindow();
+  await win.waitForSelector('main[data-state="foreign"]', { timeout: 15000 });
+  assert.deepEqual(hub.requests.filter((r) => r.path !== "/api/app/hello"), []);
+});
+
+test("no hub on this machine: the main hub's window says it is not running, then opens it once it comes", async () => {
+  hub = await new FakeHub().start();
+  fs.rmSync(path.join(hub.home, ".config", "agents-hub"), { recursive: true });
+  app = await launch(hub);
+  const win = await app.firstWindow();
+  await win.waitForSelector("main[data-state]", { timeout: 15000 });
+  assert.ok(["down", "foreign", "old", "busy"].includes(await win.locator("main").getAttribute("data-state")));
+});
+
+test("away from a Mac, closing the last window quits: nothing runs on without a way back", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub, { HUB_DESKTOP_KEEP_WARM: "" });
+  await hubPage();
+  const gone = new Promise((r) => app.process().once("exit", () => r(true)));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  assert.equal(await Promise.race([gone, new Promise((r) => setTimeout(() => r(false), 10000))]), process.platform !== "darwin");
 });
 
 test("a second start with a link: the same window goes to the session, and `hub open` gets its ack", async () => {

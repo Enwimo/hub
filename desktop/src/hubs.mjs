@@ -94,6 +94,11 @@ export function instances({ env = process.env, home = os.homedir(), platform = p
   return out;
 }
 
+// the main hub where it would be installed: the window of a machine with no hub yet
+export function mainDefault({ home = os.homedir() } = {}) {
+  return entry(MAIN, path.join(home, ".hub-core"), { ...DEFAULT_PORTS }, null, null);
+}
+
 export function all(opts = {}) {
   const main = mainHub(opts);
   return [...(main ? [main] : []), ...instances(opts)];

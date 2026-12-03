@@ -18,11 +18,15 @@ export function parse(url) {
   }
 }
 
-// a loopback host by its name or any 127.x.x.x: every one of them is "this machine", where another process may listen
+// a loopback host by any of its spellings — localhost (with a trailing dot, or any *.localhost: Chromium sends those
+// to this machine), any 127.x.x.x (the parser has already turned 2130706433 or 0x7f.1 into it), ::1, an IPv4-mapped
+// 127.x — every one of them is "this machine", where another process may listen. A public name whose DNS answers
+// 127.0.0.1 is not seen here; the page's own policy keeps its requests to 'self'
 export function isLoopback(u) {
   if (!u) return false;
-  const host = u.hostname.toLowerCase();
-  return LOOPBACK_NAMES.has(host) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  return LOOPBACK_NAMES.has(host) || host.endsWith(".localhost") || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+    || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host) || /^\[::ffff:127\./.test(host);
 }
 
 // the hub's own origins: its page and its "Files"
@@ -65,8 +69,12 @@ export function navigation(url, entry, { mainFrame = true } = {}) {
 // window.open from a hub's page: "child" (another window of this hub, same settings), "trampoline" (an empty window
 // the page fills in later: "Sign in to Claude" opens it on the press and sets its address once the sign-in has one —
 // the first address it gets goes to the browser), "external", "deny"
+export function isTrampoline(url) {
+  return url === "" || url === "about:blank";
+}
+
 export function windowOpen(url, entry) {
-  if (url === "" || url === "about:blank") return "trampoline";
+  if (isTrampoline(url)) return "trampoline";
   const u = parse(url);
   if (!u) return "deny";
   if (isHub(u, entry)) return "child";
@@ -144,7 +152,7 @@ export function deepLink(url) {
 
 // the app's own screens: hubapp://status?… is shown in a hub's window when the hub cannot show its page; a press on it
 // is a navigation to hubapp://action/<verb>, carried out by the main process (no preload, no IPC in a hub's window)
-const ACTIONS = new Set(["retry", "browser"]);
+const ACTIONS = new Set(["retry"]);
 export function action(url) {
   const u = parse(url);
   if (!u || u.protocol !== "hubapp:" || u.host !== "action") return null;

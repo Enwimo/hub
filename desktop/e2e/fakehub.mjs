@@ -46,23 +46,28 @@ export class FakeHub {
     return this;
   }
 
-  proof(n) {
+  // the proof of a nonce on one of the hub's ports: the message is "<nonce>:<the port it listens on>". "relay" — a
+  // program on the page's port that hands the nonce on to the real "Files" and returns its proof
+  proof(n, part) {
     if (this.mode === "foreign") return "0".repeat(64);
-    return sign(this.token, n);
+    const other = part === "web" ? this.files : this.web;
+    const own = part === "web" ? this.web : this.files;
+    const port = this.mode === "relay" ? other.address().port : own.address().port;
+    return sign(this.token, `${n}:${port}`);
   }
 
   serve(part, req, res) {
     const url = new URL(req.url, "http://x");
     this.requests.push({ part, path: url.pathname, nonce: req.headers["x-hub-nonce"] || null });
     const n = req.headers["x-hub-nonce"];
-    if (typeof n === "string" && /^[0-9a-f]{32}$/.test(n) && this.mode !== "noproof") res.setHeader("X-Hub-Proof", this.proof(n));
+    if (typeof n === "string" && /^[0-9a-f]{32}$/.test(n) && this.mode !== "noproof") res.setHeader("X-Hub-Proof", this.proof(n, part));
     if (part === "web" && url.pathname === "/api/app/hello") {
       if (this.mode === "old") return this.end(res, 404, "text/plain", "no such page");
       const hn = url.searchParams.get("nonce") || "";
       if (!/^[0-9a-f]{64}$/.test(hn)) return this.end(res, 400, "application/json", "{}");
       return this.end(res, 200, "application/json", JSON.stringify({
         v: 1, hub: "maps", name: "Maps", version: "1.12.0", lang: "en", files: this.filesUrl,
-        desktop_min: null, desktop_ok: null, proof: this.proof(hn),
+        desktop_min: null, desktop_ok: null, proof: this.proof(hn, "web"),
       }));
     }
     if (url.pathname === "/file.txt") {

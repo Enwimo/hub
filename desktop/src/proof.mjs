@@ -14,13 +14,21 @@ export function nonce(hexLength) {
   return crypto.randomBytes(hexLength / 2).toString("hex");
 }
 
-export function sign(token, n) {
-  return crypto.createHmac("sha256", Buffer.from(token, "ascii")).update(Buffer.from(n, "ascii")).digest("hex");
+// what is signed: the nonce and the port the request went to. The page and "Files" sign with one token, so without
+// the port a program on one of the two ports could hand the nonce on to the other, real one and return its proof
+export function message(n, url) {
+  const u = new URL(url);
+  const port = u.port || (u.protocol === "https:" ? "443" : "80");
+  return `${n}:${port}`;
 }
 
-export function matches(token, n, proof) {
+export function sign(token, msg) {
+  return crypto.createHmac("sha256", Buffer.from(token, "ascii")).update(Buffer.from(msg, "ascii")).digest("hex");
+}
+
+export function matches(token, msg, proof) {
   if (!token || typeof proof !== "string" || !/^[0-9a-f]{64}$/.test(proof)) return false;
-  const want = Buffer.from(sign(token, n), "ascii");
+  const want = Buffer.from(sign(token, msg), "ascii");
   return crypto.timingSafeEqual(want, Buffer.from(proof, "ascii"));
 }
 
@@ -106,10 +114,11 @@ export async function hello(entry, token, { fetch = get } = {}) {
   if (!info || typeof info !== "object" || typeof info.v !== "number") return { state: "foreign" };
   let key = token.get();
   if (!key) return { state: "starting" };
-  if (!matches(key, n, info.proof)) {
+  const msg = message(n, entry.web);
+  if (!matches(key, msg, info.proof)) {
     token.stamp = null;   // the hub may have restarted a moment ago: read the file once more
     key = token.get();
-    if (!matches(key, n, info.proof)) return { state: "foreign" };
+    if (!matches(key, msg, info.proof)) return { state: "foreign" };
   }
   return { state: "ok", info };
 }

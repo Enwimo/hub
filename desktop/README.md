@@ -9,9 +9,11 @@ closed or the app gone. It is not a second server and holds no state of the hub.
 - **No bridge.** A hub's window has no Node, no preload and no IPC; the renderer is sandboxed with context isolation.
   A plugin of the page can do in the window exactly what it can do in a browser tab.
 - **Our hub, on every answer.** The app asks `GET /api/app/hello?nonce=…` and every request to the hub carries
-  `X-Hub-Nonce`; the hub answers with `HMAC-SHA256(<state>/page-local token, nonce)` (`hello.proof`, the `X-Hub-Proof`
-  header). An answer without the right proof is dropped and the window says another program answers on the port: a
-  process of another account that took the port cannot read the token.
+  `X-Hub-Nonce`; the hub answers with `HMAC-SHA256(<state>/page-local token, "<nonce>:<port>")` (`hello.proof`, the
+  `X-Hub-Proof` header), the port being the one the request went to — the page and "Files" share the token, so a proof
+  of one cannot pass for the other. An answer without the right proof is dropped and the window says another program
+  answers on the port: a process of another account that took the port cannot read the token. A hub with no hello
+  gets "update the hub", never "open in the browser": the browser would hand whatever listens there the hub's cookie.
 - **Loopback is the hub's or nothing.** Requests to any other port of `127.0.0.1`, `localhost` or `[::1]` are cancelled:
   the hub's cookies are bound to the host, not the port.
 - **Navigation.** The window stays on the hub's page and its "Files"; other `http`, `https` and `mailto` addresses go to
