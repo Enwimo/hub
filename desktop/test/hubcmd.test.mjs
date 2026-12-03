@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import * as hubcmd from "../src/hubcmd.mjs";
+
+test("the command of a hub: hub for the main one, hub-<name> for a further one, nothing for an odd name", () => {
+  assert.equal(hubcmd.commandName("main"), "hub");
+  assert.equal(hubcmd.commandName("maps"), "hub-maps");
+  assert.equal(hubcmd.commandName("a-1"), "hub-a-1");
+  for (const bad of ["", "x", "Maps", "../x", "a b", "a;b", "maps/../x", "-x", "a".repeat(17), null, undefined, 3]) assert.equal(hubcmd.commandName(bad), null, String(bad));
+});
+
+test("find: only the command in ~/.local/bin of the person, only when it is there", () => {
+  const there = new Set(["/home/x/.local/bin/hub", "/home/x/.local/bin/hub-maps"]);
+  const exists = (p) => there.has(p);
+  assert.equal(hubcmd.find("main", { home: "/home/x", exists }), "/home/x/.local/bin/hub");
+  assert.equal(hubcmd.find("maps", { home: "/home/x", exists }), "/home/x/.local/bin/hub-maps");
+  assert.equal(hubcmd.find("other", { home: "/home/x", exists }), null);
+  assert.equal(hubcmd.find("../etc", { home: "/home/x", exists: () => true }), null);
+});
+
+test("the environment: a bare PATH of a GUI app gets the command's folders, the main hub gets its state folder", () => {
+  const e = hubcmd.envFor({ name: "main", state: "/s/core" }, { home: "/home/x", env: { PATH: "/usr/bin:/bin", KEEP: "1" } });
+  assert.equal(e.PATH.split(":")[0], "/home/x/.local/bin");
+  assert.ok(e.PATH.endsWith("/usr/bin:/bin"));
+  assert.equal(e.HUB_STATE_DIR, "/s/core");
+  assert.equal(e.KEEP, "1");
+  // a further hub's wrapper names its own folder: nothing is added over it
+  assert.equal(hubcmd.envFor({ name: "maps", state: "/s/maps" }, { home: "/home/x", env: {} }).HUB_STATE_DIR, undefined);
+});
+
+test("run: a fixed list of words, no shell, the result with the end of the output", async () => {
+  const calls = [];
+  const execute = (bin, words, opts, cb) => {
+    calls.push({ bin, words, opts });
+    cb(null, "done\n", "");
+  };
+  const entry = { name: "maps", state: "/s/maps" };
+  const locate = () => "/home/x/.local/bin/hub-maps";
+  for (const verb of ["restart", "off", "on"]) {
+    const r = await hubcmd.run(verb, entry, { execute, locate, home: "/home/x", env: {} });
+    assert.deepEqual(r, { ok: true, code: 0, message: "done" });
+  }
+  assert.deepEqual(calls.map((c) => c.words), [["restart"], ["off"], ["on"]]);
+  assert.ok(calls.every((c) => c.bin === "/home/x/.local/bin/hub-maps" && c.opts.timeout > 0 && !("shell" in c.opts)));
+  // a verb not in the list never reaches a command
+  for (const verb of ["update", "uninstall", "restart; rm -rf ~", "", undefined, "__proto__", "constructor"]) {
+    const r = await hubcmd.run(verb, entry, { execute, locate });
+    assert.equal(r.ok, false, String(verb));
+  }
+  assert.equal(calls.length, 3);
+});
+
+test("run: a failing command says why, a missing one says it is missing", async () => {
+  const fail = (bin, words, opts, cb) => cb(Object.assign(new Error("x"), { code: 3 }), "", "no such hub: maps\n");
+  const r = await hubcmd.run("off", { name: "maps", state: "/s" }, { execute: fail, locate: () => "/b/hub-maps" });
+  assert.deepEqual(r, { ok: false, code: 3, message: "no such hub: maps" });
+  const gone = await hubcmd.run("restart", { name: "maps", state: "/s" }, { execute: () => assert.fail("must not run"), locate: () => null });
+  assert.equal(gone.ok, false);
+  assert.equal(gone.code, null);
+  assert.match(gone.message, /^no command hub-maps/);
+  const long = await hubcmd.run("on", { name: "main", state: "/s" }, { execute: (b, w, o, cb) => cb(new Error("e"), "", "x".repeat(5000)), locate: () => "/b/hub" });
+  assert.equal(long.message.length, 400);
+});

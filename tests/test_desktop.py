@@ -1,7 +1,8 @@
 """The desktop app (desktop/): its own checks in Node.
 
 - desktop/test/*.test.mjs — the main process's decisions without a window (what a window may load, open, be granted;
-  the proof of the hub; the hubs of the machine; where a window comes back; the status screen; the fuses). Need Node
+  the proof of the hub; the hubs of the machine; where a window comes back; the status screen; the fuses; the menus,
+  the "waiting" number, the shortcut, the app's settings, the Hub menu's commands, the screens' bridge). Need Node
   only: one test here per file.
 - desktop/e2e/*.e2e.mjs — the real Electron against a stand-in hub, driven by Playwright. Need desktop/node_modules
   (`npm run setup` in desktop/) and a display: Xvfb on Linux (xvfb-run), the screen on a Mac."""
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
 NODE = shutil.which("node")
 FILES = sorted((DESKTOP / "test").glob("*.test.mjs"))
-EXPECTED = ("fuses", "hubs", "policy", "proof", "screens")
+EXPECTED = ("fuses", "hubcmd", "hubs", "menus", "policy", "proof", "screens", "settings", "shortcut", "ui", "waiting")
 ELECTRON = DESKTOP / "node_modules" / "electron" / "dist" / (
     "Electron.app/Contents/MacOS/Electron" if sys.platform == "darwin" else "electron")
 XVFB = shutil.which("xvfb-run")
@@ -40,6 +41,14 @@ class Desktop(unittest.TestCase):
         """node --test desktop/e2e/app.e2e.mjs (Electron, Playwright, a stand-in hub)"""
         wrap = () if sys.platform == "darwin" else (XVFB, "-a")
         self.run_file(DESKTOP / "e2e" / "app.e2e.mjs", timeout=600, wrap=wrap)
+
+    @unittest.skipUnless(ELECTRON.exists(), "no Electron in desktop/node_modules (npm run setup in desktop/)")
+    @unittest.skipUnless(sys.platform == "darwin" or (XVFB and os.name == "posix"), "no display: xvfb-run is needed")
+    def test_e2e_native(self):
+        """node --test desktop/e2e/native.e2e.mjs: the Mac's menus, number, Dock, shortcut, settings, find bar, quit sheet
+        (the Mac's file runs on Linux too: HUB_DESKTOP_PLATFORM=darwin)"""
+        wrap = () if sys.platform == "darwin" else (XVFB, "-a")
+        self.run_file(DESKTOP / "e2e" / "native.e2e.mjs", timeout=600, wrap=wrap)
 
 
 def _check(path):

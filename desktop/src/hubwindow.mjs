@@ -123,7 +123,9 @@ export function create(hub, ses, saved) {
   });
   if (saved?.maximized) win.maximize();
   if (saved?.fullscreen) win.setFullScreen(true);
-  win.once("ready-to-show", () => hub.reveal());
+  win.once("ready-to-show", () => {
+    if (!hub.quiet) hub.reveal();   // a window the login started stays hidden: its page works, the menu bar icon is the door
+  });
   return win;
 }
 

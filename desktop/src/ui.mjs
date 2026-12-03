@@ -1,0 +1,93 @@
+// The app's own screens with a script — the settings and the find bar — as data: their HTML, the files they are made
+// of, the policy of their pages and the check of who may call the main process from them. No Electron here (appui.mjs
+// carries the screens out). Unlike a hub's window these two have a preload: a few narrow functions through
+// contextBridge, and the main process answers only the very contents it made, on the screen's own origin.
+//
+// The pages are served by protocol.handle("hubapp") of the app's own session: hubapp://settings/ and hubapp://find/.
+
+export const HOSTS = Object.freeze(["settings", "find"]);
+
+// scripts and styles only from the screen's own files, nothing inline, nothing to the network
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; " +
+  "form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+// the files of a screen, by path: [kind, file under src/ui/]; the HTML (path "/") is built, not read
+export const FILES = Object.freeze({
+  settings: { "/settings.js": ["js", "settings.js"], "/settings.css": ["css", "settings.css"] },
+  find: { "/find.js": ["js", "find.js"], "/find.css": ["css", "find.css"] },
+});
+export const TYPES = Object.freeze({ html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" });
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// the find bar's three icons, drawn (a font may lack the arrows): strokes in the text color, no style attribute
+const icon = (d) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON = { up: icon("M3.5 10.5 8 6l4.5 4.5"), down: icon("M3.5 5.5 8 10l4.5-4.5"), close: icon("M4 4l8 8M12 4l-8 8") };
+
+function head(title, lang, css) {
+  return `<!doctype html><html lang="${esc(lang)}" dir="${lang === "ar" ? "rtl" : "ltr"}"><head><meta charset="utf-8">
+<meta name="color-scheme" content="light dark"><title>${esc(title)}</title><link rel="stylesheet" href="${css}"></head>`;
+}
+
+// the settings of the app: the global shortcut, open at login, keep the hub ready
+export function settingsPage(tr, lang = "en") {
+  const sw = (id, label, hint) => `<div class="row"><div class="txt"><label for="${id}">${esc(label)}</label><p>${esc(hint)}</p></div>
+<input type="checkbox" role="switch" id="${id}"></div>`;
+  return `${head(tr("app.settings.title"), lang, "settings.css")}<body>
+<main>
+<div class="row"><div class="txt"><label id="sc-label">${esc(tr("app.settings.shortcut"))}</label><p>${esc(tr("app.settings.shortcut_hint"))}</p>
+<p id="sc-msg" class="bad" role="status" data-busy="${esc(tr("app.settings.busy"))}" data-invalid="${esc(tr("app.settings.invalid"))}"></p></div>
+<div class="ctl"><button type="button" id="sc" aria-labelledby="sc-label sc" data-recording="${esc(tr("app.settings.recording"))}" data-off="${esc(tr("app.settings.shortcut_off"))}"></button>
+<button type="button" id="sc-clear" class="quiet">${esc(tr("app.settings.clear"))}</button></div></div>
+${sw("login", tr("app.settings.login"), tr("app.settings.login_hint"))}
+${sw("warm", tr("app.settings.warm"), tr("app.settings.warm_hint"))}
+<p id="note" class="note" data-dev="${esc(tr("app.settings.login_dev"))}"></p>
+</main>
+<footer id="ver"></footer>
+<script src="settings.js"></script>
+</body></html>`;
+}
+
+// the find bar over a hub's window (⌘F)
+export function findPage(tr, lang = "en") {
+  return `${head(tr("app.find.title"), lang, "find.css")}<body>
+<div id="bar" role="search">
+<input type="search" id="q" placeholder="${esc(tr("app.find.placeholder"))}" aria-label="${esc(tr("app.find.placeholder"))}" autocomplete="off" spellcheck="false">
+<span id="count" role="status" data-none="${esc(tr("app.find.none"))}" data-of="${esc(tr("app.find.of"))}"></span>
+<button type="button" id="prev" aria-label="${esc(tr("app.find.prev"))}" title="${esc(tr("app.find.prev"))}">${ICON.up}</button>
+<button type="button" id="next" aria-label="${esc(tr("app.find.next"))}" title="${esc(tr("app.find.next"))}">${ICON.down}</button>
+<button type="button" id="done" aria-label="${esc(tr("app.find.close"))}" title="${esc(tr("app.find.close"))}">${ICON.close}</button>
+</div>
+<script src="find.js"></script>
+</body></html>`;
+}
+
+// who may call the main process from a screen: the one contents the app made for it (`mine`), the screen's top frame,
+// on its own host. A frame of another page — however it got into that contents — is refused
+export function senderOk(sender, host) {
+  const { url, isMainFrame, mine } = sender || {};
+  if (!mine || !isMainFrame || typeof url !== "string") return false;
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return u.protocol === "hubapp:" && u.host === host && !u.username && !u.password;
+}
+
+// the answer of the protocol handler for hubapp://<host>/<path>: what to serve, or null (404)
+export function route(url, pages) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "hubapp:" || !HOSTS.includes(u.host)) return null;
+  if (u.pathname === "/" || u.pathname === "") return pages[u.host] ? { kind: "html", html: pages[u.host]() } : null;
+  const file = FILES[u.host]?.[u.pathname];
+  return file ? { kind: file[0], file: file[1] } : null;
+}
