@@ -1,0 +1,274 @@
+// The install of a hub from the app (spec of the Mac app §6, §8): the line's own install.sh of this release
+// (Contents/Resources/install/ in a built app; deploy/oneline/install.sh in a checkout), run by the system's /bin/bash
+// with --from-app <the app's path>: it asks nothing, opens no browser and says its course as JSON lines on fd 3. A run
+// again of it is the repair (§6.1). The link of the app with a hub's service — <state>/desktop.json and
+// `install.sh --from-app --associate` — is here too. What decides is pure and tested without Electron; run() and
+// associate() only start the script.
+import { spawn as spawnChild } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const BASH = "/bin/bash";
+export const LINK = "desktop.json";
+// the steps the app's screen shows, in order: the machine and the release, the environment (its download and unpack),
+// the hub's code, its service, its first start. Claude Code, Chrome for the agents and the sign-in come after, on the
+// hub's own page (its setup bar), and are not repeated here
+export const STEPS = Object.freeze(["check", "env", "code", "service", "start"]);
+// what the steps after the environment take, roughly, for the time left: the code, the service and the first start
+const AFTER_ENV_S = 60;
+const STDERR_TAIL = 4000;
+const ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
+// where the script is: a built app's own copy; a checkout's, next to desktop/. HUB_DESKTOP_INSTALLER — the app's e2e
+// only, never a built app's
+export function installerPath({ packaged, resources, root, env = process.env }) {
+  if (!packaged && env.HUB_DESKTOP_INSTALLER) return env.HUB_DESKTOP_INSTALLER;
+  return packaged ? path.join(resources, "install", "install.sh") : path.join(root, "..", "deploy", "oneline", "install.sh");
+}
+
+// the app's own path for --from-app and desktop.json: a built Mac app's bundle (…/Hub.app); elsewhere its folder. A
+// checkout run (Electron's own app) names none — HUB_DESKTOP_APP_PATH, the e2e's stand-in bundle, aside: a hub must never
+// be linked to the development Electron
+export function appPath({ packaged, execPath, platform = process.platform, env = process.env }) {
+  if (!packaged) return env.HUB_DESKTOP_APP_PATH || null;
+  if (platform === "darwin") {
+    const m = /^(\/.+?\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath);
+    return m ? m[1] : null;
+  }
+  return path.dirname(execPath);
+}
+
+// the bundle's identifier from its Info.plist (the XML a build writes), or null
+export function bundleId(app, { read = (f) => fs.readFileSync(f, "utf8") } = {}) {
+  if (!app || !app.endsWith(".app")) return null;
+  let xml;
+  try {
+    xml = read(path.join(app, "Contents", "Info.plist"));
+  } catch {
+    return null;
+  }
+  const m = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]*)<\/string>/.exec(xml);
+  return m && ID.test(m[1]) ? m[1] : null;
+}
+
+// the environment of the script: a GUI app starts with a bare PATH; a hub's own folders never come from whoever started
+// the app; state — the hub's folder when it is not the default one (a repair or a link of that hub)
+export function envFor({ env = process.env, home = os.homedir(), state = null } = {}) {
+  const out = { ...env, PATH: ["/usr/bin", "/bin", "/usr/sbin", "/sbin", env.PATH || ""].filter(Boolean).join(":") };
+  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_CONFIG", "HUB_INSTALL", "HUB_SESSION", "HUB_INSTANCE"]) delete out[k];
+  if (state && path.resolve(state) !== path.join(home, ".hub-core")) out.HUB_STATE_DIR = state;
+  out.HUB_INSTALL_LOOK = "plain";
+  return out;
+}
+
+// one line of fd 3 → an object, or null for anything that is not one of ours
+export function parseLine(line) {
+  let o;
+  try {
+    o = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+  if (typeof o.fail === "string") return { fail: o.fail.slice(0, 2000), log: typeof o.log === "string" ? o.log : "" };
+  if (typeof o.say === "string") return { say: o.say.slice(0, 2000) };
+  if (!STEPS.includes(o.step)) return null;
+  const out = { step: o.step };
+  if (o.ok === true) out.ok = true;
+  for (const k of ["done", "total"]) if (Number.isSafeInteger(o[k]) && o[k] >= 0) out[k] = o[k];
+  return out;
+}
+
+// the course of one run, as the screen shows it: each step waits, runs, is done or failed; the bytes of the environment,
+// the speed and the time left; the failure in words with the install log
+export class Course {
+  constructor({ now = () => Date.now() } = {}) {
+    this.now = now;
+    this.reset();
+  }
+
+  reset() {
+    this.states = Object.fromEntries(STEPS.map((s) => [s, "wait"]));
+    this.bytes = { done: 0, total: 0 };
+    this.first = null;      // [time, bytes] of the first size of the download
+    this.speed = 0;         // bytes a second
+    this.said = "";
+    this.error = null;      // {words, log}
+    this.status = "running";   // running, done, failed
+  }
+
+  feed(o) {
+    if (!o) return;
+    if (o.fail !== undefined) {
+      this.error = { words: o.fail, log: o.log };
+      const now = STEPS.find((s) => this.states[s] === "now");
+      if (now) this.states[now] = "fail";
+      return;
+    }
+    if (o.say !== undefined) {
+      this.said = o.say;
+      return;
+    }
+    const i = STEPS.indexOf(o.step);
+    for (const s of STEPS.slice(0, i)) if (this.states[s] !== "done") this.states[s] = "done";   // a step said nothing of its end
+    this.states[o.step] = o.ok ? "done" : "now";
+    if (o.step === "env") {
+      if (o.total) this.bytes.total = o.total;
+      if (o.done !== undefined) {
+        const t = this.now();
+        if (!this.first) this.first = [t, o.done];
+        const [t0, b0] = this.first;
+        if (t - t0 >= 1000 && o.done > b0) this.speed = ((o.done - b0) * 1000) / (t - t0);
+        this.bytes.done = o.done;
+      }
+      if (o.ok) this.bytes.done = this.bytes.total;
+    }
+  }
+
+  // the end of the script: its exit code and the end of its stderr (the words of a setup.py older than the app)
+  end(code, stderr = "") {
+    if (code === 0) {
+      for (const s of STEPS) this.states[s] = "done";
+      this.status = "done";
+      return;
+    }
+    this.status = "failed";
+    if (!this.error) {
+      const last = String(stderr).trim().split("\n").filter(Boolean).at(-1) || "";
+      this.error = { words: last.replace(/^Hub by Icons8 install: /, "") || this.said || "", log: "" };
+    }
+    const now = STEPS.find((s) => this.states[s] === "now");
+    if (now) this.states[now] = "fail";
+  }
+
+  // seconds left, or null when it cannot be told: the download's rest at its speed and the steps after it
+  left() {
+    if (this.status !== "running") return null;
+    const envNow = this.states.env === "now";
+    if (envNow && this.speed > 0 && this.bytes.total) return Math.round((this.bytes.total - this.bytes.done) / this.speed + AFTER_ENV_S);
+    return null;
+  }
+
+  view() {
+    return {
+      status: this.status,
+      steps: STEPS.map((id) => ({ id, state: this.states[id] })),
+      bytes: { ...this.bytes },
+      speed: Math.round(this.speed),
+      left: this.left(),
+      error: this.error,
+    };
+  }
+}
+
+// the share of the whole install done, 0..1, for the bar: the environment is most of the time
+const WEIGHTS = { check: 0.03, env: 0.67, code: 0.1, service: 0.05, start: 0.15 };
+export function share(view) {
+  let sum = 0;
+  for (const { id, state } of view.steps) {
+    if (state === "done") sum += WEIGHTS[id];
+    else if (state === "now" && id === "env" && view.bytes.total) sum += WEIGHTS.env * Math.min(1, view.bytes.done / view.bytes.total);
+  }
+  return Math.min(1, sum);
+}
+
+const MB = 1000000;
+// the keys spelled out: the catalogs' check finds every text the app asks for by its full key
+const STEP_TEXT = Object.freeze({ check: "app.setup.step_check", env: "app.setup.step_env", code: "app.setup.step_code",
+  service: "app.setup.step_service", start: "app.setup.step_start" });
+const TITLE = Object.freeze({ install: "app.setup.title_install", repair: "app.setup.title_repair" });
+const SUB = Object.freeze({ install: "app.setup.sub_install", repair: "app.setup.sub_repair" });
+
+// the words of the screen for a view (Course.view) — the screen's script only puts them in place. mode: "install" or
+// "repair"; tr(key, params) — the window's language
+export function render(view, tr, mode = "install") {
+  if (!Object.hasOwn(TITLE, mode)) mode = "install";
+  const steps = view.steps.map(({ id, state }) => {
+    let detail = "";
+    if (state === "done") detail = tr("app.setup.done");
+    else if (id === "env" && state === "now" && view.bytes.total) {
+      detail = tr("app.setup.mb_of", { done: Math.floor(view.bytes.done / MB), total: Math.max(1, Math.round(view.bytes.total / MB)) });
+    }
+    return { id, state, label: tr(STEP_TEXT[id]), detail };
+  });
+  let left = "";
+  if (view.left !== null) left = view.left < 60 ? tr("app.setup.left_less") : tr("app.setup.left_min", { n: Math.round(view.left / 60) });
+  const failed = view.status === "failed";
+  const idle = view.status === "idle";   // no hub, and the app waits for a press to install one (a hub was just removed)
+  return {
+    status: view.status,
+    title: failed ? tr("app.setup.failed") : idle ? tr("app.setup.title_none")
+      : view.status === "done" ? tr("app.setup.finished") : tr(TITLE[mode]),
+    sub: failed ? "" : idle ? tr("app.setup.sub_none") : tr(SUB[mode]),
+    action: failed ? tr("app.setup.retry") : idle ? tr("app.setup.install") : "",
+    steps,
+    share: share(view),
+    left,
+    speed: view.speed > 0 && view.steps.find((s) => s.id === "env")?.state === "now"
+      ? tr("app.setup.speed", { n: (view.speed / MB).toFixed(1) }) : "",
+    error: failed ? (view.error?.words || tr("app.setup.failed_hint")) : "",
+    log: failed && view.error?.log ? view.error.log : "",
+    note: tr("app.setup.note"),
+  };
+}
+
+// start the script: its fd 3 read line by line into onLine(object); resolves {code, stderr} when it ends
+export function run({ script, app, state = null, args = [], env = process.env, home = os.homedir(), spawn = spawnChild, onLine = () => {} }) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(BASH, [script, "--from-app", app, ...args], {
+        env: envFor({ env, home, state }), stdio: ["ignore", "pipe", "pipe", "pipe"], windowsHide: true,
+      });
+    } catch (e) {
+      resolve({ code: null, stderr: e.message });
+      return;
+    }
+    let stderr = "";
+    let rest = "";
+    const keep = (chunk) => {
+      stderr = (stderr + chunk).slice(-STDERR_TAIL);
+    };
+    child.stderr?.on("data", keep);
+    child.stdout?.on("data", keep);   // the words of an older setup.py come on either
+    child.stdio[3]?.on("data", (chunk) => {
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop();
+      if (rest.length > 64 * 1024) rest = "";
+      for (const line of lines) {
+        const o = parseLine(line);
+        if (o) onLine(o);
+      }
+    });
+    child.on("error", (e) => resolve({ code: null, stderr: e.message }));
+    child.on("close", (code) => resolve({ code, stderr }));
+  });
+}
+
+// <state>/desktop.json as the app would have it: {"bundle_id", "path"}, or null (no app bundle to name)
+export function linkOf(app) {
+  const id = bundleId(app);
+  return id ? { bundle_id: id, path: app } : null;
+}
+
+// write the link when it is not what the file says. -> true when it was written (the service's file then wants it too)
+export function writeLink(state, link, { fsys = fs } = {}) {
+  const file = path.join(state, LINK);
+  try {
+    const have = JSON.parse(fsys.readFileSync(file, "utf8"));
+    if (have && have.bundle_id === link.bundle_id && have.path === link.path) return false;
+  } catch { /* none yet, or unreadable: written anew */ }
+  const part = `${file}.${process.pid}.part`;
+  fsys.writeFileSync(part, JSON.stringify(link), { mode: 0o600 });
+  fsys.chmodSync(part, 0o600);
+  fsys.renameSync(part, file);
+  return true;
+}
+
+// the link goes with the hub's uninstall from the app (§8): a hub's data left behind is not linked to anything
+export function dropLink(state, { fsys = fs } = {}) {
+  try {
+    fsys.unlinkSync(path.join(state, LINK));
+  } catch { /* none */ }
+}

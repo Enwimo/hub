@@ -110,7 +110,7 @@ class Desktop(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="hub-desktop-link-")
-        self.addCleanup(shutil.rmtree, self.tmp)
+        self.addCleanup(platforms.current.rmtree, self.tmp)
         self.state = os.path.join(self.tmp, "state")
         os.makedirs(self.state)
         self.home = os.path.join(self.tmp, "home")
@@ -171,7 +171,7 @@ class Desktop(unittest.TestCase):
         self.assertEqual(app.associate(self.state, home=self.home), "same")
         # what the line writes next is the very same file: a run again keeps the link and has nothing to restart
         self.assertEqual(app.agent_plist("/py/python3", "/repo", self.state, self.launcher), after)
-        shutil.rmtree(self.app)   # the app went to the Trash: the service is the launcher's again
+        platforms.current.rmtree(self.app)   # the app went to the Trash: the service is the launcher's again
         self.assertEqual(app.associate(self.state, home=self.home), "written")
         self.assertEqual(self.agent()["AssociatedBundleIdentifiers"], ["com.hub-core"])
 

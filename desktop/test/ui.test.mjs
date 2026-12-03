@@ -41,7 +41,8 @@ test("route: the screens' pages and the files they are made of, nothing else", (
   assert.equal(ui.route("hubapp://settings/", {}), null);
   // every file the table names is there, and nothing but those is served
   for (const files of Object.values(ui.FILES)) for (const [, [kind, file]] of Object.entries(files)) {
-    assert.ok(fs.existsSync(path.join(UI, file)), file);
+    const core = Object.hasOwn(ui.CORE_FILES, file) ? path.join(UI, "..", "..", "..", ui.CORE_FILES[file]) : null;
+    assert.ok(fs.existsSync(path.join(UI, file)) || (core && fs.existsSync(core)), file);
     assert.ok(kind in ui.TYPES);
   }
 });

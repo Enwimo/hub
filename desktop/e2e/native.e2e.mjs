@@ -86,7 +86,7 @@ test("the menu bar: the app, Edit with what ⌘C and ⌘V need, View, Hub, Windo
   assert.equal(view.find((i) => i.role === "toggledevtools")?.visible, false);
   const hubMenu = items[3].items.filter((i) => i.type !== "separator").map((i) => [i.label, i.enabled]);
   assert.deepEqual(hubMenu, [["Open in browser", true], ["Update the hub…", true], ["Restart the hub", true], ["Turn the hub off", true],
-    ["Show the log", true], ["Open the hub's folder", true]]);
+    ["Show the log", true], ["Open the hub's folder", true], ["Remove the hub…", true]]);
   assert.ok(items[4].items.some((i) => i.label === "Maps" && i.type === "checkbox"), JSON.stringify(items[4].items));
   assert.equal(items[4].items[0].role, "close");   // ⌘W
   assert.deepEqual(items[5].items.map((i) => i.label), ["Documentation", "Report a problem"]);

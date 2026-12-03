@@ -1,22 +1,27 @@
-// The app's own screens with a script — the settings and the find bar — as data: their HTML, the files they are made
+// The app's own screens with a script — the settings, the find bar and the install — as data: their HTML, the files they are made
 // of, the policy of their pages and the check of who may call the main process from them. No Electron here (appui.mjs
 // carries the screens out). Unlike a hub's window these two have a preload: a few narrow functions through
 // contextBridge, and the main process answers only the very contents it made, on the screen's own origin.
 //
 // The pages are served by protocol.handle("hubapp") of the app's own session: hubapp://settings/ and hubapp://find/.
 
-export const HOSTS = Object.freeze(["settings", "find"]);
+export const HOSTS = Object.freeze(["settings", "find", "setup"]);
 
 // scripts and styles only from the screen's own files, nothing inline, nothing to the network
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; " +
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; " +
   "form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 // the files of a screen, by path: [kind, file under src/ui/]; the HTML (path "/") is built, not read
 export const FILES = Object.freeze({
   settings: { "/settings.js": ["js", "settings.js"], "/settings.css": ["css", "settings.css"] },
   find: { "/find.js": ["js", "find.js"], "/find.css": ["css", "find.css"] },
+  setup: { "/setup.js": ["js", "setup.js"], "/setup.css": ["css", "setup.css"], "/logo.svg": ["svg", "logo.svg"] },
 });
-export const TYPES = Object.freeze({ html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" });
+// the files of the screens that are the core's own (a checkout reads them there, beside desktop/; a built app carries a
+// copy in src/ui/): the hub's sign is its page's tab icon
+export const CORE_FILES = Object.freeze({ "logo.svg": "modules/web/static/favicon/tab.svg" });
+export const TYPES = Object.freeze({ html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8",
+  svg: "image/svg+xml" });
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -61,6 +66,24 @@ export function findPage(tr, lang = "en") {
 <button type="button" id="done" aria-label="${esc(tr("app.find.close"))}" title="${esc(tr("app.find.close"))}">${ICON.close}</button>
 </div>
 <script src="find.js"></script>
+</body></html>`;
+}
+
+// the install of a hub (spec of the Mac app §6): its steps and bar, no question. The words come from the main process
+// (install.render); the page only puts them in place. "Try again" and "Show the log" are there once it stopped
+export function setupPage(tr, lang = "en") {
+  return `${head(tr("app.setup.title_install"), lang, "setup.css")}<body>
+<main aria-busy="true">
+<header><img src="logo.svg" alt="" width="44" height="44"><div><h1 id="title"></h1><p id="sub"></p></div></header>
+<ol id="steps" aria-label="${esc(tr("app.setup.steps"))}"></ol>
+<div id="bar" role="progressbar" aria-label="${esc(tr("app.setup.progress"))}" aria-valuemin="0" aria-valuemax="100"><b></b></div>
+<div class="foot"><span id="left"></span><span id="speed"></span></div>
+<div id="error" role="alert" hidden><p id="words"></p>
+<div class="acts"><button type="button" id="retry" class="primary">${esc(tr("app.setup.retry"))}</button>
+<button type="button" id="log">${esc(tr("app.setup.show_log"))}</button></div></div>
+<p id="note" class="note"></p>
+</main>
+<script src="setup.js"></script>
 </body></html>`;
 }
 

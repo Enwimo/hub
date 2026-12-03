@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import * as install from "../src/install.mjs";
+
+const tr = (k, p) => (p ? `<${k} ${JSON.stringify(p)}>` : `<${k}>`);
+
+test("where the script is and which path the app names: never the development Electron", () => {
+  assert.equal(install.installerPath({ packaged: true, resources: "/A/Hub.app/Contents/Resources", root: "/r", env: { HUB_DESKTOP_INSTALLER: "/x" } }),
+    "/A/Hub.app/Contents/Resources/install/install.sh");   // a built app never takes it from the environment
+  assert.equal(install.installerPath({ packaged: false, root: "/src/desktop", env: {} }), path.join("/src", "deploy", "oneline", "install.sh"));
+  assert.equal(install.installerPath({ packaged: false, root: "/src/desktop", env: { HUB_DESKTOP_INSTALLER: "/t/install.sh" } }), "/t/install.sh");
+  assert.equal(install.appPath({ packaged: true, execPath: "/Applications/Hub.app/Contents/MacOS/Hub", platform: "darwin" }), "/Applications/Hub.app");
+  assert.equal(install.appPath({ packaged: true, execPath: "/Users/x/Applications/Hub 2.app/Contents/MacOS/Hub", platform: "darwin" }),
+    "/Users/x/Applications/Hub 2.app");
+  assert.equal(install.appPath({ packaged: false, execPath: "/r/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron", platform: "darwin", env: {} }), null);
+  assert.equal(install.appPath({ packaged: false, execPath: "/e", env: { HUB_DESKTOP_APP_PATH: "/t/Hub.app" } }), "/t/Hub.app");
+});
+
+test("the script's environment: no hub's folders of whoever started the app, the hub's own when it is not the default", () => {
+  const env = { PATH: "/opt/x", HUB_STATE_DIR: "/live", HUB_CONFIG_DIR: "/live-cfg", HUB_INSTALL: "--move", HUB_SESSION: "maps", HOME: "/home/x" };
+  const plain = install.envFor({ env, home: "/home/x" });
+  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_INSTALL", "HUB_SESSION"]) assert.equal(plain[k], undefined, k);
+  assert.match(plain.PATH, /^\/usr\/bin:\/bin:/);
+  assert.equal(install.envFor({ env, home: "/home/x", state: "/home/x/.hub-core" }).HUB_STATE_DIR, undefined);
+  assert.equal(install.envFor({ env, home: "/home/x", state: "/home/x/.hub-maps" }).HUB_STATE_DIR, "/home/x/.hub-maps");
+});
+
+test("fd 3: only our objects pass, odd lines are dropped", () => {
+  assert.deepEqual(install.parseLine('{"step":"env","done":5,"total":10}'), { step: "env", done: 5, total: 10 });
+  assert.deepEqual(install.parseLine('{"step":"code","ok":true}'), { step: "code", ok: true });
+  assert.deepEqual(install.parseLine('{"fail":"no space","log":"/l"}'), { fail: "no space", log: "/l" });
+  assert.deepEqual(install.parseLine('{"say":"hi"}'), { say: "hi" });
+  for (const bad of ["", "x", "[]", "null", '{"step":"rm"}', '{"step":"__proto__"}', '"text"']) assert.equal(install.parseLine(bad), null, bad);
+  assert.deepEqual(install.parseLine('{"step":"env","done":-1,"total":"9"}'), { step: "env" });
+});
+
+test("the course: steps run in order, the bytes, the speed and the time left, the failure with its log", () => {
+  let now = 0;
+  const c = new install.Course({ now: () => now });
+  c.feed({ step: "check" });
+  c.feed({ step: "check", ok: true });
+  c.feed({ step: "env", total: 200e6 });
+  c.feed({ step: "env", done: 0, total: 200e6 });
+  now = 10000;
+  c.feed({ step: "env", done: 100e6, total: 200e6 });
+  let v = c.view();
+  assert.deepEqual(v.steps.map((s) => s.state), ["done", "now", "wait", "wait", "wait"]);
+  assert.equal(v.speed, 10e6);
+  assert.equal(v.left, 10 + 60);   // the rest of the download, then the steps after it
+  assert.ok(install.share(v) > 0.3 && install.share(v) < 0.5);
+  let words = install.render(v, tr);
+  assert.equal(words.steps[1].detail, '<app.setup.mb_of {"done":100,"total":200}>');
+  assert.equal(words.left, '<app.setup.left_min {"n":1}>');
+  assert.equal(words.speed, '<app.setup.speed {"n":"10.0"}>');
+  assert.equal(words.action, "");
+  // setup.py's steps; a step that said nothing of its end is done once the next one starts
+  c.feed({ step: "code" });
+  c.feed({ step: "service" });
+  assert.deepEqual(c.view().steps.map((s) => s.state), ["done", "done", "done", "now", "wait"]);
+  c.feed({ fail: "launchctl bootstrap: 5", log: "/home/x/.local/share/agents-hub/install.log" });
+  c.end(1, "");
+  v = c.view();
+  assert.equal(v.status, "failed");
+  assert.deepEqual(v.steps.map((s) => s.state), ["done", "done", "done", "fail", "wait"]);
+  words = install.render(v, tr);
+  assert.equal(words.title, "<app.setup.failed>");
+  assert.equal(words.error, "launchctl bootstrap: 5");
+  assert.equal(words.log, "/home/x/.local/share/agents-hub/install.log");
+  assert.equal(words.action, "<app.setup.retry>");
+  assert.equal(words.left, "");
+});
+
+test("the end of the script: success marks all done, a failure with no words of its own takes the script's last line", () => {
+  const ok = new install.Course();
+  ok.feed({ step: "check" });
+  ok.end(0);
+  assert.ok(ok.view().steps.every((s) => s.state === "done"));
+  assert.equal(install.render(ok.view(), tr).title, "<app.setup.finished>");
+  assert.equal(install.share(ok.view()), 1);
+  const old = new install.Course();   // a setup.py older than the app: its words on stderr only
+  old.feed({ step: "code" });
+  old.end(64, "something\nHub by Icons8 install: an argument the installer does not know: --x\n");
+  assert.equal(old.view().error.words, "an argument the installer does not know: --x");
+  const idle = new install.Course();
+  idle.status = "idle";
+  const w = install.render(idle.view(), tr, "install");
+  assert.deepEqual([w.title, w.action, w.error], ["<app.setup.title_none>", "<app.setup.install>", ""]);
+  assert.equal(install.render(new install.Course().view(), tr, "repair").title, "<app.setup.title_repair>");
+  assert.equal(install.render(new install.Course().view(), tr, "constructor").title, "<app.setup.title_install>");
+});
+
+test("run: the system's bash with --from-app, fd 3 read line by line, its end", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-desktop-install-"));
+  const script = path.join(dir, "install.sh");
+  fs.writeFileSync(script, [
+    "printf '%s\\n' \"$*\" > \"$(dirname \"$0\")/args\"",
+    "printf '{\"step\":\"check\"}\\n{\"step\":\"che' >&3",
+    "sleep 0.1",
+    "printf 'ck\",\"ok\":true}\\nnot json\\n{\"fail\":\"no\",\"log\":\"\"}\\n' >&3",
+    "echo 'Hub by Icons8 install: no' >&2",
+    "exit 1",
+  ].join("\n"));
+  const got = [];
+  try {
+    const r = await install.run({ script, app: "/Applications/Hub.app", args: ["--associate"], env: { PATH: process.env.PATH, HUB_STATE_DIR: "/live" }, onLine: (o) => got.push(o) });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /install: no/);
+    assert.deepEqual(got, [{ step: "check" }, { step: "check", ok: true }, { fail: "no", log: "" }]);
+    assert.equal(fs.readFileSync(path.join(dir, "args"), "utf8").trim(), "--from-app /Applications/Hub.app --associate");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("desktop.json: the app's identifier from its bundle, written only when it changed, 0600, and gone with the hub", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-desktop-link-"));
+  try {
+    const app = path.join(dir, "Hub.app");
+    fs.mkdirSync(path.join(app, "Contents"), { recursive: true });
+    fs.writeFileSync(path.join(app, "Contents", "Info.plist"),
+      "<plist><dict><key>CFBundleName</key><string>Hub</string><key>CFBundleIdentifier</key><string>com.icons8.hub.desktop</string></dict></plist>");
+    const state = path.join(dir, "state");
+    fs.mkdirSync(state);
+    const link = install.linkOf(app);
+    assert.deepEqual(link, { bundle_id: "com.icons8.hub.desktop", path: app });
+    assert.equal(install.writeLink(state, link), true);
+    assert.equal(fs.statSync(path.join(state, "desktop.json")).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "desktop.json"), "utf8")), link);
+    assert.equal(install.writeLink(state, link), false);   // the same: the service's file is not asked again
+    assert.equal(install.writeLink(state, { ...link, path: path.join(dir, "Hub 2.app") }), true);
+    install.dropLink(state);
+    assert.equal(fs.existsSync(path.join(state, "desktop.json")), false);
+    install.dropLink(state);   // none: nothing to say
+    // no bundle, an odd identifier: no link at all
+    assert.equal(install.linkOf(dir), null);
+    fs.writeFileSync(path.join(app, "Contents", "Info.plist"), "<key>CFBundleIdentifier</key><string>a b</string>");
+    assert.equal(install.linkOf(app), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

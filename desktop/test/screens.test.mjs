@@ -17,6 +17,10 @@ test("the status screen has no script, escapes what it shows, and never sends an
     const links = [...screens.status(state, (k) => k).matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(links.every((l) => l === "hubapp://action/retry"), `${state}: ${links}`);
   }
+  // §6.1: a main hub with no service offers the repair; a service that does not bring the hub up — its start and its log
+  const links = (state) => [...screens.status(state, (k) => k).matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(links("missing"), ["hubapp://action/repair"]);
+  assert.deepEqual(links("stuck"), ["hubapp://action/start", "hubapp://action/log"]);
   assert.match(screens.CSP, /default-src 'none'/);
   assert.doesNotMatch(screens.CSP, /script-src/);
   assert.match(screens.status("down", (k) => k, { lang: "ar" }), /dir="rtl"/);

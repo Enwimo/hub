@@ -14,7 +14,10 @@ import * as policy from "../policy.mjs";
 import { hello } from "../proof.mjs";
 import * as waiting from "../waiting.mjs";
 
-export const traits = Object.freeze({ keepWarm: true });
+// keepWarm — closing a window hides it; install — no hub on the machine: the app installs one (spec §6); services — the
+// main hub's launchd agent tells a service that is there from one that is not (§6.1); links — the hub's service carries
+// the app's name in "Login Items" (<state>/desktop.json, §8)
+export const traits = Object.freeze({ keepWarm: true, install: true, services: true, links: true });
 
 // a spec (menus.mjs) → an Electron template: a press is run(name, ...args)
 function template(specs, run) {
@@ -79,7 +82,7 @@ class Native {
     return {
       appName: app.getName(),
       appVersion: app.getVersion(),
-      hubs: this.ctx.hubs().map((h) => ({ name: h.name, title: h.title(), waiting: h.waiting, state: h.state })),
+      hubs: this.ctx.hubs().map((h) => ({ name: h.name, title: h.title(), waiting: h.waiting, state: h.state, installed: !h.entry.guess })),
       current: this.current(),
     };
   }
@@ -287,6 +290,64 @@ class Native {
     for (const ms of [1500, 6000]) setTimeout(() => { hub.wait = 2000; hub.connect(); }, ms).unref?.();
   }
 
+  // "Hub → Remove the hub…" (spec §8): a sheet with the box "and all of the hub's data"; with it, a second sheet says it
+  // cannot be undone. Then `hub uninstall --yes [--purge]` of this hub, the app forgets it, and when no other hub is
+  // left on the machine it offers to go to the Trash itself. -> what happened, for the e2e: "cancelled", "failed",
+  // "removed", "removed+app"
+  async removeHub(name = null) {
+    const hub = name ? this.ctx.hubs().find((h) => h.name === name) || null : this.hub();
+    if (!hub || hub.entry.guess) return "cancelled";
+    const tr = (k, p) => this.ctx.tr(k, p);
+    const front = this.frontWindow();
+    const parent = front && front.isVisible() ? front : undefined;
+    const title = hub.title();
+    const first = await dialog.showMessageBox(parent, {
+      type: "warning",
+      message: tr("app.remove.title", { name: title }),
+      detail: tr("app.remove.detail", { path: hub.entry.state }),
+      buttons: [tr("app.remove.yes"), tr("app.cmd.cancel")],
+      defaultId: 1,
+      cancelId: 1,
+      checkboxLabel: tr("app.remove.purge"),
+      checkboxChecked: false,
+    });
+    if (first.response !== 0) return "cancelled";
+    const purge = first.checkboxChecked === true;
+    if (purge) {
+      const second = await dialog.showMessageBox(parent, {
+        type: "warning",
+        message: tr("app.remove.purge_title"),
+        detail: tr("app.remove.purge_detail", { path: hub.entry.state }),
+        buttons: [tr("app.remove.purge_yes"), tr("app.cmd.cancel")],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (second.response !== 0) return "cancelled";
+    }
+    const result = await hubcmd.run(purge ? "purge" : "uninstall", hub.entry);
+    this.ctx.log(`hub uninstall ${hub.name}${purge ? " --purge" : ""}: ${result.code}`);
+    if (!result.ok) {
+      await dialog.showMessageBox({
+        type: "error",
+        message: tr("app.remove.failed", { name: title }),
+        detail: result.code === null && /^no command/.test(result.message) ? tr("app.cmd.no_command", { name: hubcmd.commandName(hub.name) || hub.name }) : result.message,
+      });
+      return "failed";
+    }
+    this.ctx.forget(hub);
+    if (this.ctx.othersLeft(hub.name) || !this.ctx.appBundle()) return "removed";
+    const last = await dialog.showMessageBox({
+      type: "question",
+      message: tr("app.remove.app_title"),
+      detail: tr("app.remove.app_detail"),
+      buttons: [tr("app.remove.app_yes"), tr("app.remove.app_no")],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (last.response !== 0) return "removed";
+    await this.ctx.trashApp();
+    return "removed+app";
+  }
 }
 
 const ACTIONS = {
@@ -334,6 +395,9 @@ const ACTIONS = {
   },
   onHub() {
     return this.command("on");
+  },
+  removeHub() {
+    return this.removeHub();
   },
   showLog() {
     const hub = this.hub();

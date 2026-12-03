@@ -163,7 +163,7 @@ export function deepLink(url) {
 
 // the app's own screens: hubapp://status?… is shown in a hub's window when the hub cannot show its page; a press on it
 // is a navigation to hubapp://action/<verb>, carried out by the main process (no preload, no IPC in a hub's window)
-const ACTIONS = new Set(["retry"]);
+const ACTIONS = new Set(["retry", "repair", "start", "log"]);
 export function action(url) {
   const u = parse(url);
   if (!u || u.protocol !== "hubapp:" || u.host !== "action") return null;

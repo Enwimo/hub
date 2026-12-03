@@ -4,7 +4,8 @@
 // test reads them). Every text is an app.* key through tr(key, params).
 //
 // model: {appName, appVersion, hubs: [{name, title, waiting, state}], current: <name of the hub the menus act on> | null,
-// updateReady?}. state is the hub's own (main.mjs Hub.state): "ok", "busy", "old", "starting", "foreign", "down".
+// updateReady?}. state is the hub's own (main.mjs Hub.state): "ok", "busy", "old", "starting", "foreign", "down",
+// "stuck", "missing"; installed: false — the window of a hub not installed yet (nothing to remove).
 import * as waiting from "./waiting.mjs";
 
 const SEP = { type: "separator" };
@@ -18,10 +19,15 @@ function live(hub) {
   return !!hub && (hub.state === "ok" || hub.state === "busy" || hub.state === "old");
 }
 
+// nobody answers on the hub's port: not running ("down"), not for long ("stuck"), or no service at all ("missing")
+export function silent(hub) {
+  return !!hub && (hub.state === "down" || hub.state === "stuck" || hub.state === "missing");
+}
+
 // "Turn on" only where the hub does not answer at all: a running hub has nothing to turn on, and "turn off" on a
 // service that is already off would only fail
 export function serviceVerb(hub) {
-  return hub && hub.state === "down" ? "on" : "off";
+  return silent(hub) ? "on" : "off";
 }
 
 function hubLabel(h) {
@@ -108,6 +114,9 @@ function hubMenu(model, tr) {
     SEP,
     { label: tr("app.menu.show_log"), enabled: !!hub, action: ["showLog"] },
     { label: tr("app.menu.show_folder"), enabled: !!hub, action: ["showFolder"] },
+    SEP,
+    // a hub that is on this machine: not the window of one still to be installed (model.installed)
+    { label: tr("app.menu.remove_hub"), enabled: !!hub && hub.installed !== false, action: ["removeHub"] },
   );
   return { label: tr("app.menu.hub"), submenu: items };
 }
@@ -145,7 +154,7 @@ export function menuBar(model, tr) {
 export function trayState(model, tr) {
   const n = waiting.total(model.hubs);
   if (n > 0) return tr("app.tray.waiting", { n });
-  if (model.hubs.length && model.hubs.every((h) => h.state === "down")) return tr("app.tray.down");
+  if (model.hubs.length && model.hubs.every(silent)) return tr("app.tray.down");
   return tr("app.tray.ok");
 }
 

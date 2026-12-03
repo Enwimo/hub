@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
 NODE = shutil.which("node")
 FILES = sorted((DESKTOP / "test").glob("*.test.mjs"))
-EXPECTED = ("fuses", "hubcmd", "hubs", "menus", "policy", "proof", "screens", "settings", "shortcut", "ui", "waiting")
+EXPECTED = ("fuses", "hubcmd", "hubs", "install", "menus", "policy", "proof", "screens", "settings", "shortcut", "ui",
+            "waiting")
 ELECTRON = DESKTOP / "node_modules" / "electron" / "dist" / (
     "Electron.app/Contents/MacOS/Electron" if sys.platform == "darwin" else "electron")
 XVFB = shutil.which("xvfb-run")
@@ -49,6 +50,14 @@ class Desktop(unittest.TestCase):
         (the Mac's file runs on Linux too: HUB_DESKTOP_PLATFORM=darwin)"""
         wrap = () if sys.platform == "darwin" else (XVFB, "-a")
         self.run_file(DESKTOP / "e2e" / "native.e2e.mjs", timeout=600, wrap=wrap)
+
+    @unittest.skipUnless(ELECTRON.exists(), "no Electron in desktop/node_modules (npm run setup in desktop/)")
+    @unittest.skipUnless(sys.platform == "darwin" or (XVFB and os.name == "posix"), "no display: xvfb-run is needed")
+    def test_e2e_install(self):
+        """node --test desktop/e2e/install.e2e.mjs: the first run's install screen over the line's own install.sh and a
+        stand-in delivery server, the repair, a hub that does not start, the link with the service, Remove the hub…"""
+        wrap = () if sys.platform == "darwin" else (XVFB, "-a")
+        self.run_file(DESKTOP / "e2e" / "install.e2e.mjs", timeout=600, wrap=wrap)
 
 
 def _check(path):

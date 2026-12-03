@@ -50,11 +50,23 @@ test("run: a fixed list of words, no shell, the result with the end of the outpu
   assert.deepEqual(calls.map((c) => c.words), [["restart"], ["off"], ["on"]]);
   assert.ok(calls.every((c) => c.bin === "/home/x/.local/bin/hub-maps" && c.opts.timeout > 0 && !("shell" in c.opts)));
   // a verb not in the list never reaches a command
-  for (const verb of ["update", "uninstall", "restart; rm -rf ~", "", undefined, "__proto__", "constructor"]) {
+  for (const verb of ["update", "uninstall --purge", "restart; rm -rf ~", "", undefined, "__proto__", "constructor"]) {
     const r = await hubcmd.run(verb, entry, { execute, locate });
     assert.equal(r.ok, false, String(verb));
   }
   assert.equal(calls.length, 3);
+});
+
+test("run: Remove the hub is `hub uninstall`, its typed confirmation the app's sheets, the data only by purge", async () => {
+  const calls = [];
+  const execute = (bin, words, opts, cb) => {
+    calls.push({ bin, words, opts });
+    cb(null, "", "");
+  };
+  const entry = { name: "main", state: "/home/x/.hub-core" };
+  for (const verb of ["uninstall", "purge"]) await hubcmd.run(verb, entry, { execute, locate: () => "/home/x/.local/bin/hub", home: "/home/x", env: {} });
+  assert.deepEqual(calls.map((c) => c.words), [["uninstall", "--yes"], ["uninstall", "--purge", "--yes"]]);
+  assert.ok(calls.every((c) => c.opts.timeout >= 300000));   // it stops the hub and takes environments away
 });
 
 test("run: a failing command says why, a missing one says it is missing", async () => {

@@ -12,8 +12,12 @@ const STATES = {
   // browser would hand that program the hub's cookie (bound to 127.0.0.1, not to the port)
   old: { title: "app.status.old", hint: "app.status.old_hint", actions: ["retry"] },
   foreign: { title: "app.status.foreign", hint: "app.status.foreign_hint", actions: ["retry"] },
+  // the main hub's folder is there, its service is not (spec §6.1): the line's install again, which keeps the data
+  missing: { title: "app.status.missing", hint: "app.status.missing_hint", actions: ["repair"] },
+  // its service is there and the hub has not answered for STUCK_MS: its log, and `hub on` (a service taken off comes back)
+  stuck: { title: "app.status.stuck", hint: "app.status.stuck_hint", actions: ["start", "log"] },
 };
-const BUTTONS = { retry: "app.status.retry" };
+const BUTTONS = { retry: "app.status.retry", repair: "app.status.repair", start: "app.status.start", log: "app.status.log" };
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

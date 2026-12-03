@@ -1,6 +1,6 @@
 // The hub's desktop app (desktop/README.md): a window over each hub's own page on 127.0.0.1. The hub lives without it —
 // its service, sessions and Telegram run with every window closed or the app gone; the app only shows.
-import { BrowserWindow, app, nativeTheme, protocol } from "electron";
+import { BrowserWindow, app, nativeTheme, protocol, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,8 +8,10 @@ import { fileURLToPath } from "node:url";
 import { AppSettings } from "./appsettings.mjs";
 import { AppUi } from "./appui.mjs";
 import * as ctxmenu from "./ctxmenu.mjs";
+import * as hubcmd from "./hubcmd.mjs";
 import * as hubs from "./hubs.mjs";
 import * as i18n from "./i18n.mjs";
+import * as install from "./install.mjs";
 import * as policy from "./policy.mjs";
 import * as darwin from "./platform/darwin.mjs";
 import * as platforms from "./platform/index.mjs";
@@ -24,6 +26,9 @@ import * as hubwindow from "./hubwindow.mjs";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
 const RETRY_MS = 2000;
 const RETRY_MAX_MS = 15000;
+// a hub whose service is there and that has not answered this long is "stuck" (spec §6.1: up to 2 min, then its log and a
+// start); the app's e2e asks for less (HUB_DESKTOP_STUCK_MS), a built app never
+const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0 ? Number(process.env.HUB_DESKTOP_STUCK_MS) : 120000;
 
 // a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
 if (process.env.HUB_DESKTOP_USER_DATA) {
@@ -74,6 +79,16 @@ const windows = {
       log(`windows.json: ${e.message}`);
     }
   },
+  forget(name) {
+    const all = this.read();
+    if (!Object.hasOwn(all, name)) return;
+    delete all[name];
+    try {
+      fs.writeFileSync(this.file(), JSON.stringify(all), { mode: 0o600 });
+    } catch (e) {
+      log(`windows.json: ${e.message}`);
+    }
+  },
 };
 
 // what is of one OS only (spec §14): darwin.mjs has the Mac's menus, Dock, menu bar icon; the others are empty for now
@@ -104,6 +119,21 @@ class Hub {
     this.asking = null;   // the hello on its way: one at a time
     this.waiting = 0;     // the questions waiting for the owner: the page's own count, from its title "(N) name"
     this.quiet = false;   // the window is made but not shown (the app started by the login)
+    this.downSince = null;   // since when nobody answers on its port (stuck after STUCK_MS)
+    this.linked = false;     // its service was given the app's link this run (linkApp)
+  }
+
+  // nobody answers on the hub's port (spec §6.1): "missing" — the main hub's folder is there and its service is not (a
+  // repair puts it back); "stuck" — the service is there and nothing has answered for STUCK_MS; else "down"
+  silence() {
+    const now = Date.now();
+    if (this.downSince === null) this.downSince = now;
+    if (platform.traits.services && this.entry.name === hubs.MAIN && !this.entry.guess) {
+      const found = hubs.mainHub();
+      this.entry = { ...this.entry, service: found?.service ?? null };
+      if (!this.entry.service && fs.existsSync(this.entry.state)) return "missing";
+    }
+    return now - this.downSince >= STUCK_MS ? "stuck" : "down";
   }
 
   // a window opened before the main hub was installed: where it lives may only now be known (its agent, its folder)
@@ -209,7 +239,10 @@ class Hub {
     }
     if (!this.alive()) return;   // closed (or quitting) while hello was on its way
     if (this.win !== win) return this.connect();   // a new window came meanwhile: its own hello
+    if (got.state === "down") got = { state: this.silence() };
+    else this.downSince = null;
     if (got.state === "ok") {
+      linkApp(this);
       // a window already on the hub's page (the hub still answered, or came back with the page alive) is left alone: a
       // reload would take its route, its draft and its scroll away
       const staying = this.state === "ok" && !this.pending && policy.isHub(win.webContents.getURL(), this.entry);
@@ -334,12 +367,173 @@ function hubFor(name, { guess = false } = {}) {
   return hub;
 }
 
+// a press on a hub's status screen; each only where its screen offers it (a page could navigate to any status screen)
 function onAction(verb, contents) {
   const hub = hubOf(contents);
-  if (hub && verb === "retry") {
+  if (!hub) return;
+  if (verb === "retry") {
     hub.wait = RETRY_MS;
     hub.connect();
+  } else if (verb === "repair" && hub.state === "missing") {
+    setup.start("repair", hub.entry.state);
+  } else if (verb === "start" && hub.state === "stuck") {
+    hubcmd.run("on", hub.entry).then((r) => {
+      log(`hub on ${hub.name}: ${r.code} ${r.message.split("\n").at(-1) || ""}`);
+      hub.downSince = null;   // two minutes more before it is "stuck" again
+      hub.wait = RETRY_MS;
+      hub.connect();
+    });
+  } else if (verb === "log" && hub.state === "stuck") {
+    const file = path.join(hub.entry.state, "logs", "hub-up.log");
+    if (fs.existsSync(file)) shell.showItemInFolder(file);
+    else shell.openPath(hub.entry.state);
   }
+}
+
+// ---- the install, the link with the service, the removal (spec §6, §8) ------------------------------------------------
+
+function installer() {
+  return install.installerPath({ packaged: app.isPackaged, resources: process.resourcesPath, root: ROOT });
+}
+
+// the app's own bundle (…/Hub.app), when it is one: what desktop.json names and what goes to the Trash
+function appBundle() {
+  const p = install.appPath({ packaged: app.isPackaged, execPath: process.execPath });
+  return p && p.endsWith(".app") && fs.existsSync(p) ? p : null;
+}
+
+// a hub that proved itself: its <state>/desktop.json names this app, and when that changed, its service's file gets the
+// app's identifier (`install.sh --from-app --associate`: the file only — launchd reads it at the next sign-in)
+function linkApp(hub) {
+  if (hub.linked || !platform.traits.links) return;
+  hub.linked = true;
+  const bundle = appBundle();
+  const link = bundle && install.linkOf(bundle);
+  if (!link) return;
+  let wrote;
+  try {
+    wrote = install.writeLink(hub.entry.state, link);
+  } catch (e) {
+    log(`desktop.json of ${hub.name}: ${e.message}`);
+    return;
+  }
+  if (!wrote) return;
+  log(`linked ${hub.name} to ${link.bundle_id}`);
+  const args = ["--associate", ...(hub.name === hubs.MAIN ? [] : ["--instance", hub.name])];
+  install.run({ script: installer(), app: bundle, state: hub.entry.state, args })
+    .then(({ code, stderr }) => log(`associate ${hub.name}: ${code} ${stderr.trim().split("\n").at(-1) || ""}`));
+}
+
+// the install of the main hub on the setup screen: the line's install.sh of this release (install.mjs). mode "install"
+// (no hub here), "repair" (its folder without its service), "idle" (a hub was just removed: installing again waits for
+// a press)
+class Setup {
+  constructor() {
+    this.course = new install.Course();
+    this.mode = "install";
+    this.state = null;
+    this.running = null;
+  }
+
+  busy() {
+    return !!this.running;
+  }
+
+  idle() {
+    this.mode = "install";
+    this.course.reset();
+    this.course.status = "idle";
+    appui.openSetup(this);
+  }
+
+  start(mode = "install", state = null) {
+    if (this.running) {
+      appui.openSetup(this);
+      return;
+    }
+    this.mode = mode;
+    this.state = state;
+    this.course.reset();
+    appui.openSetup(this);
+    const script = installer();
+    // --from-app takes a folder: a checkout's run names desktop/ (no bundle — nothing is linked to the development Electron)
+    const self = install.appPath({ packaged: app.isPackaged, execPath: process.execPath }) || ROOT;
+    log(`install (${mode}): ${script}`);
+    this.running = install.run({
+      script, app: self, state,
+      onLine: (o) => {
+        this.course.feed(o);
+        appui.pushSetup();
+      },
+    }).then(({ code, stderr }) => {
+      this.running = null;
+      log(`install (${mode}) exit ${code}${code ? `: ${stderr.trim().split("\n").at(-1) || ""}` : ""}`);
+      this.course.end(code, stderr);
+      appui.pushSetup();
+      if (code === 0) this.done();
+    });
+  }
+
+  // the hub is there: its window (hello, then the page) takes the place of the setup screen
+  done() {
+    const hub = hubFor(hubs.MAIN, { guess: true });
+    if (!hub) return;
+    hub.located();
+    hub.downSince = null;
+    hub.wait = RETRY_MS;
+    if (hub.alive()) hub.connect();
+    hub.reveal();
+    appui.closeSetup();
+  }
+
+  view() {
+    return install.render(this.course.view(), tr, this.mode);
+  }
+
+  retry() {
+    if (!this.running && (this.course.status === "failed" || this.course.status === "idle")) this.start(this.mode, this.state);
+  }
+
+  showLog() {
+    const file = this.course.error?.log;
+    if (file && fs.existsSync(file)) shell.showItemInFolder(file);
+  }
+}
+
+const setup = new Setup();
+let removed = false;   // a hub was removed in this run: with none left, the app does not install one again by itself
+
+// the app lets go of a hub that was removed: its windows, their place, its link
+function forget(hub) {
+  removed = true;
+  open.delete(hub.name);
+  clearTimeout(hub.timer);
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && hub.ses && win.webContents.session === hub.ses) win.destroy();
+  }
+  hub.win = null;
+  windows.forget(hub.name);
+  install.dropLink(hub.entry.state);
+  changed({ windows: true });
+}
+
+// another hub on this machine than the one removed (§6.1: an agent, a folder, the registry)
+function othersLeft(name) {
+  return hubs.all().some((e) => e.name !== name);
+}
+
+// the app and its own data to the Trash, then it quits (the last hub was removed, the person said so)
+async function trashApp() {
+  const bundle = appBundle();
+  for (const p of [app.getPath("userData"), bundle]) {
+    if (!p) continue;
+    try {
+      await shell.trashItem(p);
+    } catch (e) {
+      log(`trash ${p}: ${e.message}`);
+    }
+  }
+  quitNow();
 }
 
 function link(url) {
@@ -363,9 +557,18 @@ function linkIn(argv) {
 
 // with no link: every hub of the machine gets its window; none at all — the main one's, which says so
 // quiet: the windows are made and load their pages, but stay hidden (the app started by the login)
+// No hub at all where the app can install one (spec §6): the setup screen, which installs at once — or, right after the
+// person removed the last hub, waits for a press. A start at login installs nothing and shows nothing
 function openAll({ quiet = false } = {}) {
   const found = hubs.all();
   if (!found.length) log("no hub on this machine");
+  if (!found.length && platform.traits.install) {
+    if (quiet) return;
+    if (setup.busy() || setup.course.status === "failed") appui.openSetup(setup);
+    else if (removed) setup.idle();
+    else setup.start("install");
+    return;
+  }
   for (const name of found.length ? found.map((e) => e.name) : [hubs.MAIN]) {
     const hub = hubFor(name, { guess: true });
     if (!hub) continue;
@@ -375,7 +578,8 @@ function openAll({ quiet = false } = {}) {
 }
 
 function showAll() {
-  if (open.size) for (const hub of open.values()) hub.reveal();
+  if (setup.busy()) appui.openSetup(setup);   // an install (or a repair) on its way: its screen first
+  else if (open.size) for (const hub of open.values()) hub.reveal();
   else openAll();
 }
 
@@ -426,6 +630,10 @@ function start() {
       lastHub: () => lastFocused,
       quit: quitNow,
       markQuitting: () => { quitting = true; },
+      forget,
+      othersLeft,
+      appBundle,
+      trashApp,
     });
     if (native) appSettings.start();   // the shortcut and the login item are the Mac's for now: Windows and Linux have no quiet start or menu bar icon yet
     const atLogin = !!native?.startedAtLogin();

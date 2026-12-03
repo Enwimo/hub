@@ -41,15 +41,18 @@ export class FakeHub {
     this.state = path.join(this.home, main ? ".hub-core" : ".hub-maps");
   }
 
-  // ports: {web, files} to listen on (a hub that comes up where the app already looks), else any free ones
-  async start(ports = {}) {
-    fs.mkdirSync(this.state, { recursive: true });
-    fs.writeFileSync(path.join(this.state, "page-local"), JSON.stringify({ token: this.token }), { mode: 0o600 });
+  // ports: {web, files} to listen on (a hub that comes up where the app already looks), else any free ones. bare: the
+  // ports only — no state folder, no token, no registry entry (the install of the app's e2e writes the token)
+  async start(ports = {}, { bare = false } = {}) {
+    if (!bare) {
+      fs.mkdirSync(this.state, { recursive: true });
+      fs.writeFileSync(path.join(this.state, "page-local"), JSON.stringify({ token: this.token }), { mode: 0o600 });
+    }
     this.web = await listen((req, res) => this.serve("web", req, res), ports.web);
     this.files = await listen((req, res) => this.serve("files", req, res), ports.files);
     this.webUrl = `http://127.0.0.1:${this.web.address().port}`;
     this.filesUrl = `http://127.0.0.1:${this.files.address().port}`;
-    if (this.main) return this;
+    if (this.main || bare) return this;
     const reg = path.join(this.home, ".config", "agents-hub", "hubs");
     fs.mkdirSync(reg, { recursive: true });
     fs.writeFileSync(path.join(reg, "maps.json"), JSON.stringify({

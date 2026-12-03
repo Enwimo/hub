@@ -1,5 +1,5 @@
-// The app's own screens that run a script: the settings window (hubapp://settings) and the find bar over a hub's window
-// (hubapp://find). They live in a session of their own, away from every hub's: no cookies of a hub, no request
+// The app's own screens that run a script: the settings window (hubapp://settings), the find bar over a hub's window
+// (hubapp://find) and the install of a hub (hubapp://setup). They live in a session of their own, away from every hub's: no cookies of a hub, no request
 // to anywhere but hubapp://. Each has a preload of a few narrow calls; the main process answers a call only from the
 // contents it made, top frame, on the screen's host (ui.senderOk), and checks every value again.
 import { BrowserWindow, WebContentsView, ipcMain, nativeTheme, session } from "electron";
@@ -9,6 +9,7 @@ import path from "node:path";
 import * as ui from "./ui.mjs";
 
 const PARTITION = "app-ui";   // no "persist:": nothing of it is written to disk
+const SETUP_WIDTH = 640;
 
 function bg() {
   return nativeTheme.shouldUseDarkColors ? "#1c1c1e" : "#f5f5f7";
@@ -113,7 +114,9 @@ export class AppUi {
     this.windowsChanged = windowsChanged;
     this.ses = null;
     this.settingsWin = null;
-    this.bars = new Map();        // a hub's window -> its find bar
+    this.setupWin = null;
+    this.setup = null;            // the install the setup screen shows (main.mjs Setup)
+    this.bars = new Map();       // a hub's window -> its find bar
     this.byContents = new Map();  // the bar's contents -> the bar
     this.handle();
   }
@@ -135,21 +138,31 @@ export class AppUi {
     const found = ui.route(req.url, {
       settings: () => ui.settingsPage(this.tr, this.lang()),
       find: () => ui.findPage(this.tr, this.lang()),
+      setup: () => ui.setupPage(this.tr, this.lang()),
     });
     if (!found) return new Response("", { status: 404 });
     const headers = { "Content-Type": ui.TYPES[found.kind], "Content-Security-Policy": ui.CSP, "Cache-Control": "no-store" };
     if (found.kind === "html") return new Response(found.html, { headers });
-    try {
-      return new Response(fs.readFileSync(path.join(this.root, "src", "ui", found.file)), { headers });
-    } catch {
-      return new Response("", { status: 404 });
+    // a file of the core's (ui.CORE_FILES): a built app carries a copy beside its screens, a checkout reads the core's
+    const places = [path.join(this.root, "src", "ui", found.file)];
+    if (Object.hasOwn(ui.CORE_FILES, found.file)) places.push(path.join(this.root, "..", ui.CORE_FILES[found.file]));
+    for (const file of places) {
+      try {
+        return new Response(fs.readFileSync(file), { headers });
+      } catch { /* the next place */ }
     }
+    return new Response("", { status: 404 });
   }
 
   // who asks: the settings window's contents, or a find bar's
   settingsOk(event) {
     return ui.senderOk({ url: event.senderFrame?.url, isMainFrame: !!event.senderFrame && event.senderFrame === event.sender.mainFrame,
       mine: !!this.settingsWin && !this.settingsWin.isDestroyed() && event.sender === this.settingsWin.webContents }, "settings");
+  }
+
+  setupOk(event) {
+    return ui.senderOk({ url: event.senderFrame?.url, isMainFrame: !!event.senderFrame && event.senderFrame === event.sender.mainFrame,
+      mine: !!this.setupWin && !this.setupWin.isDestroyed() && event.sender === this.setupWin.webContents }, "setup");
   }
 
   barOf(event) {
@@ -175,6 +188,54 @@ export class AppUi {
       bar.query(String(text).slice(0, 500), forward !== false, next === true);
     });
     ipcMain.handle("app:find:close", (e) => (this.barOf(e) || refuse("find:close")).close());
+    ipcMain.handle("app:setup:get", (e) => (this.setupOk(e) ? this.setup?.view() ?? null : refuse("setup:get")));
+    ipcMain.handle("app:setup:retry", (e) => (this.setupOk(e) ? this.setup?.retry() : refuse("setup:retry")));
+    ipcMain.handle("app:setup:log", (e) => (this.setupOk(e) ? this.setup?.showLog() : refuse("setup:log")));
+    ipcMain.handle("app:setup:fit", (e, height) => {
+      if (!this.setupOk(e)) return refuse("setup:fit");
+      if (Number.isFinite(height)) this.setupWin.setContentSize(SETUP_WIDTH, Math.round(Math.max(300, Math.min(height, 720))));
+    });
+  }
+
+  // the install screen (hubapp://setup) of an install the controller runs: {view(), retry(), showLog()}
+  openSetup(controller) {
+    this.setup = controller;
+    if (this.setupWin && !this.setupWin.isDestroyed()) {
+      this.setupWin.show();
+      this.setupWin.focus();
+      this.pushSetup();
+      return this.setupWin;
+    }
+    const win = new BrowserWindow({
+      width: SETUP_WIDTH, height: 420, useContentSize: true, resizable: false, maximizable: false, fullscreenable: false,
+      show: false, title: this.tr("app.setup.title_install"), backgroundColor: bg(),
+      webPreferences: prefs(this.session(), path.join(this.root, "src", "ui", "preload-setup.cjs")),
+    });
+    this.setupWin = win;
+    win.once("ready-to-show", () => {
+      if (!win.isDestroyed()) win.show();
+    });
+    for (const ev of ["show", "hide", "closed"]) win.on(ev, () => this.windowsChanged());
+    win.on("closed", () => {
+      if (this.setupWin === win) this.setupWin = null;
+    });
+    win.loadURL("hubapp://setup/").catch((e) => this.log(`setup: ${e.message}`));
+    return win;
+  }
+
+  // the screen's words changed: sent to it (it also asks for them when it loads)
+  pushSetup() {
+    const win = this.setupWin;
+    if (!win || win.isDestroyed() || !this.setup) return;
+    try {
+      win.webContents.send("app:setup:state", this.setup.view());
+    } catch { /* the window is going */ }
+  }
+
+  closeSetup() {
+    const win = this.setupWin;
+    this.setupWin = null;
+    if (win && !win.isDestroyed()) win.destroy();
   }
 
   openSettings() {

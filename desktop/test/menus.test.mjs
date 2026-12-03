@@ -81,6 +81,23 @@ test("Hub: restart and turn off while it runs; turn on only where it does not an
   assert.deepEqual(byLabel(items("foreign"), "app.menu.open_browser").enabled, false);
   assert.equal(menus.serviceVerb(hub("main", { state: "starting" })), "off");
   assert.equal(menus.serviceVerb(null), "off");
+  // silent for long, or with no service: as "down" — nothing to turn off, its service to turn on
+  for (const state of ["stuck", "missing"]) {
+    assert.deepEqual(byLabel(items(state), "app.menu.on_hub").action, ["onHub"], state);
+    assert.equal(byLabel(items(state), "app.menu.restart_hub").enabled, false, state);
+  }
+  assert.equal(menus.trayState(model([hub("main", { state: "stuck" })]), tr), "<app.tray.down>");
+});
+
+test("Hub: Remove the hub… — last in the menu, for a hub that is on this machine only", () => {
+  const items = (extra) => menus.menuBar(model([hub("main", extra)]), tr)[3].submenu;
+  const last = items({}).at(-1);
+  assert.equal(last.label, "<app.menu.remove_hub>");
+  assert.deepEqual(last.action, ["removeHub"]);
+  assert.equal(last.enabled, true);
+  assert.equal(items({ state: "down" }).at(-1).enabled, true);   // a hub that is off is removed all the same
+  assert.equal(items({ installed: false }).at(-1).enabled, false);   // the window of a hub not installed yet
+  assert.equal(items({}).at(-2).type, "separator");
 });
 
 test("Hub: with several hubs the menu says which one it acts on, and follows the current one", () => {
