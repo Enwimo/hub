@@ -2383,7 +2383,28 @@ class Web:
                 # the hub's own addresses for a client to keep as fallbacks (the tailnet IP changes on a Tailscale reinstall)
                 "addresses": access.addresses(access.status(self.state_dir)),
                 # how the page is signed in to (core/pagepass.py): open | password | key | broken
-                "signin": pagepass.state()}
+                "signin": pagepass.state(),
+                # the desktop app installed here is older than the last good one: where the fixed one is
+                "desktop_broken": self.desktop_broken()}
+
+    def desktop_broken(self):
+        """{version, ok, download} when the installed app is older than the delivery server's desktop_ok (core/desktop),
+        the download — the link people get for this Mac's processor (the team's server and key, deliver/server.py
+        /i/<key>/Hub-<platform>.dmg) or the open build's pages; else None."""
+        import platform
+        from modules.update import layer
+        bad = desktop.broken(self.state_dir)
+        if not bad:
+            return None
+        src = None
+        for flavor in ("team", "open"):
+            with contextlib.suppress(Exception):
+                src = src or layer.source(self.state_dir, flavor)
+        if not src or not src.get("url"):
+            return {**bad, "download": None}
+        arch = "mac-arm64" if platform.machine() in ("arm64", "aarch64") else "mac-x64"
+        url = src["url"].rstrip("/")
+        return {**bad, "download": f"{url}/i/{src['key']}/Hub-{arch}.dmg" if src.get("key") else url + "/"}
 
     @staticmethod
     def about_lite(about):

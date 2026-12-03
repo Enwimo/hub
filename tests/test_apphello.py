@@ -277,6 +277,21 @@ class AppRelease(Folder):
         self.release(version="1.10.0", desktop_ok="1.9.0")
         self.assertIsNone(desktop.broken(self.state))
 
+    def test_about_names_a_broken_app_and_the_link_to_the_fixed_one(self):
+        web = Web(self.state)
+        self.assertIsNone(web.desktop_broken())
+        self.app("1.2.0")
+        self.release(version="1.2.1", desktop_ok="1.2.1")
+        self.assertEqual(web.desktop_broken(), {"version": "1.2.0", "ok": "1.2.1", "download": None})   # no server known
+        with open(os.path.join(self.state, "layers", "deliver.json"), "w") as f:
+            json.dump({"url": "https://deliver.example.test", "key": "a-build-key-0123456789"}, f)
+        with mock.patch("platform.machine", return_value="arm64"):
+            got = web.desktop_broken()
+        self.assertEqual(got["download"], "https://deliver.example.test/i/a-build-key-0123456789/Hub-mac-arm64.dmg")
+        with open(os.path.join(self.state, "layers", "deliver.json"), "w") as f:
+            json.dump({"url": "https://example.github.io/hub"}, f)       # the open build: its pages
+        self.assertEqual(web.desktop_broken()["download"], "https://example.github.io/hub/")
+
     def test_the_update_pass_keeps_the_apps_part_of_releases_json(self):
         from modules.update import layer
         up = layer.LayerUpdater.__new__(layer.LayerUpdater)

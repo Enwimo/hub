@@ -583,6 +583,22 @@ function reportLine() {
 // and, for 14 days, "Return to the clone" (hub app undo: the service back on the clone, hub.json from its copy). The
 // button asks once more: the page goes away with the app's hub
 let moveAsk = false, moveSent = false, moveNote = "";
+// the desktop app on this Mac is older than the last good one (a release that broke was taken back): the fixed one is a
+// download away — the app itself may not start to update itself (/api/about desktop_broken, core/desktop.broken)
+function desktopBrokenLine() {
+  const b = about?.desktop_broken;
+  if (!b || typeof b.version !== "string") return null;
+  const p = el("p", "hint warn desktop-broken", t("web.updates.desktop_broken", { version: b.version }));
+  if (typeof b.download === "string" && /^https?:\/\//.test(b.download)) {
+    const a = el("a", null, t("web.updates.desktop_download"));
+    a.href = b.download;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    p.append(" ", a);
+  }
+  return p;
+}
+
 function appMoveLine() {
   const m = S.snap.app_move;
   if (!m || typeof m !== "object" || typeof m.repo !== "string") return null;
@@ -740,6 +756,8 @@ export function aboutSection() {
   if (layer) wrap.append(layer);
   const moved = appMoveLine();
   if (moved) wrap.append(moved);
+  const fixed = desktopBrokenLine();
+  if (fixed) wrap.append(fixed);
   // a module with the core.write right wrote to the core state (core/corewrite.py): always visible until the owner dismisses it
   for (const [name, r] of Object.entries(S.snap.core_written || {})) {
     if (r.forgot) continue;
