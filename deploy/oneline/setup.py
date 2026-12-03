@@ -1357,7 +1357,7 @@ class Install:
         ports = [int(self.port()), int(instance.port("files", self.state, environ=self.ports()))]
         if self.os == "mac" and not self.instance:
             ports.append(self.MAC_MAIN_CDP)
-        return [(p, self.holder(p)) for p in ports if not instance.free(p, reuse=True)]
+        return [(p, self.holder(p)) for p in ports if not instance.free(p, reuse=not self.windows())]
 
     def holder(self, port):
         """"<program> (pid N)" listening on the port (lsof), or "" — not known here."""
