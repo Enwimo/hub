@@ -5,17 +5,21 @@
 //
 // The pages are served by protocol.handle("hubapp") of the app's own session: hubapp://settings/ and hubapp://find/.
 
-export const HOSTS = Object.freeze(["settings", "find", "setup"]);
+export const HOSTS = Object.freeze(["settings", "find", "setup", "screenpick"]);
 
 // scripts and styles only from the screen's own files, nothing inline, nothing to the network
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; " +
   "form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+// the screen picker also shows the pictures of the screens it offers, which the main process hands it as data: addresses
+export const CSP_PICK = CSP.replace("img-src 'self'", "img-src 'self' data:");
+export const cspOf = (host) => (host === "screenpick" ? CSP_PICK : CSP);
 
 // the files of a screen, by path: [kind, file under src/ui/]; the HTML (path "/") is built, not read
 export const FILES = Object.freeze({
   settings: { "/settings.js": ["js", "settings.js"], "/settings.css": ["css", "settings.css"] },
   find: { "/find.js": ["js", "find.js"], "/find.css": ["css", "find.css"] },
   setup: { "/setup.js": ["js", "setup.js"], "/setup.css": ["css", "setup.css"], "/logo.svg": ["svg", "logo.svg"] },
+  screenpick: { "/screenpick.js": ["js", "screenpick.js"], "/screenpick.css": ["css", "screenpick.css"] },
 });
 // the files of the screens that are the core's own (a checkout reads them there, beside desktop/; a built app carries a
 // copy in src/ui/): the hub's sign is its page's tab icon
@@ -85,6 +89,28 @@ export function setupPage(tr, lang = "en") {
 <p id="note" class="note"></p>
 </main>
 <script src="setup.js"></script>
+</body></html>`;
+}
+
+// what to share when a page asks to record the screen (spec §3.1): the app's own window over the hub's. The pictures and
+// the names of the screens and windows come from the main process; the page only draws them and sends back one id
+export function screenPickPage(tr, lang = "en") {
+  return `${head(tr("app.screen.title"), lang, "screenpick.css")}<body>
+<main aria-busy="true">
+<header><h1 id="title">${esc(tr("app.screen.title"))}</h1><p id="sub" data-text="${esc(tr("app.screen.sub"))}"></p></header>
+<div id="tabs" role="group" aria-label="${esc(tr("app.screen.kinds"))}" hidden>
+<button type="button" id="tab-screen" data-kind="screen" aria-pressed="false">${esc(tr("app.screen.tab_screens"))}</button>
+<button type="button" id="tab-window" data-kind="window" aria-pressed="false">${esc(tr("app.screen.tab_windows"))}</button>
+</div>
+<div id="grid" role="radiogroup" aria-label="${esc(tr("app.screen.grid"))}" hidden></div>
+<p id="loading" role="status">${esc(tr("app.screen.loading"))}</p>
+<p id="none" role="status" hidden>${esc(tr("app.screen.none"))}</p>
+<div id="denied" role="alert" hidden><h2>${esc(tr("app.screen.denied_title"))}</h2><p>${esc(tr("app.screen.denied"))}</p>
+<button type="button" id="settings">${esc(tr("app.screen.open_settings"))}</button></div>
+</main>
+<footer><button type="button" id="cancel">${esc(tr("app.screen.cancel"))}</button>
+<button type="button" id="share" class="primary" disabled>${esc(tr("app.screen.share"))}</button></footer>
+<script src="screenpick.js"></script>
 </body></html>`;
 }
 

@@ -67,10 +67,16 @@ test("permissions: three kinds, only the hub's page, only its main frame, the mi
   assert.equal(policy.permission("media", { ...page, mediaTypes: ["video"] }, HUB), false);
   assert.equal(policy.permission("media", { ...page, mediaTypes: ["audio", "video"] }, HUB), false);
   assert.equal(policy.permission("media", { ...page, mediaTypes: [] }, HUB), false);
-  for (const name of ["geolocation", "openExternal", "display-capture", "midi", "midiSysex", "hid", "serial", "usb",
+  for (const name of ["geolocation", "openExternal", "midi", "midiSysex", "hid", "serial", "usb",
     "pointerLock", "fullscreen", "clipboard-read", "idle-detection", "window-management"]) {
     assert.equal(policy.permission(name, page, HUB), false, name);
   }
+  // the screen's ask is let to the app's own picker (screenshare.askOk, the picker): the main frame of the hub's page only
+  assert.equal(policy.permission("display-capture", page, HUB), true);
+  assert.equal(policy.permission("display-capture", { ...page, isMainFrame: false }, HUB), false);
+  assert.equal(policy.permission("display-capture", { requestingUrl: "http://127.0.0.1:8788/", isMainFrame: true }, HUB), false);
+  assert.equal(policy.permissionCheck("display-capture", "https://example.test", HUB), false);
+  assert.equal(policy.permissionCheck("display-capture", "http://127.0.0.1:8787", HUB), false);   // asked, never "granted" to a check
   assert.equal(policy.permission("notifications", { ...page, isMainFrame: false }, HUB), false);
   assert.equal(policy.permission("notifications", { requestingUrl: "http://127.0.0.1:8788/", isMainFrame: true }, HUB), false);
   assert.equal(policy.permission("notifications", { requestingUrl: "https://example.test/", isMainFrame: true }, HUB), false);

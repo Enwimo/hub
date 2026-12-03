@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
 NODE = shutil.which("node")
 FILES = sorted((DESKTOP / "test").glob("*.test.mjs"))
-EXPECTED = ("csp", "fuses", "hubcmd", "hubs", "install", "loginstart", "menus", "policy", "proof", "screens", "settings", "shortcut", "ui",
+EXPECTED = ("csp", "fuses", "hubcmd", "hubs", "install", "loginstart", "menus", "policy", "proof", "screens", "screenshare", "settings", "shortcut", "ui",
             "waiting")
 ELECTRON = DESKTOP / "node_modules" / "electron" / "dist" / (
     "Electron.app/Contents/MacOS/Electron" if sys.platform == "darwin" else "electron")
@@ -51,6 +51,14 @@ class Desktop(unittest.TestCase):
         (the Mac's file runs on Linux too: HUB_DESKTOP_PLATFORM=darwin)"""
         wrap = () if sys.platform == "darwin" else (XVFB, "-a")
         self.run_file(DESKTOP / "e2e" / "native.e2e.mjs", timeout=600, wrap=wrap)
+
+    @unittest.skipUnless(ELECTRON.exists(), "no Electron in desktop/node_modules (npm run setup in desktop/)")
+    @unittest.skipUnless(sys.platform == "darwin" or (XVFB and os.name == "posix"), "no display: xvfb-run is needed")
+    def test_e2e_screen(self):
+        """node --test desktop/e2e/screen.e2e.mjs: a page's getDisplayMedia → the app's picker → the one source chosen, real
+        frames, video only; Cancel, a nested frame, a second ask, a reload, the right of the system denied"""
+        wrap = () if sys.platform == "darwin" else (XVFB, "-a")
+        self.run_file(DESKTOP / "e2e" / "screen.e2e.mjs", timeout=600, wrap=wrap)
 
     @unittest.skipUnless(ELECTRON.exists(), "no Electron in desktop/node_modules (npm run setup in desktop/)")
     @unittest.skipUnless(sys.platform == "darwin" or (XVFB and os.name == "posix"), "no display: xvfb-run is needed")
