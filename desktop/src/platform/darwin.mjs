@@ -271,9 +271,18 @@ class Native {
 
   // "keep both": a copy of this app beside the other one ("Hub 2.app"), out of quarantine as a move would leave it, and
   // the app starts again from there. -> true when it did
-  keepBoth(bundle) {
-    const dest = bundle && appinstall.besideName("/Applications", bundle);
-    if (!dest) return false;
+  async keepBoth(bundle) {
+    const place = bundle && appinstall.besideName("/Applications", bundle, { mine: appinstall.bundleId(bundle) });
+    if (!place) return false;
+    const dest = place.path;
+    if (place.own) {   // this app's copy of an earlier "keep both": to the Trash, as the move does with its earlier copy
+      try {
+        await shell.trashItem(dest);
+      } catch (e) {
+        this.ctx.log(`keep both: the earlier copy ${dest}: ${e.message}`);
+        return false;
+      }
+    }
     try {
       execFileSync("/usr/bin/ditto", [bundle, dest]);
       execFileSync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", dest]);

@@ -42,10 +42,14 @@ test("the move meets an app of the same name: our earlier copy is replaced, anot
   assert.equal(install.onConflict("exists", ours, null), "ask");                // an unreadable Info.plist is not ours
   assert.equal(install.onConflict("exists", null, null), "ask");
   assert.equal(install.onConflict("existsAndRunning", ours, ours), "no");
-  const taken = new Set(["/Applications/Hub 2.app"]);
-  assert.equal(install.besideName("/Applications", "/Volumes/Hub/Hub.app", (p) => taken.has(p)), "/Applications/Hub 3.app");
-  assert.equal(install.besideName("/Applications", "/x/Hub.app", () => false), "/Applications/Hub 2.app");
-  assert.equal(install.besideName("/Applications", "/x/Hub.app", () => true), null);
+  const taken = new Map([["/Applications/Hub 2.app", "com.example.hub"], ["/Applications/Hub 3.app", ours]]);
+  const at = { mine: ours, exists: (p) => taken.has(p), idOf: (p) => taken.get(p) ?? null };
+  // an earlier "keep both" of this app is its place again (replaced), not a third copy beside it
+  assert.deepEqual(install.besideName("/Applications", "/Volumes/Hub/Hub.app", at), { path: "/Applications/Hub 3.app", own: true });
+  taken.delete("/Applications/Hub 3.app");
+  assert.deepEqual(install.besideName("/Applications", "/Volumes/Hub/Hub.app", at), { path: "/Applications/Hub 3.app", own: false });
+  assert.deepEqual(install.besideName("/Applications", "/x/Hub.app", { exists: () => false }), { path: "/Applications/Hub 2.app", own: false });
+  assert.equal(install.besideName("/Applications", "/x/Hub.app", { mine: ours, exists: () => true, idOf: () => null }), null);
   const darwin = fs.readFileSync(new URL("../src/platform/darwin.mjs", import.meta.url), "utf8");
   assert.match(darwin, /appinstall\.onConflict\(type, appinstall\.bundleId\(bundle\), dest && appinstall\.bundleId\(dest\)\)/);
   for (const k of ["title", "detail", "both", "replace", "cancel"]) assert.match(darwin, new RegExp(`tr\\("app\\.move_other\\.${k}"\\)`));

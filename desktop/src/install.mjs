@@ -69,14 +69,16 @@ export function onConflict(type, mine, theirs) {
   return mine && theirs === mine ? "replace" : "ask";
 }
 
-// "keep both": the first free "<name> N.app" beside the other one, or null
-export function besideName(dir, bundle, exists = fs.existsSync) {
+// "keep both": where this app goes beside the other one -> {path, own} or null. An earlier "keep both" of this app (a
+// "<name> N.app" of its identifier, mine) is the place again — own: true, it is replaced, never a third copy beside it
+// with its own login item; else the first free "<name> N.app"
+export function besideName(dir, bundle, { mine = null, exists = fs.existsSync, idOf = bundleId } = {}) {
   const stem = path.basename(bundle, ".app");
-  for (let n = 2; n < 100; n++) {
-    const p = path.join(dir, `${stem} ${n}.app`);
-    if (!exists(p)) return p;
-  }
-  return null;
+  const names = Array.from({ length: 98 }, (_, i) => path.join(dir, `${stem} ${i + 2}.app`));
+  const own = mine ? names.find((p) => exists(p) && idOf(p) === mine) : null;
+  if (own) return { path: own, own: true };
+  const free = names.find((p) => !exists(p));
+  return free ? { path: free, own: false } : null;
 }
 
 // the bundle's identifier from its Info.plist (the XML a build writes), or null

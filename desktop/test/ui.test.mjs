@@ -133,16 +133,23 @@ test("the hub the setup screen installs: the main one; a check build's one insta
   for (const bad of [null, "", ",", "Bad", "a,Bad", 5, []]) assert.equal(platforms.onlyOf(bad), null, String(bad));
   const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
   assert.match(main, /const OWN = platforms\.installs\(ONLY, hubs\.MAIN\);/);
-  assert.match(main, /if \(!found\.length && !OWN\) \{/);   // the "no hub for this build" sheet only with nothing to install
+  // the "no hub for this build" sheet: nothing to install, or a check build on a platform with no install of its own
+  assert.match(main, /if \(!found\.length && \(!OWN \|\| \(ONLY && !platform\.traits\.install\)\)\) \{/);
 });
 
 test("the offer to move into Applications comes before any hub is opened or installed; a moved app stops there", () => {
   const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
   const ready = main.slice(main.indexOf("app.whenReady().then(async () => {"));
   assert.ok(ready.length < main.length, "the ready handler awaits");
-  const move = ready.indexOf("if (!atLogin && await native?.offerMove()) return;");
+  const move = ready.indexOf("const moved = await native.offerMove();\n      if (moved) return;");
   assert.ok(move > 0, "the offer is awaited and a move ends the run");
+  assert.ok(ready.indexOf("moving = true;") < move && ready.indexOf("moving = false;") > move, "what comes meanwhile waits");
   for (const after of ["openAll(", "link(u)"]) assert.ok(ready.indexOf(after) > move, `${after} only after the offer`);
+  // a Dock click or a second launch meanwhile opens nothing; a link waits, and goes with the app when it moves
+  assert.match(main, /function showAll\(\) \{\n  if \(moving\) return;/);
+  assert.match(main, /if \(moving\) \{[^}]*coldLinks\.push\(url\);\n    keepLinks\(/);
+  assert.ok(ready.indexOf("if (pending.length) keepLinks(pending);") < move);
+  assert.ok(ready.indexOf("coldLinks.unshift(...takeLinks());") < move, "the moved copy takes the links it was sent");
   // the login item is never put on from the dmg's place or App Translocation's copy
   assert.match(ready, /appSettings\.start\(\{ transient: install\.transient\(appBundle\(\)\) \}\)/);
   const settings = fs.readFileSync(path.join(UI, "..", "appsettings.mjs"), "utf8");

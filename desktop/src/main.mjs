@@ -721,6 +721,11 @@ async function trashApp() {
 }
 
 function link(url) {
+  if (moving) {   // after the answer to the move: here, or in the copy in Applications (keepLinks)
+    coldLinks.push(url);
+    keepLinks([...coldLinks, linkIn(process.argv)].filter(Boolean));
+    return true;
+  }
   const route = policy.deepLink(url);
   if (!route) {
     log(`link refused: ${String(url).slice(0, 200)}`);
@@ -746,7 +751,9 @@ function linkIn(argv) {
 function openAll({ quiet = false } = {}) {
   const found = present();
   if (!found.length) log("no hub on this machine");
-  if (!found.length && !OWN) {   // a check build for several instances installs none: they are put in place by hand
+  // a check build for several instances installs none (they are put in place by hand), nor does one on a platform with
+  // no install of its own (Windows, Linux for now): the sheet says which hub it is for
+  if (!found.length && (!OWN || (ONLY && !platform.traits.install))) {
     if (!quiet && !checkNone) {   // one at a time: every Dock click and second launch comes here
       checkNone = dialog.showMessageBox({ type: "info", buttons: [tr("app.update.ok")], message: tr("app.check.none_title"),
         detail: tr("app.check.none", { names: ONLY.join(", ") }) }).finally(() => { checkNone = null; });
@@ -769,12 +776,39 @@ function openAll({ quiet = false } = {}) {
 }
 
 function showAll() {
+  if (moving) return;   // the offer to move is on the screen: what opens comes after its answer
   if (setup.busy()) appui.openSetup(setup);   // an install (or a repair) on its way: its screen first
   else if (open.size) for (const hub of open.values()) hub.reveal();
   else openAll();
 }
 
 const coldLinks = [];   // links macOS handed over before "ready" (open-url): they decide what opens first
+let moving = false;     // the offer to move into Applications is on the screen: a Dock click, a second launch, a link wait
+
+// links that came just before the app moved into Applications: the copy it starts again from takes them (`hub open`
+// waits for an ack), fresh ones only and once. The same file for both copies: one app, one folder of its data
+const MOVED_LINKS_MS = 120000;
+const movedLinks = () => path.join(app.getPath("userData"), "moved-links.json");
+
+function keepLinks(urls) {
+  try {
+    fs.writeFileSync(movedLinks(), JSON.stringify({ at: Date.now(), urls }), { mode: 0o600 });
+  } catch (e) {
+    log(`links kept for the move: ${e.message}`);
+  }
+}
+
+function takeLinks() {
+  let doc = null;
+  try {
+    doc = JSON.parse(fs.readFileSync(movedLinks(), "utf8"));
+    fs.rmSync(movedLinks(), { force: true });
+  } catch {
+    return [];
+  }
+  const fresh = doc && typeof doc.at === "number" && Date.now() - doc.at >= 0 && Date.now() - doc.at < MOVED_LINKS_MS;
+  return fresh && Array.isArray(doc.urls) ? doc.urls.filter((u) => typeof u === "string" && u.startsWith("icons8-hub:")) : [];
+}
 
 function start() {
   app.on("web-contents-created", (event, contents) => {
@@ -836,7 +870,16 @@ function start() {
     // the offer to move into Applications comes before anything is opened or installed (spec §6): a hub installed and
     // linked from the dmg's place would be tied to a path that is gone at the next start. Moved — the app starts again
     // from Applications and this run ends here
-    if (!atLogin && await native?.offerMove()) return;
+    coldLinks.unshift(...takeLinks());   // links the copy that moved here got before it moved
+    if (!atLogin && native) {
+      moving = true;   // a Dock click, a second launch or a link meanwhile wait for the answer
+      const pending = [...coldLinks, linkIn(process.argv)].filter(Boolean);
+      if (pending.length) keepLinks(pending);
+      const moved = await native.offerMove();
+      if (moved) return;
+      moving = false;
+      if (pending.length) takeLinks();   // not moved: this run takes them itself
+    }
     const urls = [...coldLinks.splice(0), linkIn(process.argv)].filter(Boolean);
     const shown = urls.map((u) => link(u)).filter(Boolean).length;   // every link: each `hub open` waits for its ack
     // started by the login with "keep the hub ready" off: no page behind a hidden window, the menu bar icon is the door
