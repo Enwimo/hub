@@ -1727,6 +1727,86 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"until": "document.title === 'Hub'", "ms": 15000}, {"eval": look})
         self.assertEqual(json.loads(got[1]["eval"]), ["Hub", TAB_ICONS, "1,2,0"])         # the plain icon and a cleared badge
 
+    # Web Notifications of the page (notify.js), faked: what the page sent and closed, a page never in front
+    NOTES = ("window.__notes = []; document.hasFocus = () => false;"
+             "class N { constructor(title, o) { Object.assign(this, { title, body: o.body, tag: o.tag, closed: false });"
+             " window.__notes.push(this); } close() { this.closed = true; } }"
+             "N.permission = 'granted'; N.requestPermission = async () => { window.__asked = 1; return 'granted'; };"
+             "window.Notification = N;")
+    IN_APP = "Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/156.0 HubDesktop/1.0.0' });"
+    SEEN = "JSON.stringify(window.__notes.map((n) => [n.title, n.body, n.tag, n.closed]))"
+
+    def waiting_pair(self):
+        for n in "ab":
+            self.ev("session.requested", n, session_id=f"s-{n}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", n, session_id=f"s-{n}")
+            self.ev("turn.started", n, marker=None, prompt_head="x")
+
+    def test_the_app_window_notifies_each_new_question_and_takes_back_the_answered(self):
+        # the desktop app's window (User-Agent HubDesktop/…): a notification per new open question, the question's tag;
+        # what was open before the page loaded is not repeated, a snapshot does not double it, the answer takes it away,
+        # a click lands on the card
+        self.waiting_pair()
+        self.ev("permission.requested", "a", request_id="r0", tool="Bash", input={"command": "ls"})
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/", "init": self.IN_APP + self.NOTES},
+                        {"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"]), [])   # open before the page: the tab title tells, not a banner
+        long = "Ship the tile cache to the edge before the release? " + "Every region gets its own copy. " * 8
+        self.ev("permission.requested", "b", request_id="r1", tool="AskUserQuestion", interactive=True, input={
+            "questions": [{"question": long, "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        got = self.page({"until": "window.__notes.length === 1", "ms": 15000}, {"eval": self.SEEN})
+        (title, body, tag, closed), = json.loads(got[-1]["eval"])
+        self.assertEqual(title, "b")
+        self.assertEqual(len(body), 140)
+        self.assertTrue(body.startswith("Ship the tile cache") and body.endswith("…"), body)
+        self.assertRegex(tag, r"^q\d+$")
+        self.assertFalse(closed)
+        self.ev("turn.started", "a", marker=None, prompt_head="y")   # another snapshot, the same questions
+        got = self.page({"sleep": 1500}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+        self.ev("permission.answered", "b", request_id="r1", channel="web", owner=True, answers={long: "Yes"})
+        got = self.page({"until": "window.__notes[0].closed", "ms": 15000}, {"eval": self.SEEN})
+        self.assertTrue(json.loads(got[-1]["eval"])[0][3])   # answered: its notification is gone
+        self.ev("permission.requested", "a", request_id="r2", tool="AskUserQuestion", interactive=True, input={
+            "questions": [{"question": "Rename the maps session?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        # the card's address (the page takes /qN off it once it has landed on the card)
+        got = self.page({"until": "window.__notes.length === 2", "ms": 15000}, {"eval": self.SEEN},
+                        {"eval": "(window.__notes[1].onclick(), location.hash)"}, {"eval": "window.__notes[1].closed"})
+        note = json.loads(got[1]["eval"])[1]
+        self.assertEqual(note[:2], ["a", "Rename the maps session?"])
+        self.assertEqual(got[2]["eval"], f"#/s/a/{note[2]}")
+        self.assertTrue(got[3]["eval"])
+
+    def test_a_browser_notifies_only_with_the_tick_and_never_in_front(self):
+        # a browser tab: off by default (several tabs, Telegram already tells); the tick in Settings → Look turns it on and
+        # asks the browser's permission on the click; a page in front sends none
+        self.waiting_pair()
+        tick = ("[...document.querySelectorAll('label.opt')].find((l) => l.textContent.includes('Questions waiting for you'))"
+                ".querySelector('input')")
+        got = self.page({"local": {"hub.settingsTab": "theme"}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/settings", "init": self.NOTES.replace(
+                            "N.permission = 'granted'", "N.permission = 'default'")},
+                        {"wait": "Questions waiting for you"}, {"eval": f"{tick}.checked"})
+        self.assertFalse(got[-1]["eval"])
+        self.ev("permission.requested", "a", request_id="r1", tool="Bash", input={"command": "ls"})
+        got = self.page({"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"]), [])   # off: nothing
+        got = self.page({"eval": f"{tick}.click(), 1"}, {"sleep": 300},
+                        {"eval": "[localStorage.getItem('hub.notify'), window.__asked || 0]"})
+        self.assertEqual(got[-1]["eval"], ["1", 1])   # kept in this browser, the permission asked on the click
+        got = self.page({"eval": "Notification.permission = 'granted', 1"})
+        self.ev("permission.requested", "b", request_id="r2", tool="Bash", input={"command": "make maps"})
+        got = self.page({"until": "window.__notes.length === 1", "ms": 15000}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"])[0][0], "b")
+        got = self.page({"eval": "document.hasFocus = () => true, 1"})   # the page in front
+        self.ev("permission.requested", "a", request_id="r3", tool="Bash", input={"command": "make tiles"})
+        got = self.page({"until": "document.title === '(3) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+        got = self.page({"eval": "document.hasFocus = () => false, 1"})   # what came while in front stays seen
+        self.ev("turn.started", "a", marker=None, prompt_head="y")
+        got = self.page({"sleep": 1500}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+
     def test_the_tab_counts_the_open_questions_not_the_sessions_that_wait(self):
         # owner report: one session has two open questions, the tab said (1). The pill counts sessions, the tab counts
         # what waits for an answer

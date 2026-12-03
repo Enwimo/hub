@@ -16,6 +16,7 @@ import { isOpen, setOpen, foldDefault } from "./fold.js";
 import { matcher, setKeyboards } from "./names.js";
 import { layout, explicitGroup, hasGroup, addGroup, resetLayout, renaming, renameField, keepingEditor, startRenaming,
   groupMenu, iconButton, bindDrag, isDragging, markDirty, NONE } from "./groups.js";
+import { notifyWaiting, waitingItems } from "./notify.js";
 
 const GLYPH = { idle: "●", busy: "⠋", starting: "⠋", dialog: "?", held: "⌨", asleep: "·", failed: "✕", closed: "·", absent: "·" };
 // the row icon follows the core status (a terminal window without a form — working, a sleeping session with a question —
@@ -682,12 +683,9 @@ function attentionPill() {
   p.title = `${label}: ${list.map((s) => s.name).join(", ")}`;
 }
 
-// open questions of all sessions: cards and permission requests (pending) plus tool requests that need you.
-// The pill counts sessions, the tab counts what is waiting for an answer
-function openQuestions() {
-  return S.snap.sessions.filter(waitsOwner)
-    .reduce((n, s) => n + (s.pending || []).length + needsOwner(s).length, 0);
-}
+// open questions of all sessions: cards and permission requests (pending) plus tool requests that need you
+// (notify.js waitingItems — the same list sends the notifications). The pill counts sessions, the tab counts what is
+// waiting for an answer
 
 // the tab itself says that questions wait for you (the sessions of the pill, counted by their questions): "(N) <hub name>"
 // in the title and a red dot on the icon; the number goes to the app badge where the browser has one. It is a state, not
@@ -696,7 +694,8 @@ function openQuestions() {
 // comes from settings; the tab title matches the hub row
 let tabWaits = null;   // null: the first snapshot syncs the app badge even at 0 (a reload keeps the OS badge)
 function tabSignal() {
-  const n = openQuestions(), name = hubLabel();
+  const items = waitingItems(), n = items.length, name = hubLabel();
+  notifyWaiting(items);
   const title = n ? `(${n}) ${name}` : name;
   if (document.title !== title) document.title = title;
   if (n === tabWaits) return;
