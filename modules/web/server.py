@@ -2034,6 +2034,19 @@ class Web:
         self._code, self._code_at = out, time.time()
         return out
 
+    def release_now(self):
+        """The release this hub runs ("1.12.0") for the desktop app's hello: the code layer's manifest, else the newest
+        release tag in the code; None — not known. Cached for a minute: hello is asked without the password and must stay
+        cheap (not code(): it runs several git commands and reads CHANGES.md)."""
+        if time.time() - getattr(self, "_rel_at", 0) < 60:
+            return self._rel
+        from core import appwatch, version
+        repo = os.path.dirname(os.path.dirname(HERE))
+        got = str((appwatch.manifest(repo).get("version") if appwatch.layer(repo)
+                   else version.release(repo, self.state_dir)) or "")
+        self._rel, self._rel_at = (got[1:] if got.startswith("v") else got) or None, time.time()
+        return self._rel
+
     def version(self):
         """The page code version: the content of the static/ files and the extensions' code (js, css, html, manifest). When
         it changes, open tabs reload themselves. An extension's data (its process writes json next to it) and .git are
@@ -2889,6 +2902,11 @@ class Web:
                 # slip it under its own click; on every response, refusals included
                 self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
+                # the desktop app's check that this hub answers, not a process that took the port (core/pagepass.proof)
+                from core import pagepass
+                proof = pagepass.proof_header(web.state_dir, getattr(self, "headers", None), self.server.server_address[1])
+                if proof:
+                    self.send_header("X-Hub-Proof", proof)
                 super().end_headers()
 
             def setup(self):
@@ -3003,6 +3021,35 @@ class Web:
                         if signin.secure(web, self):
                             cookie = pagepass.renewal(self.headers, secure=True)
                         self.send_header("Set-Cookie", cookie)
+
+            def app_hello(self):
+                """GET /api/app/hello?nonce=<64 hex>: the desktop app asks who is on this port (spec of the Mac app §2.2).
+                This machine only and before the page's password: the hub's name, version and language, its "Files"
+                address and the proof that this is the hub whose token the app reads (core/pagepass.proof). v is the
+                contract's version: a new field keeps it, a changed meaning is a new v."""
+                from core import pagepass
+                if not access.local(self.headers.get("Host"), self.client_address[0], headers=self.headers):
+                    return self.send(403, self.err(self.not_local("web.srv.err_localhost")))
+                asked = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("nonce") or []
+                if len(asked) != 1 or not pagepass.hello_nonce(asked[0]):
+                    return self.send(400, self.err(self.t("web.srv.err_app_nonce")))
+                proof = pagepass.proof(web.state_dir, asked[0], self.server.server_address[1])
+                if not proof:   # the page's start writes the token: a moment before it, nothing to prove with
+                    return self.send(503, self.err(self.t("web.srv.err_app_starting")))
+                try:
+                    cfg = web.config()
+                except (OSError, ValueError):
+                    cfg = {}
+                lang = web.hub_lang(cfg)
+                mine = web.instance_name()
+                return self.send(200, json.dumps({
+                    "v": 1, "hub": mine or "main",
+                    "name": str(cfg.get("title") or "").strip() or mine or i18n.tr(lang, "web.hub.default_title"),
+                    "version": web.release_now(), "lang": lang,
+                    "files": f"http://127.0.0.1:{files_port(web.state_dir)}",
+                    # the app's floor and the last good build come from releases.json with the app's own builds
+                    "desktop_min": None, "desktop_ok": None,
+                    "proof": proof}, ensure_ascii=False, separators=(",", ":")))
 
             def not_local(self, key):
                 """The refusal for a request local_host turned away: one that came through a proxy or tunnel says so;
@@ -3171,6 +3218,8 @@ class Web:
                 web.req.lang = self.lang   # response texts use this request's language (Web.t), only when needed
                 if access.cross_site(self):
                     return self.send(403, self.err(self.t("web.srv.err_cross_site")))
+                if self.path.split("?")[0] == "/api/app/hello":   # the desktop app: who is on this port, before the password
+                    return self.app_hello()
                 from modules.web import pagekeyweb   # the old link with a key of the state "key" (core/pagepass.py)
                 if pagekeyweb.from_link(web, self):
                     return
@@ -3369,21 +3418,30 @@ class Web:
                     if not got:
                         return self.send(404, self.err(self.t("web.srv.err_no_steps")))
                     return self.send(200, json.dumps(got, ensure_ascii=False))
-                if self.path.startswith("/api/history?"):  # the feed's past: the core's live feed, then the journal archives
+                # the feed's past: the core's live feed, then the journal archives; /files — only the rows with a file in
+                # them (a panel of the chat's files), the same pages, cursor and checks
+                files = self.path.startswith("/api/history/files?")
+                if self.path.startswith("/api/history?") or files:
                     q = parse_qs(urlparse(self.path).query)
                     name = (q.get("session") or [""])[0]
                     before = query_number(q, "before", 10 ** 12)
                     n = min(query_number(q, "n", 100), 500)
+                    keep = views.shown_line
+                    if files:
+                        exts = [e.strip() for e in (q.get("ext") or [""])[0].split(",") if e.strip()][:64]   # "png, mp4" too
+                        if exts and not views.file_exts(exts):   # asked to narrow: no valid entry is not "any extension"
+                            return self.send(400, self.err(self.t("web.srv.err_files_ext")))
+                        pattern = views.file_pattern(exts)
+                        keep = lambda it: views.file_line(it, pattern)  # noqa: E731
                     from core.history import names
                     with self.reading():
                         live = list(web.tail.reader.timelines.get(name) or [])
                         known = names(web.tail.reader.state, name)
                     if "after" in q:   # a window around a search hit: rows newer than after
-                        page = web.history.newer(name, query_number(q, "after", 0), n, live, keep=views.shown_line,
-                                                 names=known)
+                        page = web.history.newer(name, query_number(q, "after", 0), n, live, keep=keep, names=known)
                     else:
-                        page = web.history.older(name, before, n, live, build=False, keep=views.shown_line, names=known)
-                    return self.send(200, json.dumps(page, ensure_ascii=False))
+                        page = web.history.older(name, before, n, live, build=False, keep=keep, names=known)
+                    return self.send(200, json.dumps({**page, "files": True} if files else page, ensure_ascii=False))
                 if self.path.startswith("/api/history/search?"):  # text search in the feed's past (older than what is loaded)
                     q = parse_qs(urlparse(self.path).query)
                     name, text = (q.get("session") or [""])[0], (q.get("q") or [""])[0]

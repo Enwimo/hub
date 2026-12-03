@@ -1043,6 +1043,14 @@ class Files:
             def log_message(self, *_):
                 pass
 
+            def end_headers(self):
+                # the desktop app's check that this hub answers (core/pagepass.proof): the token of the page of this hub
+                from core import pagepass
+                proof = pagepass.proof_header(files.state_dir, getattr(self, "headers", None), self.server.server_address[1])
+                if proof:
+                    self.send_header("X-Hub-Proof", proof)
+                super().end_headers()
+
             def allowed(self):
                 """localhost is as for the hub page; from the tailnet, only the owner (modules/tailnet/access.py)."""
                 return access.allowed(files.state_dir, self.headers.get("Host"), self.client_address[0],

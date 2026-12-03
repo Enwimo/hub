@@ -1727,6 +1727,86 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"until": "document.title === 'Hub'", "ms": 15000}, {"eval": look})
         self.assertEqual(json.loads(got[1]["eval"]), ["Hub", TAB_ICONS, "1,2,0"])         # the plain icon and a cleared badge
 
+    # Web Notifications of the page (notify.js), faked: what the page sent and closed, a page never in front
+    NOTES = ("window.__notes = []; document.hasFocus = () => false;"
+             "class N { constructor(title, o) { Object.assign(this, { title, body: o.body, tag: o.tag, closed: false });"
+             " window.__notes.push(this); } close() { this.closed = true; } }"
+             "N.permission = 'granted'; N.requestPermission = async () => { window.__asked = 1; return 'granted'; };"
+             "window.Notification = N;")
+    IN_APP = "Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/156.0 HubDesktop/1.0.0' });"
+    SEEN = "JSON.stringify(window.__notes.map((n) => [n.title, n.body, n.tag, n.closed]))"
+
+    def waiting_pair(self):
+        for n in "ab":
+            self.ev("session.requested", n, session_id=f"s-{n}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", n, session_id=f"s-{n}")
+            self.ev("turn.started", n, marker=None, prompt_head="x")
+
+    def test_the_app_window_notifies_each_new_question_and_takes_back_the_answered(self):
+        # the desktop app's window (User-Agent HubDesktop/…): a notification per new open question, the question's tag;
+        # what was open before the page loaded is not repeated, a snapshot does not double it, the answer takes it away,
+        # a click lands on the card
+        self.waiting_pair()
+        self.ev("permission.requested", "a", request_id="r0", tool="Bash", input={"command": "ls"})
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/", "init": self.IN_APP + self.NOTES},
+                        {"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"]), [])   # open before the page: the tab title tells, not a banner
+        long = "Ship the tile cache to the edge before the release? " + "Every region gets its own copy. " * 8
+        self.ev("permission.requested", "b", request_id="r1", tool="AskUserQuestion", interactive=True, input={
+            "questions": [{"question": long, "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        got = self.page({"until": "window.__notes.length === 1", "ms": 15000}, {"eval": self.SEEN})
+        (title, body, tag, closed), = json.loads(got[-1]["eval"])
+        self.assertEqual(title, "b")
+        self.assertEqual(len(body), 140)
+        self.assertTrue(body.startswith("Ship the tile cache") and body.endswith("…"), body)
+        self.assertRegex(tag, r"^q\d+$")
+        self.assertFalse(closed)
+        self.ev("turn.started", "a", marker=None, prompt_head="y")   # another snapshot, the same questions
+        got = self.page({"sleep": 1500}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+        self.ev("permission.answered", "b", request_id="r1", channel="web", owner=True, answers={long: "Yes"})
+        got = self.page({"until": "window.__notes[0].closed", "ms": 15000}, {"eval": self.SEEN})
+        self.assertTrue(json.loads(got[-1]["eval"])[0][3])   # answered: its notification is gone
+        self.ev("permission.requested", "a", request_id="r2", tool="AskUserQuestion", interactive=True, input={
+            "questions": [{"question": "Rename the maps session?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        # the card's address (the page takes /qN off it once it has landed on the card)
+        got = self.page({"until": "window.__notes.length === 2", "ms": 15000}, {"eval": self.SEEN},
+                        {"eval": "(window.__notes[1].onclick(), location.hash)"}, {"eval": "window.__notes[1].closed"})
+        note = json.loads(got[1]["eval"])[1]
+        self.assertEqual(note[:2], ["a", "Rename the maps session?"])
+        self.assertEqual(got[2]["eval"], f"#/s/a/{note[2]}")
+        self.assertTrue(got[3]["eval"])
+
+    def test_a_browser_notifies_only_with_the_tick_and_never_in_front(self):
+        # a browser tab: off by default (several tabs, Telegram already tells); the tick in Settings → Look turns it on and
+        # asks the browser's permission on the click; a page in front sends none
+        self.waiting_pair()
+        tick = ("[...document.querySelectorAll('label.opt')].find((l) => l.textContent.includes('Notify about questions waiting'))"
+                ".querySelector('input')")
+        got = self.page({"local": {"hub.settingsTab": "theme"}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/settings", "init": self.NOTES.replace(
+                            "N.permission = 'granted'", "N.permission = 'default'")},
+                        {"wait": "Notify about questions waiting"}, {"eval": f"{tick}.checked"})
+        self.assertFalse(got[-1]["eval"])
+        self.ev("permission.requested", "a", request_id="r1", tool="Bash", input={"command": "ls"})
+        got = self.page({"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"]), [])   # off: nothing
+        got = self.page({"eval": f"{tick}.click(), 1"}, {"sleep": 300},
+                        {"eval": "[localStorage.getItem('hub.notify'), window.__asked || 0]"})
+        self.assertEqual(got[-1]["eval"], ["1", 1])   # kept in this browser, the permission asked on the click
+        got = self.page({"eval": "Notification.permission = 'granted', 1"})
+        self.ev("permission.requested", "b", request_id="r2", tool="Bash", input={"command": "make maps"})
+        got = self.page({"until": "window.__notes.length === 1", "ms": 15000}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"])[0][0], "b")
+        got = self.page({"eval": "document.hasFocus = () => true, 1"})   # the page in front
+        self.ev("permission.requested", "a", request_id="r3", tool="Bash", input={"command": "make tiles"})
+        got = self.page({"until": "document.title === '(3) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+        got = self.page({"eval": "document.hasFocus = () => false, 1"})   # what came while in front stays seen
+        self.ev("turn.started", "a", marker=None, prompt_head="y")
+        got = self.page({"sleep": 1500}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+
     def test_the_tab_counts_the_open_questions_not_the_sessions_that_wait(self):
         # owner report: one session has two open questions, the tab said (1). The pill counts sessions, the tab counts
         # what waits for an answer
@@ -3727,7 +3807,7 @@ class PageInChrome(test_web.WebTest):
                                  "document.querySelector('form.inputbox .pchip')?.textContent || '']"},
                         {"eval": "(window.__in.set({text: '', files: []}), JSON.stringify(window.__in.draft()))"},
                         {"eval": "JSON.stringify(Object.keys(window.__in).sort())"})
-        self.assertEqual(json.loads(got[3]["eval"]), [{"clock": 1, "composerTransport": 1, "composerLeading": 1, "views": 1, "viewToolbar": 1, "openSettings": 1, "receipt": 1, "banner": 1, "subgroups": 1, "dictate": 1, "sidebar": 1, "inputRecord": 1, "messageAt": 1, "viewBadge": 1, "themeOptions": 1, "viewSearch": 1, "cardAt": 1}, True])
+        self.assertEqual(json.loads(got[3]["eval"]), [{"clock": 1, "composerTransport": 1, "composerLeading": 1, "views": 1, "viewToolbar": 1, "openSettings": 1, "receipt": 1, "banner": 1, "subgroups": 1, "dictate": 1, "sidebar": 1, "inputRecord": 1, "messageAt": 1, "viewBadge": 1, "themeOptions": 1, "viewSearch": 1, "cardAt": 1, "asidePanel": 1}, True])
         self.assertEqual(got[8]["eval"], "In queue: will go later.")   # the plugin transport's phrase, as is
         bodies = json.loads(got[13]["eval"])
         self.assertEqual(len(bodies), 2)
@@ -4518,6 +4598,97 @@ class PageInChrome(test_web.WebTest):
             self.assertTrue(again["hintShown"], (width, again))
             self.assertIn("Already away (since", again["hint"])                       # a repeat is not silence and not "noted" again
             self.assertIn("until /back", again["hint"])
+
+    DEPUTY = {"person": {"id": "c0000a0b1", "name": "Anna Lee"}, "names": ["Anna"], "zone": "map tiles and stage rollouts",
+              "path": {"kind": "via", "session": "a", "address": {"teams_chat": "19:abc"}}, "channel": "cli", "owner": True}
+
+    def journal_events(self):
+        return list(journal.read(self.j.path))
+
+    def test_the_command_hints_show_what_a_command_takes_and_arrows_complete_it(self):
+        # a command's hint must show what it takes (the `deputies` mode of /away was invisible), for every command.
+        # After "/away " the popup lists the modes of the command, each with its own line; arrows choose, Tab completes
+        self.away_stand()
+        self.ev("contact.deputy_set", None, **self.DEPUTY)
+        self.settle()
+        names = "[...document.querySelectorAll('.cmd-menu .cmd-row')].map((r) => [r.querySelector('.nm').textContent, r.querySelector('.what').textContent])"
+        field = "document.querySelector('#msg').value"
+        key = ("(k) => { const e = new KeyboardEvent('keydown', {key: k, bubbles: true, cancelable: true}); "
+               "document.querySelector('#msg').dispatchEvent(e); return document.querySelector('#msg').value; }")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('#msg')"},
+                        {"eval": self.fn(self.TYPE, "#msg", "/away ")}, {"eval": names},
+                        {"eval": self.fn(key, "ArrowDown")}, {"eval": self.fn(key, "ArrowDown")},
+                        {"eval": self.fn(key, "Tab")}, {"eval": field}, {"eval": names},
+                        {"eval": self.fn(key, "ArrowDown")}, {"eval": self.fn(key, "Tab")}, {"eval": field})
+        rows = got[3]["eval"]
+        self.assertEqual([r[0] for r in rows], ["/away", "/away <hours>", "/away deputies"])
+        self.assertEqual(rows[0][1], "until I'm back")
+        self.assertIn("their areas go to the deputies", rows[2][1])
+        self.assertEqual(got[7]["eval"], "/away deputies ")           # arrows and Tab: the third row, typed in the field
+        again = got[8]["eval"]
+        self.assertEqual([r[0] for r in again], ["/away deputies", "/away deputies Anna Lee"])   # and the deputies named after it
+        self.assertEqual(again[0][1], "all deputies")
+        self.assertEqual(again[1][1], "map tiles and stage rollouts")                            # with their areas
+        self.assertEqual(got[-1]["eval"], "/away deputies Anna Lee")
+        # a second Enter runs it, the first one only completed; hours before "deputies": "/away 3 " offers both
+        got = self.page({"eval": self.fn(self.KEY, "#msg", False)}, {"until": f"{field} === ''", "ms": 6000},
+                        {"until": "!document.getElementById('away').hidden", "ms": 6000})
+        away = [e for e in self.journal_events() if e["type"] == "owner.away"]
+        self.assertEqual([e["data"].get("deputies") for e in away], [["Anna Lee"]])   # a name with a space goes whole
+        got = self.page({"eval": self.fn(self.TYPE, "#msg", "/away 3 ")}, {"eval": names},
+                        {"eval": self.fn(self.TYPE, "#msg", "/spec ")}, {"eval": names},
+                        {"eval": self.fn(key, "ArrowDown")}, {"eval": self.fn(key, "Tab")}, {"eval": field},
+                        {"eval": self.fn(self.TYPE, "#msg", "/compact ")}, {"eval": names},
+                        {"eval": self.fn(self.TYPE, "#msg", "/stop ")}, {"eval": names})
+        self.assertEqual([r[0] for r in got[1]["eval"]], ["/away 3", "/away 3 deputies"])
+        self.assertEqual(got[1]["eval"][0][1], "for 3 h")
+        self.assertEqual([r[0] for r in got[3]["eval"]], ["/spec on", "/spec off"])
+        self.assertEqual(got[6]["eval"], "/spec off")
+        self.assertEqual([r[0] for r in got[8]["eval"]], ["/compact", "/compact [what to keep]"])
+        self.assertEqual(got[10]["eval"], [])                                                    # a command without arguments: as before
+        # a row that waits for a value never runs the command on Enter (it only types itself); hours typed with no space after them
+        # still show their row
+        got = self.page({"eval": self.fn(self.TYPE, "#msg", "/away ")}, {"eval": self.fn(key, "ArrowDown")},
+                        {"eval": self.fn(self.KEY, "#msg", False)}, {"sleep": 400}, {"eval": field},
+                        {"eval": self.fn(self.TYPE, "#msg", "/away 3")}, {"eval": names},
+                        {"eval": self.fn(self.TYPE, "#msg", "/away deputies Anna L")}, {"eval": names})
+        self.assertEqual(got[4]["eval"], "/away ")
+        self.assertEqual(len([e for e in self.journal_events() if e["type"] == "owner.away"]), 1)   # only the first one ran
+        self.assertEqual([r[0] for r in got[6]["eval"]], ["/away 3"])
+        self.assertEqual([r[0] for r in got[8]["eval"]], ["/away deputies Anna Lee"])             # a name with a space is matched whole
+
+    def test_the_away_item_of_the_burger_menu_goes_away_and_comes_back(self):
+        # the ☰ menu has an «Away…» item: where going away for a vacation, and handing it to the deputies, can be found.
+        self.away_stand()
+        self.ev("contact.deputy_set", None, **self.DEPUTY)
+        self.settle()
+        item = "document.querySelector('#nav-extra .away-nav')"
+        read = (f"(() => {{ const n = {item}; const d = document.querySelector('dialog.away-dlg'); return {{item: n && [...n.querySelectorAll('.nm, .lb')].map((x) => x.textContent), "
+                "open: !!d && d.open, text: d && d.open ? d.innerText : ''}; })()")
+        click = "(sel) => { document.querySelector(sel).click(); return 1; }"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('#navmenu')"},
+                        {"eval": self.fn(click, "#navmenu")}, {"until": f"!!{item}", "ms": 6000}, {"eval": read},
+                        {"eval": self.fn(click, "#nav-extra .away-nav")}, {"until": "!!document.querySelector('dialog.away-dlg[open]')", "ms": 6000},
+                        {"eval": read})
+        self.assertEqual(got[4]["eval"]["item"], ["Away…", "You are here"])
+        panel = got[-1]["eval"]["text"]
+        for word in ("Until I'm back", "A week", "Two weeks", "Anna Lee", "map tiles and stage rollouts", "Go away"):
+            self.assertIn(word, panel)
+        # a week, the deputies handed their areas: the same request as "/away 168 deputies"
+        pick = ("(() => { const d = document.querySelector('dialog.away-dlg'); "
+                "[...d.querySelectorAll('input[name=away-term]')].find((r) => r.value === '168').click(); "
+                "d.querySelector('.away-deps input[type=checkbox]').click(); d.querySelector('button[type=submit]').click(); return 1; })()")
+        self.page({"eval": pick}, {"until": "!document.querySelector('dialog.away-dlg[open]')", "ms": 6000},
+                  {"until": "!document.getElementById('away').hidden", "ms": 6000})
+        (ev,) = [e for e in self.journal_events() if e["type"] == "owner.away"]
+        self.assertEqual((ev["data"].get("hours"), ev["data"].get("deputies")), (168, True))
+        got = self.page({"until": f"{item}.querySelector('.lb').textContent.includes('Away until')", "ms": 6000},
+                        {"eval": self.fn(click, "#nav-extra .away-nav")}, {"until": "!!document.querySelector('dialog.away-dlg[open]')", "ms": 6000},
+                        {"eval": read})
+        self.assertIn("Away since", got[-1]["eval"]["text"])                                # already away: the panel says so
+        back = "[...document.querySelectorAll('dialog.away-dlg .btns button')].find((b) => b.textContent === \"I'm back\").click()"
+        self.page({"eval": back}, {"until": "document.getElementById('away').hidden", "ms": 6000})
+        self.assertEqual([e["type"] for e in self.journal_events() if e["type"] == "owner.back"], ["owner.back"])
 
     def test_a_card_the_hub_never_took_is_not_left_in_its_queue_after_the_owner_is_back(self):
         # the hub was busy while the owner was away: the card for it waited in its queue, and after his return the page
@@ -13379,6 +13550,143 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(got[4]["until"], got[4])                      # opened by itself
         self.assertLess(got[-1]["eval"], 50, "render and ctx.open() looped")
 
+    def test_a_panel_with_its_own_button(self):
+        # API 1.44: opener: false — the core draws no "open" button for the panel (the plugin has its own in the
+        # header); ctx.isOpen() tells the panel's state without the markup, ctx.redraw() draws it again from the plugin's
+        # own handler, ctx.area() is where the chat is
+        from unittest import mock
+        path = os.path.join(self.state, "plug-side-own")
+        os.makedirs(path)
+        with open(os.path.join(path, "hub-plugin.json"), "w") as f:
+            json.dump({"name": "side-own", "description": "panel", "why": "w", "web": "main.js", "hub": "^1.44"}, f)
+        cfg = os.path.join(self.state, "hub.json")
+        with open(cfg, "w") as f:
+            json.dump({"extensions": {"side-own": {"path": path, "web": "main.js"}}}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        with open(os.path.join(path, "main.js"), "w") as f:
+            f.write("let text = 'first', ctx = null;\n"
+                    "export default function register(hub) {\n"
+                    "  window.sideCaps = hub.capabilities.asidePanel;\n"
+                    "  window.sideCtx = () => ctx;\n"
+                    "  window.sideSet = (t) => { text = t; ctx.redraw(); };\n"
+                    "  hub.addSlot('session.aside', { id: 'probe', title: 'Files', opener: false,"
+                    " render(root, snap, c) { ctx = c; root.textContent = text; } });\n}\n")
+        self.quiet_feed()
+        side = "!!document.querySelector('.side') && !document.querySelector('.side').hidden"
+        text = "document.querySelector('.side')?.innerText || ''"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                        {"eval": "localStorage.setItem('hub.side', 'closed'); 1"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                        {"errors": 1500}, {"wait": "go ahead"},
+                        {"until": "typeof window.sideCtx === 'function' && !!window.sideCtx()", "ms": 5000},
+                        {"eval": "[window.sideCaps, window.sideCtx().isOpen(), !!document.querySelector('.side-toggle'),"
+                                 " document.querySelector('.grip.right').hidden]"},
+                        {"eval": "window.sideCtx().open(); 1"}, {"until": side, "ms": 5000},
+                        {"eval": "window.sideCtx().isOpen()"},
+                        {"eval": "window.sideSet('second'); 1"}, {"until": text + ".includes('second')", "ms": 3000},
+                        {"eval": "(() => { const a = window.sideCtx().area(), m = document.querySelector('main')"
+                                 ".getBoundingClientRect(); return !!a && a.width === m.width && a.left === m.left; })()"},
+                        {"eval": "window.sideCtx().close(); 1"}, {"until": "!(" + side + ")", "ms": 5000},
+                        {"eval": "[window.sideCtx().isOpen(), !!document.querySelector('.side-toggle')]"})
+        self.assertEqual(got[6]["eval"], [1, False, False, False])   # closed: no core button, the divider stays
+        self.assertTrue(got[8]["until"], got[8])
+        self.assertTrue(got[9]["eval"])                                # open
+        self.assertTrue(got[11]["until"], got[11])                     # redrawn from the plugin's own handler
+        self.assertTrue(got[12]["eval"])                               # the chat's place
+        self.assertEqual(got[-1]["eval"], [False, False])              # closed again, still no core button
+
+    def side_plugin(self, name, js):
+        """A plugin with a session.aside element, main.js = js (API 1.44)."""
+        from unittest import mock
+        path = os.path.join(self.state, f"plug-{name}")
+        os.makedirs(path)
+        with open(os.path.join(path, "hub-plugin.json"), "w") as f:
+            json.dump({"name": name, "description": "panel", "why": "w", "web": "main.js", "hub": "^1.44"}, f)
+        cfg = os.path.join(self.state, "hub.json")
+        with open(cfg, "w") as f:
+            json.dump({"extensions": {name: {"path": path, "web": "main.js"}}}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        with open(os.path.join(path, "main.js"), "w") as f:
+            f.write(js)
+
+    def test_redraw_called_from_render_does_not_loop(self):
+        # ctx.redraw() straight in render: ignored while the slot renders (otherwise render → redraw → render … as a chain
+        # of microtasks, the tab froze); calls from a handler in one task draw the panel once
+        self.side_plugin("side-redraw", "window.sideRenders = 0;\n"
+                                        "export default function register(hub) {\n"
+                                        "  hub.addSlot('session.aside', { id: 'probe', title: 'File', render(root, snap, c) {"
+                                        " window.sideRenders++; window.sideCtx = c; root.textContent = 'plugin panel'; c.redraw(); } });\n}\n")
+        self.quiet_feed()
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "go ahead"},
+                        {"until": "!!window.sideCtx", "ms": 5000}, {"sleep": 500},
+                        {"eval": "window.sideRenders"},
+                        {"eval": "(() => { const was = window.sideRenders, c = window.sideCtx;"
+                                 " for (let i = 0; i < 5; i++) c.redraw(); return was; })()"},
+                        {"sleep": 300}, {"eval": "window.sideRenders"})
+        self.assertTrue(got[2]["until"], got[2])
+        self.assertLess(got[4]["eval"], 50, "render and ctx.redraw() looped")
+        self.assertEqual(got[-1]["eval"] - got[5]["eval"], 1, "five calls in one task: one redraw")
+
+    def test_redraw_after_an_open_in_render_is_still_ignored(self):
+        # a render that opens the panel draws the page again inside itself: that inner draw must not lift the "slot is
+        # rendering" mark, so a ctx.redraw() later in the same render is ignored too (the owner closes, the plugin opens:
+        # two panel renders, not a third queued one)
+        self.side_plugin("side-reopen", "window.sideRenders = 0;\n"
+                                        "export default function register(hub) {\n"
+                                        "  hub.addSlot('session.aside', { id: 'probe', title: 'File', render(root, snap, c) {"
+                                        " window.sideRenders++; window.sideCtx = c; root.textContent = 'plugin panel';"
+                                        " if (!c.isOpen()) c.open(); c.redraw(); } });\n}\n")
+        self.quiet_feed()
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "go ahead"},
+                        {"until": "!!window.sideCtx", "ms": 5000}, {"sleep": 500},
+                        {"eval": "(() => { const was = window.sideRenders; window.sideCtx.close(); return was; })()"},
+                        {"sleep": 300}, {"eval": "window.sideRenders"})
+        self.assertTrue(got[2]["until"], got[2])
+        self.assertEqual(got[-1]["eval"] - got[4]["eval"], 2, "close → render (opens) → nested render, and no third")
+
+    def test_redraw_updates_the_caption_of_the_header_button(self):
+        # a closed panel's "open" button carries the slot's title; a title function that changed with the plugin's data
+        # shows the new caption right after ctx.redraw(), not at the next snapshot
+        self.side_plugin("side-title", "let n = 3, ctx = null;\n"
+                                       "export default function register(hub) {\n"
+                                       "  window.sideMore = () => { n = 5; ctx.redraw(); };\n"
+                                       "  hub.addSlot('session.aside', { id: 'probe', title: () => `Files (${n})`,"
+                                       " render(root, snap, c) { ctx = c; root.textContent = 'files: ' + n; } });\n}\n")
+        self.quiet_feed()
+        button = "document.querySelector('.side-toggle')?.textContent || ''"
+        got = self.page({"local": {"hub.side": "closed"}}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                        {"wait": "go ahead"}, {"until": button + ".includes('Files (3)')", "ms": 5000}, {"sleep": 300},
+                        {"eval": "window.sideMore(); 1"}, {"sleep": 200}, {"eval": button})
+        self.assertTrue(got[3]["until"], got[3])
+        self.assertIn("Files (5)", got[-1]["eval"])
+
+    def test_redraw_keeps_a_selection_in_the_feed(self):
+        # a plugin calls ctx.redraw() when its fetch comes back: only the panel is drawn again, a piece of text the owner
+        # selected in the feed stays selected
+        self.side_plugin("side-select", "let text = 'first', ctx = null;\n"
+                                        "export default function register(hub) {\n"
+                                        "  window.sideSet = (t) => { text = t; ctx.redraw(); };\n"
+                                        "  window.sideRenders = 0;\n"
+                                        "  hub.addSlot('session.aside', { id: 'probe', title: 'Files',"
+                                        " render(root, snap, c) { ctx = c; window.sideRenders++; root.textContent = text; } });\n}\n")
+        self.quiet_feed()
+        select = ("(() => { const f = document.querySelector('main .feed'), w = document.createTreeWalker(f, NodeFilter.SHOW_TEXT);"
+                  " let n; while ((n = w.nextNode()) && !n.data.includes('accepted')); if (!n) return '';"
+                  " const r = document.createRange(), i = n.data.indexOf('accepted'); r.setStart(n, i); r.setEnd(n, i + 8);"
+                  " getSelection().removeAllRanges(); getSelection().addRange(r); return getSelection().toString(); })()")
+        text = "document.querySelector('.side')?.innerText || ''"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "go ahead"},
+                        {"until": "typeof window.sideSet === 'function' && window.sideRenders > 0", "ms": 5000},
+                        {"sleep": 500}, {"eval": select},
+                        {"eval": "window.sideSet('second'); 1"}, {"until": text + ".includes('second')", "ms": 3000},
+                        {"sleep": 300}, {"eval": "getSelection().toString()"})
+        self.assertEqual(got[4]["eval"], "accepted", got)
+        self.assertTrue(got[6]["until"], got[6])                       # the panel is drawn again
+        self.assertEqual(got[-1]["eval"], "accepted")                  # the feed's selection is still there
+
     def test_a_saved_minimal_view_becomes_brief_without_extras(self):
         # for a few hours there was a third view, "Minimum": whoever has it saved gets "Brief" with the same checkboxes
         # cleared
@@ -18603,7 +18911,7 @@ class PageInChrome(test_web.WebTest):
                         {"until": "(" + item + ")?.getAttribute('aria-current') === 'true'"})
         same, glyph, sched, hover, names = got[0]["eval"]
         self.assertEqual([same, glyph, sched, hover], [True, True, True, True], got)
-        self.assertEqual(names, ["Settings", "Schedule", "Flow", "Usage", "Board"])   # same order
+        self.assertEqual(names, ["Settings", "Away…", "Schedule", "Flow", "Usage", "Board"])   # same order
         self.assertTrue(got[-1]["until"], got)                   # the chosen kind is marked, on the same item
 
     def test_menu_items_follow_the_theme_icons(self):
@@ -18637,9 +18945,9 @@ class PageInChrome(test_web.WebTest):
         # how many items (schedule, kind) carry the theme's icon
         kits = "document.querySelectorAll('#nav-extra .srow.nav .glyph .kit-img').length"
         items = "[...document.querySelectorAll('#nav-extra .srow.nav')]"
-        same = "(() => { const n = " + items + "; return n.length === 5 && n.every((b, i) => b === window.__nav[i]); })()"
+        same = "(() => { const n = " + items + "; return n.length === 6 && n.every((b, i) => b === window.__nav[i]); })()"
         got = self.page({"local": {"hub.settingsTab": "theme"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                        {"wait": "Bricks"}, {"until": items + ".length === 5"},   # the plugin view, "Flow" and "Usage" arrive later
+                        {"wait": "Bricks"}, {"until": items + ".length === 6"},   # the plugin view, "Flow" and "Usage" arrive later
                         {"eval": kits}, {"eval": "(window.__nav = " + items + ", 1)"},
                         {"click": "Bricks"}, {"until": kits + " === 2"}, {"eval": kits}, {"eval": same},
                         {"click": "Classic"}, {"until": kits + " === 0"}, {"eval": kits}, {"eval": same})
@@ -25126,6 +25434,19 @@ class CleanTheme(PageInChrome):
         self.assertTrue(got[3]["until"])
         self.assertEqual(got[-1]["eval"], [True, True, "rgb(229, 161, 0)", True])
 
+    def test_the_away_item_of_the_menu_has_the_forma_icon_in_clean_light_and_dark(self):
+        # Clean draws its own icons (the Forma pack): the "Away…" item takes clean/i/away.svg, in the dark theme clean/id/away.svg
+        self.away_stand()
+        icon = ("(() => { const g = document.querySelector('#nav-extra .away-nav .glyph .kit-img'); "
+                "return g ? [g.style.backgroundImage, g.style.getPropertyValue('--clean-mask')].join(' ') : null; })()")
+        for theme, folder in (("core:clean-light", "i"), ("core:clean-dark", "id")):
+            with self.subTest(theme=theme):
+                got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": theme})}},
+                                {"go": f"http://127.0.0.1:{self.port}/#/s/a", "look": None},
+                                {"until": "!!document.querySelector('#navmenu')"}, {"eval": "(document.querySelector('#navmenu').click(), 1)"},
+                                {"until": "!!document.querySelector('#nav-extra .away-nav')"}, {"eval": icon})
+                self.assertIn(f"/static/clean/{folder}/away.svg", got[-1]["eval"] or "", theme)
+
     def test_away_typed_in_the_field_is_answered_in_clean_too(self):
         # Clean hides the hint under the field altogether: the answer to a typed command (/away) must still be there, and the
         # header carries the mark of the away on a phone (see PageInChrome.test_away_typed_in_the_field_is_answered_where_it_was_typed)
@@ -25146,6 +25467,23 @@ class CleanTheme(PageInChrome):
                 self.assertTrue(seen["hintShown"], (width, theme, seen))
                 self.assertIn("you are away until /back", seen["hint"])
                 self.assertEqual(seen["chip"], width < 761, (width, theme, seen))
+
+    def test_the_working_dots_of_all_rows_turn_in_one_phase(self):
+        # the dots of a row start when it becomes busy; with stepped frames rows that started apart showed different frames side
+        # by side. The page puts every such animation on the document's clock (startTime 0): the same frame in every row
+        for name in ("a", "b"):
+            self.ev("session.requested", name, session_id=f"s-{name}", cwd="/w")
+            self.ev("session.started", name)
+        dots = "document.getAnimations().filter((a) => a.animationName === 'clean-dots')"
+        self.ev("turn.started", "a", marker="m1", prompt_head="one")
+        self.page(self.go("#/"), {"until": f"{dots}.length >= 1", "ms": 8000})
+        time.sleep(0.7)   # portable: a deliberate offset between two starts, no condition to wait for; the second row starts apart from the first (and from the stand's busy executor)
+        self.ev("turn.started", "b", marker="m2", prompt_head="two")
+        got = self.page({"until": f"{dots}.length >= 3 && {dots}.every((a) => a.startTime === 0)", "ms": 8000},
+                        {"eval": f"{dots}.map((a) => a.currentTime % 1200)"})
+        phases = got[-1]["eval"]
+        self.assertGreaterEqual(len(phases), 3, phases)
+        self.assertLess(max(phases) - min(phases), 1, phases)   # one frame, not just the same step: the same moment of the loop
 
     def test_a_fresh_browser_gets_clean_before_the_first_render_and_classic_is_a_click_away(self):
         state = ("[%s, getComputedStyle(document.body).fontFamily.includes('Clean Geist'), localStorage.getItem('hub.theme'),"

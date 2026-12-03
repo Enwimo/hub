@@ -3,7 +3,8 @@
 The core decides what to do (the SCHEDULE automaton); the clock only reports facts: "the job's slot has come" (`schedule.due`) and
 "the recurring job's term has ended" (`schedule.ended`). Until hubd is up (no fresh `hubd.alive` pulse), the clock waits and
 sends nothing: after downtime a recurring job fires once for the last slot (older than 6 h — skipped), a one-shot one —
-marked as late. Its own pulse and the nearest term go to `scheduler.json`: the page shows it.
+marked as late. Going into the wait and out of it is one fact each (`clock.hubd_waiting`, `clock.hubd_resumed`: the age of the
+pulse when the wait began, when it began and how long it lasted). Its own pulse and the nearest term go to `scheduler.json`: the page shows it.
 """
 import json
 import os
@@ -19,7 +20,11 @@ from core import catalog, lock, perms, profiles, schedule, spool  # noqa: E402
 from core.daemon import ALIVE, default_state_dir  # noqa: E402
 from core.tail import Tail  # noqa: E402
 
-HUBD_FRESH = 10  # seconds: a hubd pulse older than this means hubd is down, we wait
+# seconds: a hubd pulse older than this means hubd is down, we wait. hubd touches the pulse at the start of every tick and
+# at every event it writes (core/daemon.py pulse), but one step of a tick (a git call up to 30 s, a host kill up to 20 s, a
+# machine in swap) can be silent for longer than 10 s; a hubd that is really down costs the schedule a minute at most:
+# the facts the clock sends meanwhile wait in the mailbox, as after any downtime
+HUBD_FRESH = 60
 MAX_SLEEP = 30
 MAX_RUN = 15 * 60  # seconds: a job command running longer is stopped
 START_WAIT = 60  # seconds: the core did not record schedule.started (an old hubd does not know it) — launch as before
@@ -52,6 +57,9 @@ class Clock:
                     os.unlink(os.path.join(self.logs, n))
                 except OSError:
                     pass
+        self.waiting = None   # since when this life of the clock waits for hubd (None — hubd was up at the last turn)
+        self.told_status = 0   # when a pulse write that failed was last told in the log: once a minute
+        self.told_mark = 0     # the same for a launch mark: its own timer, a locked pulse file must not hide it
         self.swept = None
         self.sweep(self.clock())
 
@@ -67,11 +75,29 @@ class Clock:
                 except OSError:
                     pass
 
-    def hubd_up(self):
+    def pulse_age(self):
+        """Seconds since the hubd pulse, None when there is no pulse file."""
         try:
-            return self.clock() - os.path.getmtime(os.path.join(self.state_dir, ALIVE)) < HUBD_FRESH
+            return self.clock() - os.path.getmtime(os.path.join(self.state_dir, ALIVE))
         except OSError:
-            return False
+            return None
+
+    def hubd_up(self):
+        age = self.pulse_age()
+        return age is not None and age < HUBD_FRESH
+
+    def watch_hubd(self, up, age, now):
+        """The clock's move into waiting for hubd and out of it — one fact each, with the pulse age: without them a silent
+        clock could not be told from a hubd that did not come (what the pulse said, how long the wait was). The facts go
+        into the mailbox: hubd takes them when it is up (a hubd that is down reads them after its start)."""
+        shown = None if age is None else round(max(age, 0), 1)
+        if not up and self.waiting is None:
+            self.waiting = now
+            spool.put(self.spool, "clock.hubd_waiting", None, {"age": shown, "fresh": HUBD_FRESH}, src="scheduler")
+        elif up and self.waiting is not None:
+            spool.put(self.spool, "clock.hubd_resumed", None,
+                      {"since": self.waiting, "waited": round(max(now - self.waiting, 0), 1)}, src="scheduler")
+            self.waiting = None
 
     def step(self):
         """One turn: how long to sleep until the next one."""
@@ -81,7 +107,10 @@ class Clock:
         self.tail.poll()
         st = self.tail.reader.state
         self.finish(now, st)   # and while hubd is down: the pre-check timeout holds, the result goes to the mailbox
-        if not self.hubd_up():
+        age = self.pulse_age()
+        up = age is not None and age < HUBD_FRESH
+        self.watch_hubd(up, age, now)
+        if not up:
             self.status("waiting", None)
             return 2
         tz = st["owner"]["tz"]
@@ -195,9 +224,22 @@ class Clock:
         itself (`hub notify`)."""
         env = self.env(job)
         tmp = self.mark(job["id"]) + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:   # before Popen: a restart right after the launch must see it
-            json.dump({"slot": job["run_slot"], "at": now}, f)
-        platforms.current.replace(tmp, self.mark(job["id"]))
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:   # before Popen: a restart right after the launch must see it
+                json.dump({"slot": job["run_slot"], "at": now}, f)
+            platforms.current.replace(tmp, self.mark(job["id"]))
+        except OSError as e:
+            # without the mark a restart could run the command twice: do not launch, the next turn tries again (the clock lives)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            self.starting[job["id"]] = (job["run_slot"], now)   # still ours: the next turn starts it, not "outcome unknown"
+            if now - self.told_mark >= 60:
+                self.told_mark = now
+                print(f"schedule clock: the launch mark of {job['id']} not written ({e}), the launch waits",
+                      file=sys.stderr, flush=True)
+            return
         with open(os.path.join(self.logs, f"{job['id']}.log"), "a") as log:
             log.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
             log.flush()
@@ -282,9 +324,21 @@ class Clock:
     def status(self, state, soonest):
         path = os.path.join(self.state_dir, STATUS)
         tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"pid": os.getpid(), "ts": self.clock(), "state": state, "next": soonest}, f)
-        platforms.current.replace(tmp, path)   # Windows: cannot replace while the page reads the file — wait for it
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "ts": self.clock(), "state": state, "next": soonest}, f)
+            platforms.current.replace(tmp, path)   # Windows: cannot replace while the page reads the file — wait for it
+        except OSError as e:
+            # the pulse only feeds the page: a file that stays locked (an antivirus, an indexer, 2026-12-03) skips this
+            # one — the clock must not exit in the middle of the jobs, the next turn writes it again
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            now = self.clock()
+            if now - self.told_status >= 60:
+                self.told_status = now
+                print(f"schedule clock: {STATUS} not written ({e}), the pulse is skipped", file=sys.stderr, flush=True)
 
 
 def read_status(state_dir, now=None):
