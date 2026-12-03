@@ -6,6 +6,18 @@ import path from "node:path";
 
 export const NAMES = Object.freeze(["darwin", "win32", "linux"]);
 
+// the hubs a check build may see (tools/package/desktop.py --only-hub writes "hubBuild": {"only": [names]}): a build
+// made to be tried on a machine with other hubs (a person's own) neither reads nor asks them; null — every hub
+export function buildOnly(root, read = (f) => fs.readFileSync(f, "utf8")) {
+  try {
+    const only = JSON.parse(read(path.join(root, "package.json"))).hubBuild?.only;
+    return Array.isArray(only) && only.length && only.every((n) => typeof n === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(n))
+      ? only : null;
+  } catch {
+    return null;
+  }
+}
+
 // the mode a built app was made in (tools/package/desktop.py writes "hubBuild": {"mode"} into its package.json):
 // "release", "e2e", or null — a checkout
 export function buildMode(root, read = (f) => fs.readFileSync(f, "utf8")) {

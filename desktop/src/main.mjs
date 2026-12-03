@@ -38,6 +38,8 @@ const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0
 // by a built app of the e2e mode (tools/package/desktop.py writes it; never published) — never by a release: without
 // its ports the e2e of a built app would ask the machine's own hub
 const E2E_KNOBS = !app.isPackaged || platforms.buildMode(ROOT) === "e2e";
+// a check build (desktop.py --only-hub): the hubs it may see, by name; null — all of this machine's
+const ONLY = app.isPackaged ? platforms.buildOnly(ROOT) : null;
 if (!E2E_KNOBS) for (const k of ["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"]) delete process.env[k];
 
 // a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
@@ -474,7 +476,7 @@ function hubFor(name, { guess = false } = {}) {
   if (open.has(name)) return open.get(name);
   // where the app installs a hub itself (platform.traits.install) a missing main hub is the install screen's, not a guess
   const entry = present().find((e) => e.name === name)
-    || (guess && name === hubs.MAIN && !platform.traits.install ? hubs.mainDefault() : null);
+    || (guess && name === hubs.MAIN && !platform.traits.install && mainAllowed() ? hubs.mainDefault() : null);
   if (!entry) return null;
   const hub = new Hub(entry);
   open.set(name, hub);
@@ -648,10 +650,16 @@ const forgotten = {
   },
 };
 
-// the hubs of this machine the app shows: hubs.all() but a forgotten main hub that still has no service
+// the hubs of this machine the app shows: hubs.all() but a forgotten main hub that still has no service; a check build
+// (ONLY) sees only the hubs it was made for — a person's own hubs on that machine are neither read nor asked
 function present() {
   const gone = forgotten.read();
-  return hubs.all().filter((e) => !(e.name === hubs.MAIN && !e.service && gone.includes(path.resolve(e.state))));
+  return hubs.all({ only: ONLY }).filter((e) => !(e.name === hubs.MAIN && !e.service && gone.includes(path.resolve(e.state))));
+}
+
+// may this app have a main hub at all (a check build made for its own instance only: no)
+function mainAllowed() {
+  return !ONLY || ONLY.includes(hubs.MAIN);
 }
 
 // the app lets go of a hub that was removed: its windows, their place, its link
@@ -715,7 +723,7 @@ function openAll({ quiet = false } = {}) {
   const found = present();
   if (!found.length) log("no hub on this machine");
   if (!found.length && platform.traits.install) {
-    if (quiet) return;
+    if (quiet || !mainAllowed()) return;   // a check build installs no main hub: its own is put in place by hand
     if (setup.busy() || setup.course.status === "failed") appui.openSetup(setup);
     else if (removed || forgotten.read().length) setup.idle();
     else setup.start("install");

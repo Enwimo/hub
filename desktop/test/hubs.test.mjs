@@ -42,6 +42,26 @@ test("the main hub: by its launchd agent on a Mac (its state folder and ports), 
   assert.equal(mac.files, "http://127.0.0.1:8788");
 });
 
+test("a check build sees only its own hubs: another hub's agent and registry file are never read", () => {
+  const h = home();
+  fs.mkdirSync(path.join(h, ".hub-core"));
+  fs.writeFileSync(path.join(h, ".hub-core", "journal.jsonl"), "");
+  const reg = path.join(h, ".config", "agents-hub", "hubs");
+  fs.mkdirSync(reg, { recursive: true });
+  for (const name of ["personal", "hubapp"]) {
+    const st = path.join(h, `.hub-${name}`);
+    fs.mkdirSync(st);
+    fs.writeFileSync(path.join(reg, `${name}.json`), JSON.stringify({ name, state: st, ports: { web: 9000, files: 9001 } }));
+  }
+  const names = (opts) => hubs.all({ home: h, platform: "linux", env: {}, ...opts }).map((e) => e.name);
+  assert.deepEqual(names({}), ["main", "hubapp", "personal"]);
+  assert.deepEqual(names({ only: ["hubapp"] }), ["hubapp"]);            // no main, no personal
+  // the personal hub's file is not even read: a broken one changes nothing
+  fs.writeFileSync(path.join(reg, "personal.json"), "{not json");
+  assert.deepEqual(names({ only: ["hubapp"] }), ["hubapp"]);
+  assert.deepEqual(names({ only: ["main"] }), ["main"]);
+});
+
 test("the main hub's ports never come from the app's own environment: a terminal of another hub exports its own", () => {
   const h = home();
   fs.mkdirSync(path.join(h, ".hub-core"));

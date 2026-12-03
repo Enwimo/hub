@@ -363,6 +363,9 @@ def desktop(c, a):
     if sheet.get("flavor") != "team" or sheet.get("mode") != "release":
         raise Stop(2, f"{a.sheet}: a {sheet.get('flavor')} {sheet.get('mode')} build — only the team's release build "
                       "goes to the delivery server (the open one goes to the GitHub release of its tag)")
+    if sheet.get("only"):
+        raise Stop(2, f"{a.sheet}: a check build (it sees only {', '.join(map(str, sheet['only']))}) — never one "
+                      "people get")
     signed = sheet.get("sign") == "developer-id" and all(
         isinstance(p, dict) and p.get("notarized", {}).get("app") and p.get("notarized", {}).get("dmg")
         for p in sheet["builds"].values())

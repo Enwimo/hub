@@ -89,7 +89,7 @@ export function hubIn(state) {
 }
 
 // the instances of the registry, sorted by name; a broken file or a gone state folder is skipped
-export function instances({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {
+export function instances({ env = process.env, home = os.homedir(), platform = process.platform, only = null } = {}) {
   const folder = path.join(configRoot(env, home, platform), "agents-hub", "hubs");
   let files = [];
   try {
@@ -99,6 +99,7 @@ export function instances({ env = process.env, home = os.homedir(), platform = p
   }
   const out = [];
   for (const f of files) {
+    if (Array.isArray(only) && !only.includes(f.slice(0, -5))) continue;   // another hub's file: not read at all
     const data = readJson(path.join(folder, f));
     if (!data || data.name !== f.slice(0, -5) || !NAME.test(data.name) || typeof data.state !== "string") continue;
     if (!fs.existsSync(data.state)) continue;
@@ -114,8 +115,11 @@ export function mainDefault({ home = os.homedir(), env = process.env } = {}) {
   return { ...entry(MAIN, path.join(home, ".hub-core"), mainPorts(env), null, null), guess: true };
 }
 
+// opts.only: the names a check build may see (platform/index.mjs buildOnly) — any other hub of the machine is neither
+// read nor asked: not its agent, not its registry file, no hello
 export function all(opts = {}) {
-  const main = mainHub(opts);
+  const only = Array.isArray(opts.only) ? opts.only : null;
+  const main = !only || only.includes(MAIN) ? mainHub(opts) : null;
   return [...(main ? [main] : []), ...instances(opts)];
 }
 

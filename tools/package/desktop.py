@@ -563,7 +563,7 @@ def deliver_of(a):
     return a.deliver_url.rstrip("/"), key
 
 
-def stage(work, version, npm=True, mode="release"):
+def stage(work, version, npm=True, mode="release", only=None):
     """desktop/ as the build takes it: its package files, src/ and build/, the version written in, the app.* texts."""
     dst = os.path.join(work, "stage")
     shutil.rmtree(dst, ignore_errors=True)
@@ -577,6 +577,8 @@ def stage(work, version, npm=True, mode="release"):
         pkg = json.load(f)
     pkg["version"] = version          # app.getVersion() reads it
     pkg["hubBuild"] = {"mode": mode}  # src/platform/index.mjs buildMode: only an e2e build takes the e2e's platform
+    if only:                          # a check build (buildOnly): it sees these hubs only, never a person's own
+        pkg["hubBuild"]["only"] = list(only)
     with open(os.path.join(dst, "package.json"), "w") as f:
         json.dump(pkg, f, indent=2)
         f.write("\n")
@@ -1138,6 +1140,9 @@ def build(a):
         raise Stop("a Developer ID build goes to people: its install.sh needs the delivery server and the build key "
                    "(--deliver-url, --deliver-key)")
     a.seed_tag = seed_tag(a.seed_from) if a.seed_from else None
+    a.only_hub = [n.strip() for n in (a.only_hub or "").split(",") if n.strip()] or None
+    if a.only_hub and (s or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", n) for n in a.only_hub)):
+        raise Stop("--only-hub: hub names (main, or an instance's), and a check build is never the Developer ID's")
     if s and not a.seed_from:
         raise Stop("a Developer ID build goes to people as a self-contained .dmg: it needs its seed (--seed-from <the "
                    "factory's output of the release>)")
@@ -1145,7 +1150,7 @@ def build(a):
     work = tempfile.mkdtemp(prefix="hub-desktop-build-")
     keychain = None
     try:
-        staged = stage(work, a.version, mode=a.mode)
+        staged = stage(work, a.version, mode=a.mode, only=a.only_hub)
         source_into(staged, url, key, a.pages, a.sign)
         report_into(staged, a)
         want = plan(staged, a.flavor, a.mode)
@@ -1157,6 +1162,7 @@ def build(a):
                  "commit": commit(), "built_at": datetime.datetime.now(datetime.timezone.utc).strftime(
                      "%Y-%m-%dT%H:%M:%SZ"), "team": s and s["team"],
                  "entitlements": want["entitlements"] if a.sign == "developer-id" else {},
+                 **({"only": a.only_hub} if a.only_hub else {}),
                  "install": {"bound": a.bound, **({"server": url} if url else {}),
                              **({"pages": a.pages.rstrip("/")} if a.pages else {})},
                  "builds": {}}
@@ -1218,6 +1224,9 @@ def main(argv=None):
         ap.add_argument("--deliver-key", help="a 0600 file with the build key, written in beside it")
         ap.add_argument("--pages", help="the open build's pages, written into its install.sh")
         ap.add_argument("--report-dsn", help="a file with the Sentry DSN of the team's build's crash reports")
+        ap.add_argument("--only-hub", help="a check build for a machine with other hubs (a person's own): the hubs "
+                                           "it may see, by name (main, or an instance's: hubapp), comma-separated; "
+                                           "any other hub there is neither read nor asked")
         ap.add_argument("--seed-from", help="tools/package/factory.py's output of the release: its environments go "
                                             "into the .dmg's app as the first install's seed")
     ap.add_argument("--flavor", choices=("team", "open"), default="team")

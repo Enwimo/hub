@@ -924,6 +924,15 @@ class Upload(Stand):
         for kw in ({"mode": "e2e"}, {"flavor": "open"}):
             code, _, err = self.up("desktop", self.desktop_sheet(**kw), "--stand", "--send")
             self.assertEqual(code, 2, kw)
+        check = self.desktop_sheet()       # a check build (desktop.py --only-hub): never one people get
+        with open(check) as f:
+            doc = json.load(f)
+        doc["only"] = ["hubapp"]
+        with open(check, "w") as f:
+            json.dump(doc, f)
+        code, _, err = self.up("desktop", check, "--stand", "--send")
+        self.assertEqual(code, 2)
+        self.assertIn("check build", err)
         sheet = self.desktop_sheet()
         with open(os.path.join(self.dir, "Hub-1.0.0-mac-arm64.dmg"), "ab") as f:
             f.write(b"changed after the build")

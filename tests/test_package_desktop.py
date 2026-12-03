@@ -544,7 +544,7 @@ class DeveloperID(unittest.TestCase):
         def make_dmg(app, target, cache, flavor):
             return put(target, b"dmg of " + app.encode())
 
-        for name, value in (("stage", lambda w, v, npm=True, mode="release": os.path.join(w, "stage")),
+        for name, value in (("stage", lambda w, v, npm=True, mode="release", only=None: os.path.join(w, "stage")),
                             ("plan", lambda s, f, mo: PLAN), ("electron_of", lambda s: ("45.6.0", {})),
                             ("electron_zip", lambda s, a, c: c), ("assemble", assemble),
                             ("fuses_of", lambda s, a: dict(PLAN["fuses"])), ("make_dmg", make_dmg),
@@ -679,6 +679,20 @@ class DeveloperID(unittest.TestCase):
         self.assertTrue(zip_of and "seed" not in zip_of[0])                         # the update's zip: the lean copy
         signed = [c[-1] for c in st["calls"] if c[0] == "codesign" and "--sign" in c]
         self.assertFalse([p for p in signed if os.sep + "seed" + os.sep in p])     # the seed is never signed
+
+    def test_a_check_build_names_its_hubs_and_is_never_the_developer_ids(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = self.m.main(["--out", self.out, "--sign", "developer-id", "--signing", self.signing, "--version",
+                                "1.0.0", "--deliver-url", "https://deliver.example.test", "--deliver-key", self.key,
+                                "--seed-from", self.seed_src, "--only-hub", "hubapp"])
+        self.assertEqual(code, 2)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = self.m.main(["--out", self.out, "--version", "1.0.0", "--arch", "arm64", "--only-hub", "hubapp",
+                                "--keep-work"])
+        self.assertEqual(code, 0, out.getvalue())
+        with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
+            self.assertEqual(json.load(f)["only"], ["hubapp"])
 
     def test_a_developer_id_build_without_its_seed_is_refused_before_building(self):
         out = io.StringIO()

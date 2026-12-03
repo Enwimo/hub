@@ -104,6 +104,17 @@ test("platform files: the Mac's own, the others empty; the Mac's file is asked f
   for (const n of platforms.NAMES) assert.ok(fs.existsSync(path.join(UI, "..", "platform", `${n}.mjs`)), n);
 });
 
+test("a check build's hubs, as the build wrote them; anything else — every hub", () => {
+  const read = (doc) => () => JSON.stringify(doc);
+  assert.deepEqual(platforms.buildOnly("/x", read({ hubBuild: { mode: "release", only: ["hubapp"] } })), ["hubapp"]);
+  for (const bad of [{ hubBuild: { mode: "release" } }, { hubBuild: { only: [] } }, { hubBuild: { only: ["Bad Name"] } },
+    { hubBuild: { only: "hubapp" } }, {}]) {
+    assert.equal(platforms.buildOnly("/x", read(bad)), null, JSON.stringify(bad));
+  }
+  const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
+  assert.match(main, /hubs\.all\(\{ only: ONLY \}\)/);   // every hub the app shows goes through the build's list
+});
+
 test("the build's mode, as the build wrote it: only an e2e build lets its e2e ask for the Mac's file", () => {
   const read = (doc) => () => JSON.stringify(doc);
   assert.equal(platforms.buildMode("/x", read({ hubBuild: { mode: "e2e" } })), "e2e");
