@@ -309,3 +309,22 @@ test("a download from the hub lands in Downloads under a name that replaces noth
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().length), before);
 });
+
+test("the window's content policy: no inline or foreign script; the report stays in the app and names the source", async () => {
+  hub = await new FakeHub().start();
+  app = await launch(hub);
+  const win = await hubPage();
+  await win.evaluate(() => { location.href = "/csp-probe.html"; });
+  await win.waitForURL((u) => u.pathname === "/csp-probe.html");
+  await win.waitForSelector("#h");
+  const log = path.join(hub.home, "app-data", "logs", "main.log");
+  const seen = await until(() => {
+    const text = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+    return /blocked in maps's window: script-src-elem https:\/\/cdn\.example\.test/.test(text) && /blocked in maps's window: script-src-elem inline/.test(text) && text;
+  }, 10000);
+  assert.ok(seen, "no report in the app's log");
+  assert.equal(await win.title(), "probe");
+  assert.deepEqual(hub.requests.filter((r) => r.path === "/api/app/csp"), []);
+  // the policy is the app's: the hub sends none, the page's own answer carries it in the window only
+  assert.equal(hub.requests.some((r) => r.path === "/csp-probe.html"), true);
+});

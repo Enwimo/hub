@@ -4,6 +4,7 @@ import { BrowserWindow, nativeTheme, screen, session, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 
+import * as csp from "./csp.mjs";
 import * as policy from "./policy.mjs";
 import { REQUEST_NONCE_HEX, matches, message, nonce } from "./proof.mjs";
 import * as screens from "./screens.mjs";
@@ -42,14 +43,22 @@ export function harden(ses, hub, { log = () => {}, onForeign = () => {}, version
   ses.setPermissionCheckHandler((wc, name, origin) => policy.permissionCheck(name, origin, hub.entry));
   ses.setDevicePermissionHandler(() => false);
 
+  // the screen for a page that records it (a feedback plugin): only the system's own picker, where the person chooses
+  // what to share, each time (macOS 15+); with no such picker — refused
+  ses.setDisplayMediaRequestHandler((request, callback) => {
+    log(`screen refused: no system picker (${request.securityOrigin || ""})`);
+    callback({});
+  }, { useSystemPicker: true });
+
   const nonces = new Map();   // request id -> the nonce its headers carried
   ses.webRequest.onBeforeRequest((details, callback) => {
+    if (cspReport(details, hub)) return callback({ cancel: true });   // the app's own: never reaches the hub
     const verdict = policy.request(details.url, hub.entry);
     if (verdict === "cancel") log(`request refused: ${details.url}`);
     callback({ cancel: verdict === "cancel" });
   });
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
-    const headers = { ...details.requestHeaders };
+    const headers = pageDocument(details, hub) ? csp.whole(details.requestHeaders) : { ...details.requestHeaders };
     if (policy.request(details.url, hub.entry) === "hub") {
       const n = nonce(REQUEST_NONCE_HEX);
       nonces.set(details.id, n);
@@ -69,7 +78,7 @@ export function harden(ses, hub, { log = () => {}, onForeign = () => {}, version
       hub.token.stamp = null;   // the hub restarted: its new token
       ok = matches(hub.token.get(), msg, proof);
     }
-    if (ok) return callback({});
+    if (ok) return callback(withPolicy(details, hub));
     // no proof: nothing of this answer reaches the page. A 503 is the hub out of threads (its busy page is written
     // before the request is read, with no proof) — a wait, not another program
     log(`answer without proof (${details.statusCode}): ${details.url}`);
@@ -88,6 +97,25 @@ export function harden(ses, hub, { log = () => {}, onForeign = () => {}, version
     }
     item.setSavePath(uniquePath(hub.downloads(), item.getFilename()));
   });
+}
+
+// the hub's page itself (its top document) gets the app's content policy, next to any the hub sends (both hold). Its
+// frames keep their own: a module's view and a file come sandboxed by the hub's policy (modproxy VIEW_CSP)
+function pageDocument(details, hub) {
+  return details.resourceType === "mainFrame" && policy.parse(details.url)?.origin === policy.parse(hub.entry.web)?.origin;
+}
+
+function withPolicy(details, hub) {
+  return pageDocument(details, hub) ? { responseHeaders: csp.withPolicy(details.responseHeaders, hub.entry) } : {};
+}
+
+// a violation report of the page's document (POST <page>/api/app/csp): recorded, never sent on
+function cspReport(details, hub) {
+  const u = policy.parse(details.url);
+  if (!u || details.method !== "POST" || u.origin !== policy.parse(hub.entry.web)?.origin || u.pathname !== csp.REPORT) return false;
+  const body = (details.uploadData || []).map((d) => (d.bytes ? Buffer.from(d.bytes).toString("utf8") : "")).join("");
+  hub.blocked(csp.violation(body));
+  return true;
 }
 
 // "name.ext", "name (2).ext", … in the folder: the download never replaces a file

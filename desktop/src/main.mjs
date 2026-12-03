@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import * as csp from "./csp.mjs";
 import * as hubs from "./hubs.mjs";
 import * as i18n from "./i18n.mjs";
 import * as policy from "./policy.mjs";
@@ -82,6 +83,16 @@ class Hub {
     this.timer = null;
     this.wait = RETRY_MS;
     this.asking = null;   // the hello on its way: one at a time
+    this.denied = new Map();   // what the window's content policy blocked: source -> the first report
+  }
+
+  // a violation of the window's content policy (csp.violation): logged once per source; the menu names them (D3)
+  blocked(v) {
+    if (!v) return;
+    const source = csp.blockedSource(v);
+    if (this.denied.has(source)) return;
+    this.denied.set(source, v);
+    log(`blocked in ${this.entry.name}'s window: ${v.directive} ${source} (${v.source}:${v.line ?? "?"})`);
   }
 
   // a window opened before the main hub was installed: where it lives may only now be known (its agent, its folder)

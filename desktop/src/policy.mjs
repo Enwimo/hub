@@ -7,8 +7,9 @@ export const EXTERNAL_MAX = 2048;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"]);
 // the permissions a hub's page may have, and only in its own main frame: the voice (sound only), the "waiting for
-// you" notifications, writing to the clipboard
-const GRANTED = new Set(["media", "notifications", "clipboard-sanitized-write"]);
+// you" notifications, writing to the clipboard, and the screen — which the system's own picker then asks for each
+// time (a plugin that records feedback; hubwindow.harden)
+const GRANTED = new Set(["media", "notifications", "clipboard-sanitized-write", "display-capture"]);
 
 export function parse(url) {
   try {

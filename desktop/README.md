@@ -20,7 +20,13 @@ closed or the app gone. It is not a second server and holds no state of the hub.
   the default browser; anything else goes nowhere. `window.open` of the hub is a child window with the same settings;
   an empty one (the "Sign in" button opens it and sets its address later) is never shown, its first address goes to the
   browser.
-- **Permissions.** The hub's main frame only: the microphone for sound, notifications, writing to the clipboard.
+- **Permissions.** The hub's main frame only: the microphone for sound, notifications, writing to the clipboard, and
+  the screen through the system's own picker (macOS 15+), where the person chooses what to share each time.
+- **Content policy.** The page's top document gets the app's policy (`src/csp.mjs`): scripts only from the page
+  itself plus its own inline ones by the hashes the hub names (`X-Hub-Script-Hashes`), no eval, network only to the
+  page and its "Files", images from anywhere over https. The hub sends no policy itself, so the page in a browser is
+  unchanged. A violation is reported to `/api/app/csp`, which the app takes for itself and writes to its log.
+  `tests/test_desktop.py PageUnderPolicy` walks the real page under it.
 - **Links.** `agentshub://open[?hub=<name>][&to=s/<session>[/qN]|settings|files][&ack=<32 hex>]` navigates and does
   nothing else; anything odd in it refuses it whole.
 
