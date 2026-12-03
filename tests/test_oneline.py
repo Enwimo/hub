@@ -966,6 +966,12 @@ class FromApp(Stand):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.got()["app"], self.got()["course"]), (self.app, ""))
 
+    def test_a_course_switch_in_the_environment_turns_nothing_on(self):
+        r = self.install(PROG="1")   # an ordinary run with no fd 3 open
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("Bad file descriptor", r.stderr)
+        self.assertEqual(self.got()["course"], None)
+
     def test_its_flags_are_checked(self):
         for args in (["--from-app", "Applications/Hub.app"], ["--from-app", os.path.join(self.dir, "none.app")],
                      ["--associate"], ["--from-app", self.app, "--move"], ["--dry-run", "--server"]):

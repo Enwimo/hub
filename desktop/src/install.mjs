@@ -102,7 +102,8 @@ export class Course {
     if (!o) return;
     if (o.fail !== undefined) {
       this.error = { words: o.fail, log: o.log };
-      const now = STEPS.find((s) => this.states[s] === "now");
+      // the step that runs; a refusal before any step said it began (setup.py's checks) — the first one not done
+      const now = STEPS.find((s) => this.states[s] === "now") || STEPS.find((s) => this.states[s] !== "done");
       if (now) this.states[now] = "fail";
       return;
     }
@@ -138,8 +139,10 @@ export class Course {
       const last = String(stderr).trim().split("\n").filter(Boolean).at(-1) || "";
       this.error = { words: last.replace(/^Hub by Icons8 install: /, "") || this.said || "", log: "" };
     }
-    const now = STEPS.find((s) => this.states[s] === "now");
-    if (now) this.states[now] = "fail";
+    if (!STEPS.some((s) => this.states[s] === "fail")) {
+      const now = STEPS.find((s) => this.states[s] === "now") || STEPS.find((s) => this.states[s] !== "done");
+      if (now) this.states[now] = "fail";
+    }
   }
 
   // seconds left, or null when it cannot be told: the download's rest at its speed and the steps after it

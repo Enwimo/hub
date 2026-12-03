@@ -253,6 +253,37 @@ test("Remove the hub…: the sheets, `hub uninstall --yes`, the app lets go of i
   other.close();
 });
 
+test("Remove the main hub, its data kept: it does not come back as a repair; installing again in the same run works", { skip: needsStand() }, async () => {
+  hub = await mainHub();
+  await hub.start(hub.ports);   // ~/.hub-core with its token, the page on the main hub's ports
+  const bin = path.join(hub.home, ".local", "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  const calls = path.join(hub.home, "calls");
+  // `hub uninstall` without --purge: the service and the command go, the state folder stays
+  fs.writeFileSync(path.join(bin, "hub"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n`, { mode: 0o755 });
+  app = await launch(hub, ports(hub));
+  await windowAt(hub.webUrl);
+  await app.evaluate(({ dialog }) => {
+    const answers = [{ response: 0, checkboxChecked: false }, { response: 1 }];   // remove; keep the app
+    dialog.showMessageBox = async () => answers.shift() || { response: 1 };
+  });
+  assert.equal(await app.evaluate(() => globalThis.__hubDesktop.removeHub()), "removed");
+  assert.equal(fs.readFileSync(calls, "utf8"), "uninstall --yes\n");
+  assert.ok(fs.existsSync(hub.state));
+  assert.ok(await until(() => app.windows().every((w) => !w.url().startsWith(hub.webUrl))));
+  // a click on the Dock: no "service not installed — Repair" for the hub just removed, the screen with no hub instead
+  await app.evaluate(() => globalThis.__hubDesktop.ctx.showAll());
+  const screen = await windowAt("hubapp://setup/");
+  await screen.waitForSelector("#retry:not([hidden])");
+  assert.equal(await screen.textContent("#title"), "There is no hub on this computer");
+  assert.equal(await screen.textContent("#retry"), "Install the hub");
+  assert.equal(runs(hub).length, 0);   // nothing installs by itself
+  await screen.click("#retry");
+  const page = await windowAt(hub.webUrl);   // the same name's window again, in the same run
+  await page.waitForSelector("#h");
+  assert.equal(runs(hub).length, 1);
+});
+
 test("Remove the last hub with its data: the second sheet, `--purge`, then the app offers the Trash and quits", async () => {
   hub = await new FakeHub().start();
   const bin = path.join(hub.home, ".local", "bin");

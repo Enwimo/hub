@@ -180,8 +180,7 @@ class Hub {
     const ses = hubwindow.sessionOf(this.entry.name);
     if (this.ses !== ses) {   // the guard first: the window takes the session's user agent when it is made
       this.ses = ses;
-      hubwindow.harden(ses, this, { log, onForeign: () => this.foreign(), version: app.getVersion() });
-      ses.protocol.handle("hubapp", (req) => this.screen(req));
+      guardSession(ses, this);
     }
     const win = hubwindow.create(this, ses, windows.read()[this.entry.name]);
     this.win = win;
@@ -323,6 +322,28 @@ class Hub {
   }
 }
 
+// A hub's session (its partition, by name) lives as long as the app; a Hub object does not — a removed hub's goes, and a
+// hub of the same name installed again in this run gets a new one. The guard and the hubapp: handler are put on a session
+// once (a second protocol.handle throws, a second harden doubles every listener) and always act for its current Hub
+const SESSIONS = new WeakMap();   // session -> {hub}
+function guardSession(ses, hub) {
+  let slot = SESSIONS.get(ses);
+  if (slot) {
+    slot.hub = hub;
+    return;
+  }
+  slot = { hub };
+  SESSIONS.set(ses, slot);
+  const current = {
+    get entry() { return slot.hub.entry; },
+    get token() { return slot.hub.token; },
+    downloads: () => slot.hub.downloads(),
+    blocked: (v) => slot.hub.blocked(v),
+  };
+  hubwindow.harden(ses, current, { log, onForeign: () => slot.hub.foreign(), version: app.getVersion() });
+  ses.protocol.handle("hubapp", (req) => slot.hub.screen(req));
+}
+
 // closing a window hides it where the app stays reachable without one: the Dock and the menu bar of a Mac. Elsewhere
 // (no tray yet) closing the last window quits, or the app would run on with nothing to bring it back.
 // The person's "keep the hub ready in the background" setting says no: windows close for real (no page behind them, no
@@ -352,7 +373,7 @@ function settingChanged(key) {
 // the global shortcut: the main hub's window shows, or hides when it is the one in front
 function toggleMain() {
   const hub = hubFor(hubs.MAIN, { guess: true });
-  if (!hub) return;
+  if (!hub) return showAll();   // no main hub yet: the install screen
   const win = hub.alive() ? hub.win : null;
   const verb = waiting.toggleAction({ exists: !!win, visible: win?.isVisible(), focused: win?.isFocused(), minimized: win?.isMinimized() });
   if (verb === "hide") win.hide();
@@ -373,7 +394,9 @@ function hubOf(contents) {
 // opens its page once one comes up (Hub.located). A link never guesses: it names a hub that is there
 function hubFor(name, { guess = false } = {}) {
   if (open.has(name)) return open.get(name);
-  const entry = hubs.all().find((e) => e.name === name) || (guess && name === hubs.MAIN ? hubs.mainDefault() : null);
+  // where the app installs a hub itself (platform.traits.install) a missing main hub is the install screen's, not a guess
+  const entry = present().find((e) => e.name === name)
+    || (guess && name === hubs.MAIN && !platform.traits.install ? hubs.mainDefault() : null);
   if (!entry) return null;
   const hub = new Hub(entry);
   open.set(name, hub);
@@ -489,6 +512,7 @@ class Setup {
 
   // the hub is there: its window (hello, then the page) takes the place of the setup screen
   done() {
+    forgotten.clear();   // a hub is installed again: none is passed over any more
     const hub = hubFor(hubs.MAIN, { guess: true });
     if (!hub) return;
     hub.located();
@@ -516,9 +540,46 @@ class Setup {
 const setup = new Setup();
 let removed = false;   // a hub was removed in this run: with none left, the app does not install one again by itself
 
+// The main hub the person removed without its data: `hub uninstall` takes its service and keeps ~/.hub-core, which the
+// app would otherwise take for a hub to repair (§6.1). Its folder is written down (<userData>/forgotten.json) and passed
+// over while it has no service; an install (the app's or the line's) brings it back
+const forgotten = {
+  file: () => path.join(app.getPath("userData"), "forgotten.json"),
+  read() {
+    try {
+      const got = JSON.parse(fs.readFileSync(this.file(), "utf8"));
+      return Array.isArray(got) ? got.filter((s) => typeof s === "string") : [];
+    } catch {
+      return [];
+    }
+  },
+  write(list) {
+    try {
+      fs.mkdirSync(path.dirname(this.file()), { recursive: true });
+      fs.writeFileSync(this.file(), JSON.stringify(list), { mode: 0o600 });
+    } catch (e) {
+      log(`forgotten.json: ${e.message}`);
+    }
+  },
+  add(state) {
+    const list = this.read();
+    if (!list.includes(path.resolve(state))) this.write([...list, path.resolve(state)]);
+  },
+  clear() {
+    if (this.read().length) this.write([]);
+  },
+};
+
+// the hubs of this machine the app shows: hubs.all() but a forgotten main hub that still has no service
+function present() {
+  const gone = forgotten.read();
+  return hubs.all().filter((e) => !(e.name === hubs.MAIN && !e.service && gone.includes(path.resolve(e.state))));
+}
+
 // the app lets go of a hub that was removed: its windows, their place, its link
 function forget(hub) {
   removed = true;
+  if (hub.name === hubs.MAIN) forgotten.add(hub.entry.state);
   open.delete(hub.name);
   clearTimeout(hub.timer);
   for (const win of BrowserWindow.getAllWindows()) {
@@ -532,7 +593,7 @@ function forget(hub) {
 
 // another hub on this machine than the one removed (§6.1: an agent, a folder, the registry)
 function othersLeft(name) {
-  return hubs.all().some((e) => e.name !== name);
+  return present().some((e) => e.name !== name);
 }
 
 // the app and its own data to the Trash, then it quits (the last hub was removed, the person said so)
@@ -573,12 +634,12 @@ function linkIn(argv) {
 // No hub at all where the app can install one (spec §6): the setup screen, which installs at once — or, right after the
 // person removed the last hub, waits for a press. A start at login installs nothing and shows nothing
 function openAll({ quiet = false } = {}) {
-  const found = hubs.all();
+  const found = present();
   if (!found.length) log("no hub on this machine");
   if (!found.length && platform.traits.install) {
     if (quiet) return;
     if (setup.busy() || setup.course.status === "failed") appui.openSetup(setup);
-    else if (removed) setup.idle();
+    else if (removed || forgotten.read().length) setup.idle();
     else setup.start("install");
     return;
   }
@@ -622,8 +683,9 @@ function start() {
   });
   app.on("will-quit", () => appSettings?.stop());
   app.on("window-all-closed", () => {
-    // the windows only hide; this comes with quitting, or with "keep warm" off: the app has nothing to show
-    if (process.platform !== "darwin") app.quit();
+    // the windows only hide; this comes with quitting, with "keep warm" off, or with a removed hub's window gone. Where the
+    // app lives on without a window (the Mac's menu bar icon: its platform file says so) it stays; elsewhere it quits
+    if (!platform.traits.keepWarm) app.quit();
   });
   app.whenReady().then(() => {
     nativeTheme.themeSource = "system";
@@ -644,6 +706,7 @@ function start() {
       quit: quitNow,
       markQuitting: () => { quitting = true; },
       forget,
+      showAll,
       othersLeft,
       appBundle,
       trashApp,

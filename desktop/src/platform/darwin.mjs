@@ -418,7 +418,9 @@ const ACTIONS = {
     top?.reveal();
   },
   open() {
-    (this.hub() || this.ctx.hubFor("main", { guess: true }))?.reveal();
+    const hub = this.hub() || this.ctx.hubFor("main", { guess: true });
+    if (hub) hub.reveal();
+    else this.ctx.showAll();   // no hub: the install screen
   },
   find() {
     this.ctx.appui.openFind(this.findTarget());

@@ -86,7 +86,10 @@ refuse() {
 }
 
 # --- the course for the desktop app (--from-app with fd 3 open): one JSON object a line
-progress() { [ -n "${PROG:-}" ] && printf '%s\n' "$1" >&3 2>/dev/null; return 0; }
+progress() {   # an app gone (fd 3 closed) stops the course, never the install (SIGPIPE is ignored while PROG is on)
+  if [ -n "${PROG:-}" ]; then printf '%s\n' "$1" >&3 2>/dev/null || PROG=; fi
+  return 0
+}
 json_text() {   # json_text <text> -> JSON_S: the text as a JSON string (the control characters are spaces)
   local s
   s=$(printf '%s' "$1" | tr '\001-\037' ' ')
@@ -1707,6 +1710,7 @@ server_remove() {   # --server --remove: only what server.json says --server put
 main() {
   local code state tty py
   umask 077
+  PROG=   # never the environment's: only an open fd 3 of the app's run turns the course on
   # HUB_INSTALL first, then the command line, which wins: its --channel, --instance, and its --move or --stay
   set -f                                  # HUB_INSTALL is split into words, never into file names
   # shellcheck disable=SC2086
@@ -1729,7 +1733,10 @@ main() {
   fi
   # the desktop app's flags come on its command line only (a HUB_INSTALL of the person's never makes a run the app's)
   if [ -n "$FROM_APP" ]; then
-    { : >&3; } 2>/dev/null && PROG=1
+    if { : >&3; } 2>/dev/null; then
+      PROG=1
+      trap '' PIPE   # the app quit meanwhile: a write to fd 3 fails (and turns the course off) instead of killing the script
+    fi
     case $FROM_APP in
       /*) ;;
       *) refuse "--from-app takes the app's absolute path: $FROM_APP"; return 64 ;;
@@ -1769,7 +1776,12 @@ main() {
   if [ -n "$UI_ON" ]; then ui_header; ui_begin 1 Check "this computer"; fi
   progress '{"step":"check"}'
   pick_platform || return 1
-  need_programs || return 1
+  if [ -n "$DRY" ]; then   # a dry run installs no program either: it says what is missing
+    find_programs
+    [ -z "$MISSING" ] || { refuse "this machine has no $MISSING (a dry run installs nothing)"; return 1; }
+  else
+    need_programs || return 1
+  fi
   SERVER=$(server_url) || return 1
   KEY=
   if [ "$HUB_INSTALL_FLAVOR" != open ]; then KEY=$(build_key) || return 1; fi   # the open build has no key

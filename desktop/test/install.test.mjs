@@ -85,6 +85,12 @@ test("the end of the script: success marks all done, a failure with no words of 
   old.feed({ step: "code" });
   old.end(64, "something\nHub by Icons8 install: an argument the installer does not know: --x\n");
   assert.equal(old.view().error.words, "an argument the installer does not know: --x");
+  // a refusal before any step said it began (setup.py's own checks): the first step not done is the one that failed
+  const early = new install.Course();
+  early.feed({ step: "env", ok: true });
+  early.feed({ fail: "another program answers on the port", log: "" });
+  early.end(1, "");
+  assert.deepEqual(early.view().steps.map((s) => s.state), ["done", "done", "fail", "wait", "wait"]);
   const idle = new install.Course();
   idle.status = "idle";
   const w = install.render(idle.view(), tr, "install");
