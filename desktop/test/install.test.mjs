@@ -13,7 +13,9 @@ test("the app's own release goes to a new hub's install only, and only when it i
   const all = () => true;
   assert.equal(install.seedPath({ packaged: true, resources: res, exists: all }), path.join(res, "seed"));
   assert.equal(install.seedPath({ packaged: true, resources: res, mode: "repair", exists: all }), null);   // the hub's own code
-  assert.equal(install.seedPath({ packaged: true, resources: res, exists: (f) => !f.endsWith("install.json") }), null);   // a lean build
+  assert.equal(install.seedPath({ packaged: true, resources: res, exists: (f) => f !== path.join(res, "seed") }), null);   // a lean build
+  // a seed folder that is there is the only source: what is wrong in it the script refuses, no download instead
+  assert.equal(install.seedPath({ packaged: true, resources: res, exists: (f) => f === path.join(res, "seed") }), path.join(res, "seed"));
   assert.equal(install.seedPath({ packaged: true, resources: res, env: { HUB_DESKTOP_SEED: "/x" }, exists: (f) => f.startsWith("/x") }), null);
   assert.equal(install.seedPath({ packaged: false, resources: "/e", env: {}, exists: all }), null);   // a checkout: none
   assert.equal(install.seedPath({ packaged: false, env: { HUB_DESKTOP_SEED: "/t/seed" }, exists: all }), "/t/seed");
