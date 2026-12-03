@@ -22,6 +22,14 @@
 #   --keys-from <user>        with --server: that user's SSH keys reach the hub's user too; without it, only the keys
 #                             of the one who ran it (the user sudo came from, else root)
 #   --server --remove         takes off what --server put on (written down in /var/lib/agents-hub/server.json)
+#   --from-app <path>         the desktop app runs it (its own copy, Contents/Resources/install/): no questions, no
+#                             browser (the app shows the page); the app's path goes to setup.py (HUB_INSTALL_APP: the
+#                             service carries the app's name in "Login Items", <state>/desktop.json); the course goes as
+#                             JSON lines to fd 3 when it is open: {"step"}, {"step","done","total"}, {"step","ok"},
+#                             {"say"}, {"fail","log"} - steps check, env, code, service, start
+#   --associate               with --from-app: a hub that stands only gets the app's identifier in its agent's file
+#                             (deploy/mac/app.py associate) - no download, no launchctl, nothing else
+#   --dry-run                 the checks and releases.json only: what would be installed; nothing is changed
 # Environment: HUB_DELIVER_URL (another delivery server: https, or http on this machine only), HUB_DELIVER_KEY (the
 # build key when the server did not write one in), HUB_STATE_DIR (the hub's state folder), HTTPS_PROXY, SSL_CERT_FILE.
 #
@@ -69,7 +77,44 @@ note() { [ -n "${HUB_INSTALL_LOGFILE:-}" ] && printf '%s %s\n' "$(date -u +%FT%T
 refuse() {
   if [ -n "${UI_ON:-}" ]; then ui_fail "$*"; else printf '%s\n' "Hub by Icons8 install: $*" >&2; fi
   note "refused: $*"
+  if [ -n "${PROG:-}" ]; then
+    json_text "$*"; local words=$JSON_S
+    json_text "${HUB_INSTALL_LOGFILE:-}"
+    progress "{\"fail\":$words,\"log\":$JSON_S}"
+  fi
   return 1
+}
+
+# --- the course for the desktop app (--from-app with fd 3 open): one JSON object a line
+progress() { [ -n "${PROG:-}" ] && printf '%s\n' "$1" >&3 2>/dev/null; return 0; }
+json_text() {   # json_text <text> -> JSON_S: the text as a JSON string (the control characters are spaces)
+  local s
+  s=$(printf '%s' "$1" | tr '\001-\037' ' ')
+  s=${s//\\/\\\\}
+  JSON_S="\"${s//\"/\\\"}\""
+}
+prog_download() {   # prog_download <curl's pid> <the part file>: the bytes so far, twice a second
+  local got
+  while kill -0 "$1" 2>/dev/null; do
+    got=0
+    [ -f "$2" ] && got=$(wc -c < "$2" | tr -d ' ')
+    progress "{\"step\":\"env\",\"done\":${got:-0},\"total\":$SHELL_SIZE}"
+    sleep 0.5 2>/dev/null || sleep 1
+  done
+}
+relay_progress() {   # relay_progress <pid> <file>: the lines setup.py writes (HUB_INSTALL_PROGRESS) on to fd 3 while it
+  # runs - the environment's install.py starts it with the descriptors above 2 closed
+  local sent=0 n alive
+  while :; do
+    alive=; kill -0 "$1" 2>/dev/null && alive=1
+    n=$(wc -l < "$2" 2>/dev/null | tr -d ' ')
+    if [ "${n:-0}" -gt "$sent" ]; then
+      sed -n "$((sent + 1)),${n}p" "$2" | while IFS= read -r line; do progress "$line"; done
+      sent=$n
+    fi
+    [ -z "$alive" ] && return 0
+    sleep 0.3 2>/dev/null || sleep 1
+  done
 }
 
 # --- the look: what a terminal shows (deploy/oneline/README.md, "The look"; look.py draws what comes after the hand-over,
@@ -433,7 +478,9 @@ Usage: curl -fsSL <install line from the team chat> | bash -s -- [flags]
   --server [--user <name>]  a server, as root: a user for the hub (no sudo), what it needs, then the hub
   --keys-from <user>      with --server: that user's SSH keys reach the hub's user too (besides yours)
   --server --remove       take off what --server put on
-The same flags may come in HUB_INSTALL="...".
+  --dry-run               the checks and what would be installed; nothing is changed
+  --from-app <path> [--associate]   the desktop app's own run (its course on fd 3)
+The same flags may come in HUB_INSTALL="..." (the app's only on the command line).
 EOF
 }
 
@@ -800,6 +847,14 @@ download() {   # the archive into downloads/<name>.part, continued if a run befo
       wait "$UI_CPID"
       got=$?
       UI_CPID=
+    elif [ "$FETCH" = curl ] && [ -n "${PROG:-}" ]; then   # the desktop app's bar: the same size, asked while curl runs
+      curl -f -sS --connect-timeout 20 --retry 3 --retry-delay 3 -C - "${CURL_KEY[@]}" \
+        -o "$part" "$from" 2>"$WORK/fetch.err" &
+      UI_CPID=$!
+      prog_download "$UI_CPID" "$part"
+      wait "$UI_CPID"
+      got=$?
+      UI_CPID=
     elif [ "$FETCH" = curl ] && [ -t 2 ]; then     # a terminal sees the progress bar (and curl's own errors)
       curl -f --progress-bar --connect-timeout 20 --retry 3 --retry-delay 3 -C - "${CURL_KEY[@]}" \
         -o "$part" "$from"
@@ -1157,11 +1212,26 @@ keys_from() {   # keys_from <name>: one more --keys-from user - a name (no numbe
   KEYS_FROM="${KEYS_FROM:+$KEYS_FROM }$1"
 }
 
+associate() {   # --from-app --associate: the agent of a hub that stands gets the app's identifier in its file (the app
+  # wrote <state>/desktop.json first), by the hub's own code - nothing downloaded, launchd not asked, the hub not restarted
+  local state py app label=com.hub-core
+  [ -n "$INSTANCE" ] && label="com.hub-$INSTANCE"
+  state=$(state_dir)
+  if [ "$(uname -s)" != Darwin ]; then say "--associate: only a Mac's service carries the app; nothing to do"; return 0; fi
+  py="$state/bin/python3"
+  app="$state/code/deploy/mac/app.py"
+  if [ ! -x "$py" ] || [ ! -f "$app" ]; then
+    say "the hub in $state is not of this install: its service takes the app at its own next install"
+    return 0
+  fi
+  "$py" -I -B "$app" associate "$state" "$label"
+}
+
 parse_flags() {   # parse_flags <where> <words>: one source -> CHANNEL MOVE STAY INSTANCE YES NO_OPEN SERVE SUSER REMOVE
-  # KEYS_FROM
+  # KEYS_FROM FROM_APP ASSOCIATE DRY
   local from=$1
   shift
-  CHANNEL=; MOVE=; STAY=; INSTANCE=; YES=; NO_OPEN=; SERVE=; SUSER=; REMOVE=; KEYS_FROM=
+  CHANNEL=; MOVE=; STAY=; INSTANCE=; YES=; NO_OPEN=; SERVE=; SUSER=; REMOVE=; KEYS_FROM=; FROM_APP=; ASSOCIATE=; DRY=
   while [ $# -gt 0 ]; do
     case $1 in
       --channel) [ $# -ge 2 ] || { refuse "--channel needs a value: stable or main"; usage; return 64; }
@@ -1182,6 +1252,11 @@ parse_flags() {   # parse_flags <where> <words>: one source -> CHANNEL MOVE STAY
       --keys-from) [ $# -ge 2 ] || { refuse "--keys-from needs a user name"; usage; return 64; }
                    keys_from "$2" || return 64; shift ;;
       --keys-from=*) keys_from "${1#--keys-from=}" || return 64 ;;
+      --from-app) [ $# -ge 2 ] || { refuse "--from-app needs the app's path"; usage; return 64; }
+                  FROM_APP=$2; shift ;;
+      --from-app=*) FROM_APP=${1#--from-app=} ;;
+      --associate) ASSOCIATE=1 ;;
+      --dry-run) DRY=1 ;;
       -h|--help) usage; return 2 ;;
       *) refuse "unknown flag${from}: $1"; [ -z "$from" ] && usage; return 64 ;;
     esac
@@ -1638,7 +1713,7 @@ main() {
   parse_flags " in HUB_INSTALL" ${HUB_INSTALL:-}
   code=$?
   local e_channel=$CHANNEL e_move=$MOVE e_stay=$STAY e_instance=$INSTANCE e_yes=$YES e_no_open=$NO_OPEN
-  local e_serve=$SERVE e_suser=$SUSER e_remove=$REMOVE e_keys_from=$KEYS_FROM
+  local e_serve=$SERVE e_suser=$SUSER e_remove=$REMOVE e_keys_from=$KEYS_FROM e_dry=$DRY
   [ "$code" -eq 0 ] && { parse_flags "" "$@"; code=$?; }
   set +f
   [ "$code" -eq 2 ] && return 0
@@ -1646,12 +1721,29 @@ main() {
   CHANNEL=${CHANNEL:-${e_channel:-stable}}
   INSTANCE=${INSTANCE:-$e_instance}
   if [ -z "$MOVE$STAY" ]; then MOVE=$e_move; STAY=$e_stay; fi
-  YES=$YES$e_yes; NO_OPEN=$NO_OPEN$e_no_open
+  YES=$YES$e_yes; NO_OPEN=$NO_OPEN$e_no_open; DRY=$DRY$e_dry
   SERVE=$SERVE$e_serve; SUSER=${SUSER:-$e_suser}; REMOVE=$REMOVE$e_remove
   KEYS_FROM="$e_keys_from${e_keys_from:+${KEYS_FROM:+ }}$KEYS_FROM"   # every --keys-from: HUB_INSTALL's and the line's
   if [ -z "$SERVE" ] && [ -n "$SUSER$REMOVE$KEYS_FROM" ]; then
     refuse "--user, --keys-from and --remove go with --server"; return 64
   fi
+  # the desktop app's flags come on its command line only (a HUB_INSTALL of the person's never makes a run the app's)
+  if [ -n "$FROM_APP" ]; then
+    { : >&3; } 2>/dev/null && PROG=1
+    case $FROM_APP in
+      /*) ;;
+      *) refuse "--from-app takes the app's absolute path: $FROM_APP"; return 64 ;;
+    esac
+    [ -d "$FROM_APP" ] || { refuse "--from-app: no app at $FROM_APP"; return 64; }
+    if [ -n "$SERVE$MOVE$STAY" ]; then refuse "--from-app installs this account's hub: no --server, --move or --stay"; return 64; fi
+    YES=1; NO_OPEN=1   # the app asks nothing and shows the page in its own window
+  fi
+  if [ -n "$ASSOCIATE" ]; then
+    [ -n "$FROM_APP" ] || { refuse "--associate goes with --from-app"; return 64; }
+    associate
+    return
+  fi
+  if [ -n "$SERVE" ] && [ -n "$DRY" ]; then refuse "--dry-run is for this account's hub, not --server"; return 64; fi
   if [ -n "$SERVE" ]; then
     if [ -n "$INSTANCE" ]; then refuse "--server sets up one hub on a server: no --instance"; return 64; fi
     if [ -n "$MOVE$STAY" ]; then refuse "--server sets up a new hub: no --move or --stay"; return 64; fi
@@ -1673,19 +1765,23 @@ main() {
     return 1
   fi
   [ -n "${HOME:-}" ] && [ -d "$HOME" ] || { refuse "the home folder (HOME) is not there"; return 1; }
-  ui_init
+  [ -n "$FROM_APP" ] || ui_init   # the app draws its own screen of the course
   if [ -n "$UI_ON" ]; then ui_header; ui_begin 1 Check "this computer"; fi
+  progress '{"step":"check"}'
   pick_platform || return 1
   need_programs || return 1
   SERVER=$(server_url) || return 1
   KEY=
   if [ "$HUB_INSTALL_FLAVOR" != open ]; then KEY=$(build_key) || return 1; fi   # the open build has no key
   ROOT=$(data_root)
-  mkdir -p "$ROOT" || { refuse "cannot create $ROOT"; return 1; }
-  HUB_INSTALL_LOGFILE="$ROOT/install.log"
+  if [ -z "$DRY" ]; then
+    mkdir -p "$ROOT" || { refuse "cannot create $ROOT"; return 1; }
+    HUB_INSTALL_LOGFILE="$ROOT/install.log"
+  fi
   note "start: $PLATFORM channel=$CHANNEL server=$SERVER"
-  local free
-  free=$(free_kb "$ROOT")
+  local free where=$ROOT
+  [ -d "$ROOT" ] || where=$HOME   # a dry run makes no folder: the space of the home it would be in
+  free=$(free_kb "$where")
   if [ -n "$free" ] && [ "$free" -lt "$HUB_INSTALL_NEED_KB" ]; then
     refuse "the hub needs about $((HUB_INSTALL_NEED_KB / 1048576)) GB free in $ROOT, and there are $((free / 1024)) MB"
     return 1
@@ -1699,11 +1795,19 @@ main() {
   trap cleanup EXIT
   trap 'ui_interrupted; cleanup; exit 130' INT TERM
   key_files || { refuse "cannot write the key files in $WORK"; return 1; }
+  if [ -n "$DRY" ]; then
+    read_release || return 1
+    say "dry run: $PLATFORM, the environment $SHELL_RUNTIME-$HUB_INSTALL_FLAVOR ($((SHELL_SIZE / 1000000)) MB) from $SERVER into $ROOT, the hub in $state; nothing was changed"
+    progress '{"step":"check","ok":true}'
+    return 0
+  fi
   take_lock || return 1
   read_release || return 1
   if [ -n "$UI_ON" ]; then ui_done "$PLATFORM $UI_DOT $((${free:-0} / 1048576)) GB free"; fi
+  progress '{"step":"check","ok":true}'
   mkdir -p "$ROOT/shells" || { refuse "cannot create $ROOT/shells"; return 1; }
   write_helper
+  progress "{\"step\":\"env\",\"total\":$SHELL_SIZE}"
   if pick_env "$state"; then
     note "environment $ENV is in place"
     if [ -n "$UI_ON" ]; then ui_skip 2 Download "not needed $UI_DOT the environment is here"; ui_skip 3 Unpack "not needed"; fi
@@ -1711,9 +1815,11 @@ main() {
     if [ -n "$UI_ON" ]; then ui_begin 2 Download "$((SHELL_SIZE / 1000000)) MB"; fi
     download || return 1
     if [ -n "$UI_ON" ]; then ui_done "$((SHELL_SIZE / 1000000)) MB $UI_DOT verified"; ui_begin 3 Unpack "every file is checked"; fi
+    progress "{\"step\":\"env\",\"done\":$SHELL_SIZE,\"total\":$SHELL_SIZE,\"unpack\":true}"
     unpack || return 1
     if [ -n "$UI_ON" ]; then ui_done "every file checked"; fi
   fi
+  progress '{"step":"env","ok":true}'
   if [ ! -f "$ENV/install.py" ]; then
     refuse "this build of the environment has no installer (install.py): the delivery server has an older build"
     return 1
@@ -1734,12 +1840,25 @@ main() {
   note "install.py $*"
   local uienv=   # the screen goes to setup.py from the step 4 on (look.py); an older setup.py ignores it and says its lines
   if [ -n "$UI_ON" ]; then ui_tail_clear; UI_IDLE=1; uienv=$(ui_env 4); fi
-  if [ -n "$tty" ]; then
+  if [ -n "$FROM_APP" ]; then
+    # the app's path and the course reach setup.py through its environment: a setup.py older than the app ignores
+    # them and installs as the line does (its words come on stderr), where an argument it does not know would stop it
+    local course=
+    if [ -n "$PROG" ]; then course="$WORK/progress"; : > "$course"; fi
+    HUB_INSTALL_APP=$FROM_APP HUB_INSTALL_PROGRESS=$course HUB_LANG=${HUB_LANG:-$lang} \
+      HUB_INSTALL_LOG=$HUB_INSTALL_LOGFILE "$py" -I -B "$ENV/install.py" "$@" < /dev/null &
+    UI_CPID=$!
+    if [ -n "$course" ]; then relay_progress "$UI_CPID" "$course"; fi
+    wait "$UI_CPID"
+    code=$?
+    UI_CPID=
+  elif [ -n "$tty" ]; then
     HUB_INSTALL_UI=$uienv HUB_LANG=${HUB_LANG:-$lang} HUB_INSTALL_LOG=$HUB_INSTALL_LOGFILE "$py" -I -B "$ENV/install.py" "$@" < /dev/tty
+    code=$?
   else
     HUB_INSTALL_UI=$uienv HUB_LANG=${HUB_LANG:-$lang} HUB_INSTALL_LOG=$HUB_INSTALL_LOGFILE "$py" -I -B "$ENV/install.py" "$@" < /dev/null
+    code=$?
   fi
-  code=$?
   note "install.py exit $code"
   return "$code"
 }

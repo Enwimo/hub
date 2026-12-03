@@ -1417,14 +1417,71 @@ class Mac(Base):
         appcode.make(os.path.join(self.env, "code-seed"), "9.9.1", flavor, "c0ffee991", mtime=1700000000)
         return stub, os.path.basename(src)
 
-    def install_mac(self, stub):
+    def install_mac(self, stub, environ=None):
         def ditto(cmd, **kw):
-            if cmd[0] == "ditto":
+            if cmd[0] == "ditto" and not os.path.exists(cmd[2]):
                 shutil.copytree(cmd[1], cmd[2], symlinks=True)
             return Recorder.__call__(self.run_, cmd, **kw)
         self.run_.__class__ = type("MacRecorder", (Recorder,), {"__call__": lambda s, cmd, **kw: ditto(cmd, **kw)})
         with mock.patch.object(self.setup.Install, "mac", lambda job: stub):
-            self.assertEqual(self.install(), 0, self.out)
+            self.assertEqual(self.install(environ=environ), 0, self.out)
+
+    def agent(self):
+        import plistlib
+        with open(os.path.join(self.home, "Library", "LaunchAgents", "com.hub-core.plist"), "rb") as f:
+            return plistlib.load(f)
+
+    def desktop_app(self):
+        import plistlib
+        bundle = os.path.join(self.tmp, "Applications", "Hub.app")
+        os.makedirs(os.path.join(bundle, "Contents"))
+        with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": "com.icons8.hub.desktop"}, f)
+        return bundle
+
+    def test_the_desktop_app_names_the_service_and_a_run_again_of_the_line_keeps_it(self):
+        # the app runs the line (install.sh --from-app): the service carries the app's name in "Login Items" from its
+        # first write; the person runs the line again later, without the app: the link stays, nothing is restarted
+        stub, name = self.mac_stub()
+        launcher = stub.bundle_id(os.path.join(self.env, "code-seed", "deploy", "mac", name)) or "com.hub-core"
+        bundle = self.desktop_app()
+        course = os.path.join(self.tmp, "course.jsonl")
+        self.install_mac(stub, environ={"HUB_INSTALL_APP": bundle, "HUB_INSTALL_PROGRESS": course})
+        with open(os.path.join(self.state, "desktop.json")) as f:
+            self.assertEqual(json.load(f), {"bundle_id": "com.icons8.hub.desktop", "path": bundle})
+        self.assertEqual(os.stat(os.path.join(self.state, "desktop.json")).st_mode & 0o777, 0o600)
+        self.assertEqual(self.agent()["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", launcher])
+        with open(course) as f:
+            lines = [json.loads(line) for line in f]
+        steps = [(x["step"], bool(x.get("ok"))) for x in lines if "step" in x]
+        self.assertEqual(steps, [("code", False), ("code", True), ("service", False), ("service", True),
+                                 ("start", False), ("start", True)])
+        first = self.agent()
+        self.run_.calls.clear()
+        self.running = True   # the hub the first run started answers
+        self.install_mac(stub)
+        self.assertEqual(self.agent(), first)
+        self.assertEqual(self.run_.ran("launchctl", "bootout"), [])
+
+    def test_an_app_that_comes_later_changes_the_file_only(self):
+        stub, name = self.mac_stub()
+        self.install_mac(stub)
+        self.assertEqual(len(self.agent()["AssociatedBundleIdentifiers"]), 1)
+        stub.write_desktop(self.state, self.desktop_app())   # what the app writes before its --associate
+        self.run_.calls.clear()
+        self.running = True
+        self.install_mac(stub)   # a run again of the line (or a repair) before the app's own --associate came
+        self.assertEqual(self.agent()["AssociatedBundleIdentifiers"][0], "com.icons8.hub.desktop")
+        self.assertEqual(self.run_.ran("launchctl", "bootout"), [])   # an icon is no reason to restart the hub
+        self.assertEqual(self.run_.ran("launchctl", "bootstrap"), [])
+
+    def test_the_app_shows_the_page_itself_no_browser(self):
+        stub, name = self.mac_stub()
+        base = self.argv
+        self.argv = lambda *more, channel="stable": [w for w in base(*more, channel=channel) if w != "--no-open"]
+        self.install_mac(stub, environ={"HUB_INSTALL_APP": self.desktop_app()})
+        opens = [c for c in self.run_.calls if "open" in c and any(os.path.basename(w) == "hub" for w in c)]
+        self.assertTrue(opens and all("--print" in c for c in opens), self.run_.calls)
 
     def test_the_open_flavors_ad_hoc_bundle_takes_the_place_of_the_one_before(self):
         # the open flavor's layer carries "Hub by Icons8.app" (ad hoc, core/appcode.OPEN_SWAP): the agent runs through

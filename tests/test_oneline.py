@@ -60,7 +60,11 @@ key = open(argv[argv.index("--key-file") + 1]).read().strip() if "--key-file" in
 with open(os.environ["STUB_OUT"], "w") as f:
     json.dump({"argv": argv, "key": key, "lang": os.environ.get("HUB_LANG"), "log": os.environ.get("HUB_INSTALL_LOG"),
                "tty": os.isatty(0), "cwd_env": os.path.isdir(argv[argv.index("--env") + 1]),
-               "ui": os.environ.get("HUB_INSTALL_UI")}, f)
+               "ui": os.environ.get("HUB_INSTALL_UI"), "app": os.environ.get("HUB_INSTALL_APP"),
+               "course": os.environ.get("HUB_INSTALL_PROGRESS")}, f)
+if os.environ.get("HUB_INSTALL_PROGRESS"):   # as setup.py: its course for the desktop app, a line at a time
+    with open(os.environ["HUB_INSTALL_PROGRESS"], "a") as f:
+        f.write('{"step": "code"}\\n{"step": "code", "ok": true}\\n')
 pyc = os.path.join(argv[argv.index("--env") + 1], "runtime", "python", "lib", "stale.pyc")
 if os.path.isfile(pyc):   # as install.py prepare: its compileall writes the Python's stale bytecode again
     with open(pyc, "ab") as f:
@@ -904,6 +908,118 @@ exit $rc
         self.assertEqual(r.returncode, 1)
         self.assertIn("apt-get did not install git", r.stderr)
         self.assertIn("no git; install it (sudo apt install git)", r.stderr)
+
+
+@unittest.skipIf(BASH is None or os.name == "nt", "install.sh is for macOS and Linux")
+@cut.needs_deliver()
+class FromApp(Stand):
+    """The desktop app's run of the script (spec of the Mac app §6): its own copy, --from-app <its path>, nothing asked,
+    no browser, the course as JSON lines on fd 3 — setup.py's part of it passed on from the file it writes."""
+
+    def setUp(self):
+        super().setUp()   # the machine of Install's stand-ins
+        self.fake("uname", 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n')
+        self.fake("getconf", 'echo "glibc 2.39"\n')
+        self.fake("df", 'echo "Filesystem 1024-blocks Used Available Capacity Mounted"; echo "x 1 1 99999999 1% /"\n')
+        if not shutil.which("git"):
+            self.fake("git", "exit 0\n")
+        self.app = os.path.join(self.dir, "Applications", "Hub.app")
+        os.makedirs(self.app)
+        self.course = os.path.join(self.dir, "course.jsonl")
+
+    def from_app(self, *args, **extra):
+        """install.sh with fd 3 open on self.course, as the app spawns it."""
+        return subprocess.run([BASH, "-c", 'exec 3>>"$0"; exec bash "$@"', self.course, SH, *args],  # portable: bash
+                              env=self.env(**extra), capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              timeout=120, start_new_session=True)
+
+    def lines(self):
+        with open(self.course) as f:
+            return [json.loads(line) for line in f]
+
+    def test_the_course_goes_to_fd_3_and_the_app_s_path_to_setup_py(self):
+        r = self.from_app("--from-app", self.app)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = self.got()
+        self.assertEqual(got["app"], self.app)
+        self.assertEqual(got["argv"][-3:], ["--yes", "--no-open", "--no-input"])   # no question, no browser
+        lines = self.lines()
+        marks = [(x["step"], "ok" in x) for x in lines if "step" in x and "done" not in x]
+        self.assertEqual(marks[:2], [("check", False), ("check", True)])
+        self.assertIn(("env", True), marks)
+        self.assertEqual(marks[-2:], [("code", False), ("code", True)])   # setup.py's own, passed on
+        sizes = [x for x in lines if x.get("step") == "env" and "done" in x]
+        self.assertTrue(sizes and all(x["total"] == len(self.arc) for x in sizes), lines)
+        self.assertEqual(sizes[-1]["done"], len(self.arc))
+        self.assertNotIn(READ, json.dumps(lines))
+
+    def test_a_refusal_comes_in_words_with_the_log(self):
+        r = self.from_app("--from-app", self.app, HUB_DELIVER_KEY="a-key-the-server-does-not-know")
+        self.assertEqual(r.returncode, 1)
+        fail = [x for x in self.lines() if "fail" in x]
+        self.assertEqual(len(fail), 1, self.lines())
+        self.assertTrue(fail[0]["fail"])
+        self.assertEqual(fail[0]["log"], os.path.join(self.root, "install.log"))
+
+    def test_no_fd_3_no_course_and_the_install_as_ever(self):
+        r = self.install("--from-app", self.app)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.got()["app"], self.got()["course"]), (self.app, ""))
+
+    def test_its_flags_are_checked(self):
+        for args in (["--from-app", "Applications/Hub.app"], ["--from-app", os.path.join(self.dir, "none.app")],
+                     ["--associate"], ["--from-app", self.app, "--move"], ["--dry-run", "--server"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.install(*args).returncode, 64)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_dry_run_reads_the_release_and_changes_nothing(self):
+        r = self.install("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("dry run: linux-x64", r.stderr)
+        self.assertIn(f"({len(self.arc) // 1000000} MB)", r.stderr)
+        self.assertFalse(os.path.exists(self.root))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_associate_rewrites_only_the_agent_s_file_of_a_hub_that_stands(self):
+        import plistlib
+        mac = load("hub_test_mac_app_line", os.path.join(ROOT, "deploy", "mac", "app.py"))
+        self.fake("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n')
+        self.fake("curl", "exit 99\n")   # nothing is downloaded
+        state = os.path.join(self.home, ".hub-core")
+        os.makedirs(os.path.join(state, "bin"))
+        os.symlink(sys.executable, os.path.join(state, "bin", "python3"))
+        os.symlink(ROOT, os.path.join(state, "code"))
+        launcher = os.path.join(state, "Agents Hub.app")
+        os.makedirs(os.path.join(launcher, "Contents"))
+        with open(os.path.join(launcher, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": "com.hub-core"}, f)
+        os.makedirs(os.path.join(self.app, "Contents"))
+        with open(os.path.join(self.app, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": "com.icons8.hub.desktop"}, f)
+        agent = mac.agent_plist(os.path.join(state, "bin", "python3"), ROOT, state, launcher)
+        path = os.path.join(self.home, "Library", "LaunchAgents", "com.hub-core.plist")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "wb") as f:
+            plistlib.dump(agent, f)
+        mac.write_desktop(state, self.app)   # the app writes it before it asks
+        r = self.from_app("--from-app", self.app, "--associate", HUB_DELIVER_URL="https://192.0.2.1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "written")
+        with open(path, "rb") as f:
+            got = plistlib.load(f)
+        self.assertEqual(got["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", "com.hub-core"])
+        self.assertEqual({k: v for k, v in got.items() if k != "AssociatedBundleIdentifiers"},
+                         {k: v for k, v in agent.items() if k != "AssociatedBundleIdentifiers"})
+        self.assertFalse(os.path.exists(self.root))   # nothing of the line's: no download, no log, no lock
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_associate_of_a_hub_not_of_the_line_does_nothing(self):
+        self.fake("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n')
+        r = self.from_app("--from-app", self.app, "--associate")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("not of this install", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "Library")))
 
 
 class OpenText(unittest.TestCase):

@@ -201,6 +201,29 @@ class Install:
         if not self._ui(lambda look: look.say(text)):
             print(text, file=self.out, flush=True)
         self.log(text)
+        self.progress(say=text)
+
+    def progress(self, **fields):
+        """A line of the install's course for the desktop app (install.sh --from-app: HUB_INSTALL_PROGRESS names the file
+        it passes on to the app, one JSON object a line — {"step"}, {"step", "ok"}, {"say"}, {"fail", "log"}). An older
+        install.sh names none, and nothing is written."""
+        path = self.environ.get("HUB_INSTALL_PROGRESS")
+        if not path:
+            return
+        with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(fields, ensure_ascii=False) + "\n")
+
+    def app(self):
+        """The desktop app that runs this install (install.sh --from-app: HUB_INSTALL_APP, its absolute path), or None."""
+        app = self.environ.get("HUB_INSTALL_APP") or ""
+        return app if os.path.isabs(app) and os.path.isdir(app) else None
+
+    def desktop(self):
+        """<state>/desktop.json for the app that runs the install, before the service is written: the agent carries the
+        app's identifier from its first write (deploy/mac/app.py with_desktop)."""
+        app = self.app()
+        if app and self.os == "mac":
+            self.mac().write_desktop(self.state, app)
 
     def _ui(self, draw):
         """draw(look) on the terminal's look. -> True when it was drawn; False when there is none (the words are said the plain
@@ -956,7 +979,15 @@ class Install:
             raise Step("service", t("cli.oneline.service_foreign", path=path))
         target = f"gui/{os.getuid()}/{label}"
         loaded = self.call(["launchctl", "print", target], capture_output=True, timeout=30).returncode == 0
-        if have == agent and loaded and not self.restart_needed:
+        ids = "AssociatedBundleIdentifiers"
+        if have is not None and loaded and not self.restart_needed and \
+                {k: v for k, v in have.items() if k != ids} == {k: v for k, v in agent.items() if k != ids}:
+            # the same service; at most the app's name and icon in "Login Items" differ (the desktop app came or went):
+            # the file alone, launchd reads it at the next sign-in — the hub is not restarted for an icon
+            if have != agent:
+                with open(path + ".part", "wb") as f:
+                    plistlib.dump(agent, f)
+                os.replace(path + ".part", path)
             mac.drop_others(self.state, agent, run=self.call)
             return False
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1285,8 +1316,8 @@ class Install:
     def open_page(self):
         """`hub open` (the link with the page key when that is on; no browser on a Linux without a display — the link
         only), --print for --no-open. -> the link it named."""
-        r = self.hub(self.code(), "open", *(["--print"] if self.args.get("--no-open") else []), timeout=120,
-                     service=True)
+        quiet = self.args.get("--no-open") or self.app()   # the app shows the page itself, in its window
+        r = self.hub(self.code(), "open", *(["--print"] if quiet else []), timeout=120, service=True)
         lines = [x for x in (r.stdout or "").strip().splitlines() if x.startswith("http")]
         return lines[-1] if lines else f"http://127.0.0.1:{self.port()}/"
 
@@ -1437,10 +1468,12 @@ class Install:
                     raise Step("move", f"no anchor of the hub {self.instance} in {self.state}")
             if self.page_up():   # the clone's hub is stopped: what answers on the port is another program's
                 raise Step("service", self.busy_words())
+        self.progress(step="code")
         steps = (("env", self.choose_env), ("layer", lambda: self.place_layer(fresh)), ("pointer", self.point_env),
                  ("folders", self.folders),
                  ("settings", lambda: self.settings(fresh)),
-                 ("commands", self.commands))
+                 ("commands", self.commands),
+                 ("desktop", self.desktop))
         for name, step in steps:
             self.step = name
             try:
@@ -1450,8 +1483,12 @@ class Install:
             except Exception as e:  # noqa: BLE001 — named for the person and the report
                 raise Step(name, f"{type(e).__name__}: {e}") from e
         self._ui(lambda look: (look.done(t("cli.oneline.ui_setup_done")), look.begin(5, t("cli.oneline.ui_start_now"))))
+        self.progress(step="code", ok=True)
+        self.progress(step="service")
         self.step = "service"
         started = self.service_step()
+        self.progress(step="service", ok=True)
+        self.progress(step="start")
         if not self.look:   # (the live line of the step says it)
             self.say(t("cli.oneline.starting"))
         up = self.wait_page()
@@ -1472,6 +1509,7 @@ class Install:
             self.failed(words + ("\n" + "\n".join(tail) if self.look else ""), words, tail)
             self.report("page", "the page did not answer", None)
             return self.undo(moving) if moving else NOT_UP
+        self.progress(step="start", ok=True)
         if moving or self.finish_move:
             self.hub(self.code(), "app", "move", "--done", service=True)
             self.move_done = True
@@ -1530,6 +1568,7 @@ class Install:
 
     def failed(self, words, plain, more=()):
         """The install stopped: the words for the screen of the look, or `plain` (and `more`, line by line) as they were said."""
+        self.progress(fail=plain, log=self.environ.get("HUB_INSTALL_LOG") or "")
         if self._ui(lambda look: look.fail(words, log=self.environ.get("HUB_INSTALL_LOG") or "")):
             self.log(words)
             return

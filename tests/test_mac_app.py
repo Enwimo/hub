@@ -94,6 +94,97 @@ class Plists(unittest.TestCase):
         self.assertTrue(info["LSUIElement"])  # no Dock icon
 
 
+def fake_bundle(where, identifier, name="Hub"):
+    """An app bundle as far as the agent's file reads it: its folder and Info.plist."""
+    bundle = os.path.join(where, name + ".app")
+    os.makedirs(os.path.join(bundle, "Contents", "MacOS"), exist_ok=True)
+    with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump({"CFBundleIdentifier": identifier, "CFBundleExecutable": name}, f)
+    return bundle
+
+
+@unittest.skipIf(os.name == "nt", "a macOS launchd agent: its paths are POSIX")
+class Desktop(unittest.TestCase):
+    """The desktop app's link to the service (spec of the Mac app §8): <state>/desktop.json, read by every write of the
+    agent — "Login Items" show the service under the app's name, and no write of the agent loses it."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="hub-desktop-link-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.state = os.path.join(self.tmp, "state")
+        os.makedirs(self.state)
+        self.home = os.path.join(self.tmp, "home")
+        self.app = fake_bundle(os.path.join(self.tmp, "Applications"), "com.icons8.hub.desktop")
+        self.launcher = fake_bundle(self.state, "com.hub-core", "Agents Hub")
+
+    def write_agent(self, agent):
+        path = app.agent_path(home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            plistlib.dump(agent, f)
+        return path
+
+    def agent(self):
+        with open(app.agent_path(home=self.home), "rb") as f:
+            return plistlib.load(f)
+
+    def test_the_app_comes_first_and_the_launcher_stays(self):
+        self.assertEqual(app.write_desktop(self.state, self.app), "com.icons8.hub.desktop")
+        self.assertEqual(os.stat(os.path.join(self.state, "desktop.json")).st_mode & 0o777, 0o600)
+        with open(os.path.join(self.state, "desktop.json")) as f:
+            self.assertEqual(json.load(f), {"bundle_id": "com.icons8.hub.desktop", "path": self.app})
+        agent = app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
+        self.assertEqual(agent["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", "com.hub-core"])
+        # Python run directly: the app alone names the service
+        self.assertEqual(app.agent_plist("/py/python3", "/repo", self.state)["AssociatedBundleIdentifiers"],
+                         ["com.icons8.hub.desktop"])
+        self.assertEqual(app.app_agent_plist("/state/code", self.state, "/Applications/Agents Hub.app")
+                         ["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", app.APP_ID])
+
+    def test_a_link_to_no_app_is_no_link(self):
+        cases = {
+            "gone": {"bundle_id": "com.icons8.hub.desktop", "path": os.path.join(self.tmp, "Gone.app")},
+            "another app at the path": {"bundle_id": "com.example.other", "path": self.app},
+            "a relative path": {"bundle_id": "com.icons8.hub.desktop", "path": "Applications/Hub.app"},
+            "not a bundle": {"bundle_id": "com.icons8.hub.desktop", "path": self.tmp},
+            "an odd identifier": {"bundle_id": "com.icons8.hub.desktop</string>", "path": self.app},
+            "a list": [],
+        }
+        for why, data in cases.items():
+            with self.subTest(why), open(os.path.join(self.state, "desktop.json"), "w") as f:
+                json.dump(data, f)
+            self.assertIsNone(app.desktop_app(self.state), why)
+            self.assertEqual(app.agent_plist("/py", "/repo", self.state, self.launcher)["AssociatedBundleIdentifiers"],
+                             ["com.hub-core"], why)
+        self.assertIsNone(app.write_desktop(self.state, self.tmp))   # a folder with no app: nothing written
+
+    def test_associate_changes_the_identifiers_and_nothing_else(self):
+        before = app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
+        self.write_agent(before)
+        self.assertEqual(app.associate(self.state, home=self.home), "same")   # no app yet
+        app.write_desktop(self.state, self.app)
+        self.assertEqual(app.associate(self.state, home=self.home), "written")
+        after = self.agent()
+        self.assertEqual(after["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", "com.hub-core"])
+        self.assertEqual({k: v for k, v in after.items() if k != "AssociatedBundleIdentifiers"},
+                         {k: v for k, v in before.items() if k != "AssociatedBundleIdentifiers"})
+        self.assertEqual(app.associate(self.state, home=self.home), "same")
+        # what the line writes next is the very same file: a run again keeps the link and has nothing to restart
+        self.assertEqual(app.agent_plist("/py/python3", "/repo", self.state, self.launcher), after)
+        shutil.rmtree(self.app)   # the app went to the Trash: the service is the launcher's again
+        self.assertEqual(app.associate(self.state, home=self.home), "written")
+        self.assertEqual(self.agent()["AssociatedBundleIdentifiers"], ["com.hub-core"])
+
+    def test_associate_leaves_another_hubs_agent_and_a_missing_one_alone(self):
+        self.assertEqual(app.associate(self.state, home=self.home), "none")
+        other = app.agent_plist("/py/python3", "/repo", os.path.join(self.tmp, "other"), self.launcher)
+        path = self.write_agent(other)
+        app.write_desktop(self.state, self.app)
+        self.assertEqual(app.associate(self.state, home=self.home), "foreign")
+        with open(path, "rb") as f:
+            self.assertEqual(plistlib.load(f), other)
+
+
 class Logo(unittest.TestCase):
     def test_oklch_to_srgb(self):
         self.assertEqual(app.oklch_hex(0.627955, 0.257683, 29.234), "#ff0000")
