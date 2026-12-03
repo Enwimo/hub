@@ -4,11 +4,14 @@
 // it on the screen. Every Mac-only call of Electron is optional (`?.`): the app's e2e runs this file on Linux
 // (HUB_DESKTOP_PLATFORM=darwin) and reads what it applied from `applied`.
 import { BrowserWindow, Menu, Tray, app, dialog, nativeImage, powerMonitor, shell } from "electron";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import * as hubcmd from "../hubcmd.mjs";
 import * as links from "../links.mjs";
+import * as loginstart from "../loginstart.mjs";
 import * as menus from "../menus.mjs";
 import * as policy from "../policy.mjs";
 import { hello } from "../proof.mjs";
@@ -161,11 +164,25 @@ class Native {
 
   // an app started by the login: no window, no Dock, the menu bar icon only (the hub's windows are made hidden)
   startedAtLogin() {
+    if (!app.isPackaged && process.env.HUB_DESKTOP_AT_LOGIN === "1") return true;   // the app's e2e
+    let reported = false;
     try {
-      return !!app.getLoginItemSettings().wasOpenedAtLogin || process.env.HUB_DESKTOP_AT_LOGIN === "1";
-    } catch {
-      return false;
+      reported = !!app.getLoginItemSettings().wasOpenedAtLogin;
+    } catch { /* not this OS's: the time decides */ }
+    const openAtLogin = !!this.ctx.settings?.store?.get()?.openAtLogin;
+    if (reported || !openAtLogin) return reported;
+    let session = null;
+    try {
+      const ps = execFileSync("/bin/ps", ["-axo", "uid=,lstart=,comm="], { encoding: "utf8", timeout: 3000, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } });
+      session = loginstart.sessionStart(ps, process.getuid());
+    } catch (e) {
+      this.ctx.log(`ps: ${e.message}`);
     }
+    if (session === null) session = Date.now() - os.uptime() * 1000;   // no loginwindow seen: the boot
+    const appStart = Date.now() - process.uptime() * 1000;
+    const quiet = loginstart.fromLogin({ reported, openAtLogin, appStart, session });
+    this.ctx.log(`started ${Math.round((appStart - session) / 1000)} s after the session began: ${quiet ? "at login" : "by hand"}`);
+    return quiet;
   }
 
   settled() {

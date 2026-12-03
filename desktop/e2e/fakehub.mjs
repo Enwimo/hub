@@ -30,7 +30,7 @@ export async function freePort() {
 export class FakeHub {
   // mode: "honest" (hello and proof right), "foreign" (wrong proof everywhere), "old" (no hello), "noproof" (hello
   // right, the rest without the proof — the port was taken after hello)
-  // main: the machine's main hub (~/.hub-core, no registry entry, ports from HUB_WEB_PORT/HUB_FILES_PORT); else the
+  // main: the machine's main hub (~/.hub-core, no registry entry, ports from HUB_DESKTOP_WEB_PORT/HUB_DESKTOP_FILES_PORT); else the
   // instance "maps" of the registry
   constructor({ main = false, home = null } = {}) {
     this.mode = "honest";

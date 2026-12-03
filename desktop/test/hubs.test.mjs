@@ -38,6 +38,20 @@ test("the main hub: by its launchd agent on a Mac (its state folder and ports), 
   assert.equal(mac.files, "http://127.0.0.1:8788");
 });
 
+test("the main hub's ports never come from the app's own environment: a terminal of another hub exports its own", () => {
+  const h = home();
+  fs.mkdirSync(path.join(h, ".hub-core"));
+  const other = { HUB_WEB_PORT: "8790", HUB_FILES_PORT: "8791" };   // an instance's terminal started the app
+  for (const platform of ["linux", "darwin"]) {
+    const got = hubs.mainHub({ home: h, platform, env: other });
+    assert.equal(got.web, "http://127.0.0.1:8787", platform);
+    assert.equal(got.files, "http://127.0.0.1:8788", platform);
+    assert.equal(hubs.mainDefault({ home: h, env: other }).web, "http://127.0.0.1:8787");
+  }
+  // the app's e2e names its stand-in's ports by its own words
+  assert.equal(hubs.mainHub({ home: h, platform: "linux", env: { HUB_DESKTOP_WEB_PORT: "9001" } }).web, "http://127.0.0.1:9001");
+});
+
 test("instances come from the registry; broken entries and gone hubs are skipped", () => {
   const h = home();
   const reg = path.join(h, ".config", "agents-hub", "hubs");

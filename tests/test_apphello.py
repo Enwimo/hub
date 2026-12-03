@@ -151,7 +151,10 @@ class PageServer(Folder):
 
     def test_no_token_no_hello(self):
         os.remove(os.path.join(self.state, pagepass.LOCAL))
-        self.assertEqual(self.hello()[0], 503)
+        code, head, body = self.hello()
+        self.assertEqual(code, 503)
+        # the app tells "the hub is starting" from "its server is out of threads" by this code (desktop/src/proof.mjs)
+        self.assertEqual(json.loads(body)["code"], "starting")
 
     def test_every_answer_carries_the_proof(self):
         want = mac(self.token, REQ, self.port)

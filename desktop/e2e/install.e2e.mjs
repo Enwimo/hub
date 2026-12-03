@@ -64,14 +64,15 @@ async function shot(win, name) {
   await win.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 }
 
-// the main hub of this machine where the app looks for it: ports by HUB_WEB_PORT/HUB_FILES_PORT, never a live 8787
+// the main hub of this machine where the app looks for it: ports by the e2e's HUB_DESKTOP_WEB_PORT/HUB_DESKTOP_FILES_PORT,
+// never a live 8787
 async function mainHub() {
   const h = new FakeHub({ main: true });
   h.ports = { web: await freePort(), files: await freePort() };
   return h;
 }
 
-const ports = (h) => ({ HUB_WEB_PORT: String(h.ports.web), HUB_FILES_PORT: String(h.ports.files) });
+const ports = (h) => ({ HUB_DESKTOP_WEB_PORT: String(h.ports.web), HUB_DESKTOP_FILES_PORT: String(h.ports.files) });
 
 function runs(h) {
   try {

@@ -103,7 +103,10 @@ export async function hello(entry, token, { fetch = get } = {}) {
     } catch { /* the busy page of the server is not JSON */ }
     return { state: starting || !token.get() ? "starting" : "busy" };
   }
-  if (got.status === 404) return { state: "old" };
+  // a hub older than hello: 404 — or 401/403, the refusal of its page's password, which comes before the path is read.
+  // Nothing is proven by any of them, so nothing loads: the window says "update the hub" (a program that only says so
+  // gets no more than that)
+  if (got.status === 404 || got.status === 401 || got.status === 403) return { state: "old" };
   if (got.status !== 200) return { state: "foreign" };
   let info;
   try {

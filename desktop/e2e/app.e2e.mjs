@@ -243,10 +243,10 @@ test("a program on the page's port relaying the nonce to the real Files gets now
 });
 
 test("no hub on this machine: the main hub's window says it is not running, then opens it once it comes", async () => {
-  // the main hub's ports by HUB_WEB_PORT/HUB_FILES_PORT, as `hub` takes them: never a live hub's 8787
+  // the main hub's ports by the e2e's own words (never a live hub's 8787, never HUB_WEB_PORT of whoever starts the app)
   const ports = { web: await freePort(), files: await freePort() };
   hub = new FakeHub({ main: true });
-  app = await launch(hub, { HUB_WEB_PORT: String(ports.web), HUB_FILES_PORT: String(ports.files) });
+  app = await launch(hub, { HUB_DESKTOP_WEB_PORT: String(ports.web), HUB_DESKTOP_FILES_PORT: String(ports.files) });
   const win = await app.firstWindow();
   await win.waitForSelector('main[data-state="down"]', { timeout: 15000 });
   await hub.start(ports);   // installed and up: the window finds it by itself
