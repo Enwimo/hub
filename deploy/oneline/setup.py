@@ -1079,7 +1079,14 @@ class Install:
         return True
 
     def busy_words(self):
+        if self.app():   # its window: no variables of the line
+            return self.words("cli.oneline.busy", port=self.port())
         return t("cli.oneline.busy", port=self.port()) + ("" if self.windows() else " " + t("cli.oneline.busy_ports"))
+
+    def words(self, key, **kw):
+        """The words of a refusal for whoever runs the line: the desktop app shows them in its window with its own
+        "Try again" — they name no flag or variable of the line there (key + "_app"), where the terminal's do."""
+        return t(key + "_app" if self.app() else key, **kw)
 
     def ours_launchd(self, agent):
         """The agent at com.hub-core is this state folder's hub (any install of it), not another program's."""
@@ -1459,15 +1466,17 @@ class Install:
         if self.args.get("--instance") and not there:
             where = instance.folders(self.args["--instance"])["state"]
             if not ours(where) and holds_hub(where):   # a hub `hub instance new` would install over: not this line's
-                raise Refused(foreign(where))
-            return self.second_hub()
+                raise Refused(foreign(where, app=bool(self.app())))
+            if self.main_code():
+                return self.second_hub()
+            self.alone(where)   # no main hub here: the line puts this one itself, as `hub instance new` would
         kind, found = self.kind()
         self.log(f"state {self.state}: {kind}")
         if not self.instance and self.hints is None:   # (said already when the line asked about them)
             self.hints = self.hint_instances()
             self.say_hints()
         if kind == "other":
-            raise Refused(foreign(self.state))
+            raise Refused(foreign(self.state, app=bool(self.app())))
         if self.windows() and any(self.environ.get(k) for k in self.PORTS):
             raise Refused(t("cli.oneline.ports_windows"))
         if self.os == "linux" and kind != "ours" and re.search(r"[\s\"'\\]", self.state):   # a unit file cannot name it
@@ -1483,8 +1492,8 @@ class Install:
             taken = [x for x in taken if not (x[0] == self.MAC_MAIN_CDP and self.os == "mac")]
             if taken:
                 port, holder = taken[0]
-                raise Refused(t("cli.oneline.port_taken", port=port, holder=holder) if holder else
-                              t("cli.oneline.port_taken_unknown", port=port))
+                raise Refused(self.words("cli.oneline.port_taken", port=port, holder=holder) if holder else
+                              self.words("cli.oneline.port_taken_unknown", port=port))
         moving = None
         if kind == "git":
             choice = self.choose(found["texts"])
@@ -1693,19 +1702,38 @@ class Install:
                    command=instance.command_name(self.instance)))
         return FAILED
 
-    def second_hub(self):
-        """--instance: `hub instance new <name>` of the main hub (spec of several hubs §2.5): its folders, ports,
-        service and command; no main hub — first the install without it."""
+    def main_code(self):
+        """The code of this machine's main hub, the one its `hub instance new` runs from, or None: no main hub here (or
+        none whose code is there)."""
         from core import uninstall
-        name = self.args["--instance"]
         kind, found = self.kind()
         if not uninstall.marked(self.state) and kind == "new":
-            raise Refused(t("cli.oneline.no_main"))
+            return None
         code = found["repo"] if kind == "git" else self.code()
-        if not os.path.isfile(os.path.join(code, "bin", "hub")):
-            raise Refused(t("cli.oneline.no_main"))
-        r = self.hub(code, "instance", "new", name, "--yes", out=self.out, timeout=900, service=True)
+        return code if os.path.isfile(os.path.join(code, "bin", "hub")) else None
+
+    def second_hub(self):
+        """--instance next to a main hub: `hub instance new <name>` of the main hub (spec of several hubs §2.5) — its
+        folders, ports, service and command, on the main hub's code and environment."""
+        r = self.hub(self.main_code(), "instance", "new", self.args["--instance"], "--yes", out=self.out, timeout=900,
+                     service=True)
         return OK if r.returncode == 0 else FAILED
+
+    def alone(self, state):
+        """--instance with no main hub on this machine: what `hub instance new` takes from the main hub (its code,
+        environment, build key and channel) this line has itself — its anchor (core/instance.setup: the folders, the
+        ports past every hub of the machine, the service and command) is written here, and the line goes on as for the
+        hub of that anchor (--as-instance): its own layer, service, commands and settings."""
+        name = self.args["--instance"]
+        try:
+            self.anchor = instance.setup(name, os.path.join(state, "code"), kind="layer", platform=self.os,
+                                         browsers=["mac"] if self.os == "mac" else ())
+        except ValueError as e:   # the name is another hub's, the folder holds a hub without an anchor, no free ports
+            raise Refused(t("cli.oneline.alone_failed", name=name, error=str(e))) from None
+        self.state, self.instance, self._ports = state, name, None
+        self.args = {**self.args, "--as-instance": name}
+        os.environ["HUB_STATE_DIR"], os.environ["HUB_CONFIG_DIR"] = state, self.anchor["config_dir"]
+        self.log(f"no main hub here: the hub {name} on its own in {state}")
 
 
 @contextlib.contextmanager
@@ -1764,11 +1792,11 @@ def holds_hub(state):
         or bool(platforms.current.service_unit(state))
 
 
-def foreign(state):
+def foreign(state, app=False):
     """The words of a hub the line does not take: another install's, or a hub's data nothing runs (its hub moved to
-    another machine) — said as such."""
-    return t("cli.oneline.foreign" if platforms.current.service_unit(state) else "cli.oneline.foreign_stopped",
-             state=state)
+    another machine) — said as such; app: the desktop app's window (words(): no flag of the line)."""
+    key = "cli.oneline.foreign" if platforms.current.service_unit(state) else "cli.oneline.foreign_stopped"
+    return t(key + "_app" if app else key, state=state)
 
 
 def move_line(server, key, name, windows):

@@ -27,7 +27,7 @@ import unittest
 from unittest import mock
 
 import platforms
-from core import appcode, shortcut
+from core import appcode, i18n, shortcut
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETUP = os.path.join(ROOT, "deploy", "oneline", "setup.py")
@@ -1503,9 +1503,34 @@ class Instance(Base):
         self.assertEqual(self.install("--instance", "maps"), 0, self.out)
         self.assertEqual(self.run_.ran("instance", "new")[0][-3:], ["new", "maps", "--yes"])
 
-    def test_no_main_hub_first_the_line_without_it(self):
-        self.assertEqual(self.install("--instance", "maps"), 1, self.out)
-        self.assertIn("install it first", self.out)
+    def test_no_main_hub_the_line_puts_the_named_hub_on_its_own(self):
+        # a machine with no hub (the check build of the desktop app installs its own hub by name): what `hub instance
+        # new` takes from the main hub the line has itself — its anchor, its own folders, ports, service and command
+        from core import instance
+        self.assertEqual(self.install("--instance", "maps"), 0, self.out)
+        self.assertFalse(self.run_.ran("instance", "new"))
+        where = instance.folders("maps")
+        anchor = instance.load(where["state"])
+        self.assertEqual((anchor["name"], anchor["config_dir"], anchor["code"]["kind"]), ("maps", where["config"], "layer"))
+        self.assertEqual([e["name"] for e in instance.entries()], ["maps"])
+        web, files = anchor["ports"]["web"], anchor["ports"]["files"]
+        self.assertNotIn(web, (8787, 8788))
+        with open(os.path.join(self.home, ".config", "systemd", "user", "agents-hub-maps.service")) as f:
+            unit = f.read()
+        for line in (f"Environment=HUB_STATE_DIR={where['state']}", f"Environment=HUB_WEB_PORT={web}",
+                     f"Environment=HUB_FILES_PORT={files}", f"Environment=HUB_CONFIG_DIR={where['config']}"):
+            self.assertIn(line + "\n", unit)
+        self.assertNotIn("agents-hub.service", os.listdir(os.path.join(self.home, ".config", "systemd", "user")))
+        self.assertTrue(os.path.isfile(os.path.join(self.home, ".local", "bin", "hub-maps")))
+        self.assertFalse(os.path.exists(os.path.join(self.config, "state-dir")))   # no main hub was put
+        self.assertFalse(os.path.exists(os.path.join(self.state, "app")))
+        with open(os.path.join(where["config"], "hub.json")) as f:
+            self.assertEqual(json.load(f)["tailnet"]["expose"], {"web": web, "files": files})
+        self.assertEqual(os.path.realpath(os.path.join(where["state"], "app")), os.path.realpath(self.env))
+        self.run_.calls.clear()
+        self.assertEqual(self.install("--instance", "maps"), 0, self.out)   # the line again: the same hub, its ports kept
+        self.assertEqual(instance.load(where["state"])["ports"], anchor["ports"])
+        self.assertFalse(self.run_.ran("instance", "new"))
 
 
 class OpenBuild(Base):
@@ -1641,6 +1666,54 @@ class Mac(Base):
         self.assertEqual(self.agent()["AssociatedBundleIdentifiers"][0], "com.icons8.hub.desktop")
         self.assertEqual(self.run_.ran("launchctl", "bootout"), [])   # an icon is no reason to restart the hub
         self.assertEqual(self.run_.ran("launchctl", "bootstrap"), [])
+
+    def test_the_check_build_of_the_app_puts_its_named_hub_on_a_mac_with_no_hub(self):
+        # the app's check build runs the line with --instance <name> on a Mac with no hub of this install (the person's
+        # own hub elsewhere stays untouched): its own agent, ports and settings folder, the app's desktop.json
+        import plistlib
+        from core import instance
+        stub, _ = self.mac_stub()
+        bundle = self.desktop_app()
+        base = self.argv
+        self.argv = lambda *more, channel="stable": base("--instance", "hubapp", *more, channel=channel)
+        with mock.patch.object(self.setup.shutil, "which", lambda name, *a, **kw: None if name == "clang" else
+                               shutil.which(name, *a, **kw)):
+            self.install_mac(stub, environ={"HUB_INSTALL_APP": bundle})
+        where = instance.folders("hubapp")
+        anchor = instance.load(where["state"])
+        agents = os.path.join(self.home, "Library", "LaunchAgents")
+        self.assertEqual(os.listdir(agents), ["com.hub-hubapp.plist"])
+        with open(os.path.join(agents, "com.hub-hubapp.plist"), "rb") as f:
+            agent = plistlib.load(f)
+        self.assertEqual(agent["Label"], "com.hub-hubapp")
+        self.assertEqual({k: agent["EnvironmentVariables"].get(k) for k in ("HUB_STATE_DIR", "HUB_WEB_PORT", "HUB_CONFIG_DIR")},
+                         {"HUB_STATE_DIR": where["state"], "HUB_WEB_PORT": str(anchor["ports"]["web"]),
+                          "HUB_CONFIG_DIR": where["config"]})
+        with open(os.path.join(where["state"], "desktop.json")) as f:   # its "Login Items" name, once the pair is signed
+            self.assertEqual(json.load(f)["path"], bundle)
+        with open(os.path.join(where["config"], "hub.json")) as f:
+            self.assertEqual(json.load(f)["browsers"]["mac"]["port"], anchor["ports"]["browsers"]["mac"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "app")))
+
+    def test_a_refusal_in_the_apps_window_names_no_flag_or_variable_of_the_line(self):
+        # the app shows the words in its window with its own "Try again": a person there has no line to change
+        stub, _ = self.mac_stub()
+        course = os.path.join(self.tmp, "course.jsonl")
+        self.ports_held = [(8787, "nginx (pid 7)")]
+        with mock.patch.object(self.setup.Install, "mac", lambda job: stub):
+            self.assertEqual(self.install(environ={"HUB_INSTALL_APP": self.desktop_app(), "HUB_INSTALL_PROGRESS": course}),
+                             self.setup.FAILED)
+        with open(course) as f:
+            fail = [json.loads(line)["fail"] for line in f if '"fail"' in line]
+        self.assertEqual(fail, [self.setup.t("cli.oneline.port_taken_app", port=8787, holder="nginx (pid 7)")])
+        self.assertNotRegex(fail[0], r"HUB_|--|\bline\b")
+        self.assertEqual(self.install(), self.setup.FAILED)   # the line in a terminal: its own ports, said as before
+        self.assertIn("HUB_WEB_PORT", self.out)
+        line_ru = "".join(map(chr, (1089, 1090, 1088, 1086, 1082)))   # the stem of "the line" in Russian
+        for key in ("busy", "foreign", "foreign_stopped", "port_taken_unknown"):
+            for lang in ("en", "ru"):
+                self.assertNotRegex(i18n.tr(lang, f"cli.oneline.{key}_app", port=1, state="/x", holder="h"),
+                                    r"HUB_|--|\bline\b|" + line_ru)
 
     def test_the_app_shows_the_page_itself_no_browser(self):
         stub, name = self.mac_stub()
