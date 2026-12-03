@@ -56,7 +56,8 @@ export function bundleId(app, { read = (f) => fs.readFileSync(f, "utf8") } = {})
 // the app; state — the hub's folder when it is not the default one (a repair or a link of that hub)
 export function envFor({ env = process.env, home = os.homedir(), state = null } = {}) {
   const out = { ...env, PATH: ["/usr/bin", "/bin", "/usr/sbin", "/sbin", env.PATH || ""].filter(Boolean).join(":") };
-  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_CONFIG", "HUB_INSTALL", "HUB_SESSION", "HUB_INSTANCE"]) delete out[k];
+  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_CONFIG", "HUB_INSTALL", "HUB_SESSION", "HUB_INSTANCE", "HUB_WEB_PORT",
+    "HUB_FILES_PORT"]) delete out[k];
   if (state && path.resolve(state) !== path.join(home, ".hub-core")) out.HUB_STATE_DIR = state;
   out.HUB_INSTALL_LOOK = "plain";
   return out;

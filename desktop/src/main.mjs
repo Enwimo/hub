@@ -32,6 +32,9 @@ const DENIED_MAX = 50;
 // start); the app's e2e asks for less (HUB_DESKTOP_STUCK_MS), a built app never
 const STUCK_MS = !app.isPackaged && Number(process.env.HUB_DESKTOP_STUCK_MS) > 0 ? Number(process.env.HUB_DESKTOP_STUCK_MS) : 120000;
 
+// the e2e's ports of the main hub (hubs.mjs mainPorts) are never a built app's
+if (app.isPackaged) for (const k of ["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"]) delete process.env[k];
+
 // a run of the app's own e2e: its data, log and single-instance lock away from an app this machine really uses
 if (process.env.HUB_DESKTOP_USER_DATA) {
   app.setPath("userData", process.env.HUB_DESKTOP_USER_DATA);

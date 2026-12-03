@@ -55,10 +55,12 @@ function entry(name, state, ports, title, service) {
 
 // the main hub: its launchd agent (macOS; its state folder and ports from the agent's variables) or the default state
 // folder ~/.hub-core; null when there is neither
-// the main hub's ports when nothing names others: HUB_WEB_PORT / HUB_FILES_PORT of the environment, as `hub` takes them
-// (bin/hub web_port), else 8787/8788
+// the main hub's ports when its agent names none: 8787/8788. Never HUB_WEB_PORT / HUB_FILES_PORT of the app's own
+// environment — a terminal of another hub (an instance's, a session's) exports its own, and the main hub's window would
+// ask that hub with the main hub's token. HUB_DESKTOP_WEB_PORT / HUB_DESKTOP_FILES_PORT: the app's e2e only (main.mjs
+// drops them in a built app)
 function mainPorts(env) {
-  return { web: port(env.HUB_WEB_PORT) || DEFAULT_PORTS.web, files: port(env.HUB_FILES_PORT) || DEFAULT_PORTS.files };
+  return { web: port(env.HUB_DESKTOP_WEB_PORT) || DEFAULT_PORTS.web, files: port(env.HUB_DESKTOP_FILES_PORT) || DEFAULT_PORTS.files };
 }
 
 export function mainHub({ home = os.homedir(), platform = process.platform, env = process.env } = {}) {

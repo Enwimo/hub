@@ -85,6 +85,14 @@ function get(url, { timeout = 3000 } = {}) {
   });
 }
 
+function signinRefusal(body) {
+  try {
+    return JSON.parse(body)?.code === "signin";
+  } catch {
+    return false;
+  }
+}
+
 // who answers on the hub's page port:
 //   {state: "ok", info}    our hub, info is its hello (v, hub, name, version, lang, files, desktop_min, desktop_ok)
 //   {state: "down"}        nobody listens
@@ -103,7 +111,10 @@ export async function hello(entry, token, { fetch = get } = {}) {
     } catch { /* the busy page of the server is not JSON */ }
     return { state: starting || !token.get() ? "starting" : "busy" };
   }
-  if (got.status === 404) return { state: "old" };
+  // a hub older than hello: 404 — or, with its page's password on, the refusal that comes before it reads the path:
+  // 401 {"code": "signin"} (modules/web/server.py refuse_signin). Nothing is proven by either, so nothing loads: the
+  // window says "update the hub". Any other refusal is not a hub's answer to the app
+  if (got.status === 404 || (got.status === 401 && signinRefusal(got.body))) return { state: "old" };
   if (got.status !== 200) return { state: "foreign" };
   let info;
   try {

@@ -21,9 +21,10 @@ test("where the script is and which path the app names: never the development El
 });
 
 test("the script's environment: no hub's folders of whoever started the app, the hub's own when it is not the default", () => {
-  const env = { PATH: "/opt/x", HUB_STATE_DIR: "/live", HUB_CONFIG_DIR: "/live-cfg", HUB_INSTALL: "--move", HUB_SESSION: "maps", HOME: "/home/x" };
+  const env = { PATH: "/opt/x", HUB_STATE_DIR: "/live", HUB_CONFIG_DIR: "/live-cfg", HUB_INSTALL: "--move", HUB_SESSION: "maps", HOME: "/home/x",
+    HUB_WEB_PORT: "8790", HUB_FILES_PORT: "8791" };   // setup.py would take these ports for the hub it installs
   const plain = install.envFor({ env, home: "/home/x" });
-  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_INSTALL", "HUB_SESSION"]) assert.equal(plain[k], undefined, k);
+  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_INSTALL", "HUB_SESSION", "HUB_WEB_PORT", "HUB_FILES_PORT"]) assert.equal(plain[k], undefined, k);
   assert.match(plain.PATH, /^\/usr\/bin:\/bin:/);
   assert.equal(install.envFor({ env, home: "/home/x", state: "/home/x/.hub-core" }).HUB_STATE_DIR, undefined);
   assert.equal(install.envFor({ env, home: "/home/x", state: "/home/x/.hub-maps" }).HUB_STATE_DIR, "/home/x/.hub-maps");

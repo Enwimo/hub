@@ -1,6 +1,6 @@
 // "Waiting for you" as the app shows it: the number on the Dock icon and beside the menu bar icon. The count is the
-// page's own (sidebar.js openQuestions): its window title is "(N) <hub name>" while N questions wait, the bare name
-// otherwise. The app reads that title (page-title-updated) and adds nothing of its own to it. Pure functions.
+// page's own (notify.js waitingItems, written into the title by sidebar.js tabSignal): its window title is
+// "(N) <hub name>" while N questions wait, the bare name otherwise. The app reads that title (page-title-updated) and adds nothing of its own to it. Pure functions.
 
 const MAX = 999999;
 

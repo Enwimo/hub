@@ -33,7 +33,7 @@ export function find(hubName, { home = os.homedir(), exists = (p) => { try { fs.
 // the default (its agent's variables) gets it said, as the command takes it from the environment
 export function envFor(entry, { home = os.homedir(), env = process.env } = {}) {
   const out = { ...env, PATH: [path.join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", env.PATH || "/usr/bin:/bin"].join(":") };
-  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_CONFIG"]) delete out[k];
+  for (const k of ["HUB_STATE_DIR", "HUB_CONFIG_DIR", "HUB_CONFIG", "HUB_WEB_PORT", "HUB_FILES_PORT"]) delete out[k];
   if (entry.name === "main" && entry.state && path.resolve(entry.state) !== path.join(home, ".hub-core")) out.HUB_STATE_DIR = entry.state;
   return out;
 }

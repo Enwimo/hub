@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
 NODE = shutil.which("node")
 FILES = sorted((DESKTOP / "test").glob("*.test.mjs"))
-EXPECTED = ("csp", "fuses", "hubcmd", "hubs", "install", "menus", "policy", "proof", "screens", "settings", "shortcut", "ui",
+EXPECTED = ("csp", "fuses", "hubcmd", "hubs", "install", "loginstart", "menus", "policy", "proof", "screens", "settings", "shortcut", "ui",
             "waiting")
 ELECTRON = DESKTOP / "node_modules" / "electron" / "dist" / (
     "Electron.app/Contents/MacOS/Electron" if sys.platform == "darwin" else "electron")

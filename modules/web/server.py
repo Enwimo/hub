@@ -3035,8 +3035,10 @@ class Web:
                 if len(asked) != 1 or not pagepass.hello_nonce(asked[0]):
                     return self.send(400, self.err(self.t("web.srv.err_app_nonce")))
                 proof = pagepass.proof(web.state_dir, asked[0], self.server.server_address[1])
-                if not proof:   # the page's start writes the token: a moment before it, nothing to prove with
-                    return self.send(503, self.err(self.t("web.srv.err_app_starting")))
+                if not proof:   # the page's start writes the token: a moment before it, nothing to prove with; the code
+                    # tells the app "starting" from the busy page of a server out of threads (desktop/src/proof.mjs)
+                    return self.send(503, json.dumps({"error": self.t("web.srv.err_app_starting"), "code": "starting"},
+                                                     ensure_ascii=False, separators=(",", ":")))
                 try:
                     cfg = web.config()
                 except (OSError, ValueError):

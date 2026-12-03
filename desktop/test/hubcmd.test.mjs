@@ -27,9 +27,10 @@ test("the environment: a bare PATH of a GUI app gets the command's folders, the 
   assert.equal(e.KEEP, "1");
   // a further hub's wrapper names its own folder: nothing is added over it, and another hub's, exported by whoever started
   // the app, is not passed on
-  const other = { HUB_STATE_DIR: "/s/other", HUB_CONFIG_DIR: "/c/other", HUB_CONFIG: "/c/x" };
+  const other = { HUB_STATE_DIR: "/s/other", HUB_CONFIG_DIR: "/c/other", HUB_CONFIG: "/c/x", HUB_WEB_PORT: "8790", HUB_FILES_PORT: "8791" };
   const maps = hubcmd.envFor({ name: "maps", state: "/s/maps" }, { home: "/home/x", env: other });
   assert.deepEqual([maps.HUB_STATE_DIR, maps.HUB_CONFIG_DIR, maps.HUB_CONFIG], [undefined, undefined, undefined]);
+  assert.deepEqual([maps.HUB_WEB_PORT, maps.HUB_FILES_PORT], [undefined, undefined]);   // its ports are its own anchor's
   // the main hub at its default place: nothing said either
   const dflt = hubcmd.envFor({ name: "main", state: "/home/x/.hub-core" }, { home: "/home/x", env: other });
   assert.deepEqual([dflt.HUB_STATE_DIR, dflt.HUB_CONFIG_DIR], [undefined, undefined]);
