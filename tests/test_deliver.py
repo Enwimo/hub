@@ -1014,6 +1014,28 @@ class Desktop(Install):
         self.assertEqual(self.call("GET", "/v1/desktop/Hub-1.0.0-mac-x64.zip", key=READ)[2], self.ZIP + b"mac-x641.0.0")
         self.assertEqual(self.call("GET", "/v1/desktop/Hub-1.0.0-mac-x64.zip")[0], 401)
 
+    def test_the_update_feed_names_the_current_zip_by_an_absolute_address_that_carries_the_readers_key(self):
+        self.assertEqual(self.put_desktop({"version": "1.2.0", "builds": self.files("1.2.0", ("mac-arm64",)),
+                                           "notes": {"el": "Νέο", "en": "New"},
+                                           "published_at": "2026-12-03T10:00:00Z"})[0], 200)
+        st, h, body = self.call("GET", "/v1/desktop/mac-arm64/feed.json", key=READ)
+        self.assertEqual(st, 200)
+        feed = json.loads(body)
+        self.assertEqual(feed["currentRelease"], "1.2.0")
+        up = feed["releases"][0]["updateTo"]
+        self.assertEqual((up["version"], up["notes"], up["pub_date"]), ("1.2.0", "New", "2026-12-03T10:00:00Z"))
+        self.assertTrue(up["url"].startswith(self.url + "/v1/desktop/Hub-1.2.0-mac-arm64.zip?key="), up["url"])
+        with urllib.request.urlopen(up["url"], timeout=10) as r:     # as Squirrel fetches it: no header of its own
+            self.assertEqual(r.read(), self.ZIP + b"mac-arm641.2.0")
+        self.assertEqual(self.call("GET", "/v1/desktop/mac-arm64/feed.json")[0], 401)
+        self.assertEqual(self.call("GET", "/v1/desktop/mac-x64/feed.json", key=READ)[0], 404)     # no such build
+        self.assertEqual(self.call("GET", "/v1/desktop/linux-x64/feed.json", key=READ)[0], 404)
+        self.assertFalse([line for line in self.logs if READ in line], self.logs)
+        # behind a proxy the address is the public one the server is told
+        self.srv.public = "https://deliver.example.test"
+        up = json.loads(self.call("GET", "/v1/desktop/mac-arm64/feed.json", key=READ)[2])["releases"][0]["updateTo"]
+        self.assertTrue(up["url"].startswith("https://deliver.example.test/v1/desktop/"), up["url"])
+
     def test_every_other_ask_of_a_dmg_is_a_bare_404(self):
         self.assertEqual(self.call("GET", f"/i/{READ}/Hub-mac-arm64.dmg")[:3:2], (404, b""))    # nothing published
         self.assertEqual(self.put_desktop({"version": "1.0.0", "builds": self.files(platforms=("mac-arm64",))})[0], 200)

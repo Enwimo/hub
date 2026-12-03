@@ -60,7 +60,7 @@ import time
 import urllib.parse
 
 import platforms
-from core import appcode, catalog, news, ownsrc, shellnext
+from core import appcode, catalog, desktop, news, ownsrc, shellnext
 from core.coretext import T
 from modules.update import report
 from modules.update import update as base
@@ -404,7 +404,22 @@ class LayerUpdater(base.Updater):
             self.doc = json.loads(body)
         except (ValueError, UnicodeDecodeError):
             raise Refused("releases.json: not JSON") from None
+        self._desktop(self.doc)
         return self.doc
+
+    def _desktop(self, doc):
+        """The desktop app's part of releases.json (its current version, desktop_min, desktop_ok) into
+        layers/desktop-release.json: the page's hello hands them to the app, "About the hub" names a broken app. None
+        there — the file goes."""
+        desk = doc.get("desktop") if isinstance(doc, dict) else None
+        keep = {k: desk[k] for k in ("version", "desktop_min", "desktop_ok")
+                if isinstance(desk, dict) and isinstance(desk.get(k), str) and desktop.VERSION.fullmatch(desk[k])}
+        path = os.path.join(self.state_dir, desktop.RELEASE)
+        if keep.get("version"):
+            catalog.write_private(path, keep)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
 
     # --- one pass
 

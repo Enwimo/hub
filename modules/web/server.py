@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 if __name__ == "__main__":   # before the imports: output and files are UTF-8 under any locale
     import platforms
     platforms.current.utf8_mode([os.path.realpath(__file__)] + sys.argv[1:])
-from core import board, catalog, coretext, cutout, forms, httpd, i18n, journal, limitresume, minihub, modelcall, modstate, owner, parking, pluginstyle, shown, spool, tools, views  # noqa: E402
+from core import board, catalog, coretext, cutout, desktop, forms, httpd, i18n, journal, limitresume, minihub, modelcall, modstate, owner, parking, pluginstyle, shown, spool, tools, views  # noqa: E402
 import platforms  # noqa: E402
 from modules.voice import transcribe as voice  # noqa: E402
 from modules.jira import links as jira  # noqa: E402
@@ -3045,13 +3045,15 @@ class Web:
                     cfg = {}
                 lang = web.hub_lang(cfg)
                 mine = web.instance_name()
+                desk = desktop.release(web.state_dir)
                 return self.send(200, json.dumps({
                     "v": 1, "hub": mine or "main",
                     "name": str(cfg.get("title") or "").strip() or mine or i18n.tr(lang, "web.hub.default_title"),
                     "version": web.release_now(), "lang": lang,
                     "files": f"http://127.0.0.1:{files_port(web.state_dir)}",
-                    # the app's floor and the last good build come from releases.json with the app's own builds
-                    "desktop_min": None, "desktop_ok": None,
+                    # the app's floor and the last good build: the delivery server's releases.json as the last update
+                    # pass read it (core/desktop.release); none on a hub of git or of the open build
+                    "desktop_min": desk.get("desktop_min"), "desktop_ok": desk.get("desktop_ok"),
                     "proof": proof}, ensure_ascii=False, separators=(",", ":")))
 
             def not_local(self, key):

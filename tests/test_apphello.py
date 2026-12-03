@@ -123,6 +123,18 @@ class PageServer(Folder):
         self.assertEqual(head["cache-control"], "no-store")
         self.assertEqual(self.hello(host=f"127.0.0.1:{self.port}")[0], 200)
 
+    def test_hello_hands_on_the_delivery_servers_floor_and_last_good_app(self):
+        # what the last update pass read of releases.json "desktop" (modules/update/layer.py _desktop)
+        os.makedirs(os.path.join(self.state, "layers"), exist_ok=True)
+        with open(os.path.join(self.state, desktop.RELEASE), "w") as f:
+            json.dump({"version": "1.3.0", "desktop_min": "1.1.0", "desktop_ok": "1.2.1", "other": "x"}, f)
+        got = json.loads(self.hello()[2])
+        self.assertEqual((got["desktop_min"], got["desktop_ok"]), ("1.1.0", "1.2.1"))
+        with open(os.path.join(self.state, desktop.RELEASE), "w") as f:
+            json.dump({"version": "1.3.0", "desktop_min": "soon"}, f)          # not a version: none
+        got = json.loads(self.hello()[2])
+        self.assertEqual((got["desktop_min"], got["desktop_ok"]), (None, None))
+
     def test_hello_takes_the_hubs_own_title_and_files_port(self):
         self.web.config = lambda: {"title": "Μάπες"}
         with mock.patch.dict(os.environ, {"HUB_FILES_PORT": "18799"}):
@@ -227,6 +239,55 @@ class FilesServer(Folder):
         code, head, _ = self.req("GET", "/api/roots", nonce)
         self.assertEqual((code, head.get("x-hub-proof")), (401, want))
         self.assertNotIn("x-hub-proof", self.req("GET", "/api/roots")[1])   # no nonce: as before
+
+
+class AppRelease(Folder):
+    """What the hub knows of the app's releases (core/desktop.release, broken): the delivery server's "desktop" as the
+    update pass read it, and the installed app's own version (its Info.plist)."""
+
+    def setUp(self):
+        super().setUp()
+        self.state = tempfile.mkdtemp(prefix="apphello-state-")
+        self.addCleanup(current.rmtree, self.state)
+
+    def app(self, version):
+        import plistlib
+        bundle = os.path.join(self.state, "Hub.app")
+        os.makedirs(os.path.join(bundle, "Contents"), exist_ok=True)
+        with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleShortVersionString": version}, f)
+        with open(os.path.join(self.state, desktop.LINK), "w") as f:
+            json.dump({"id": "com.icons8.hub.desktop", "path": bundle}, f)
+
+    def release(self, **doc):
+        os.makedirs(os.path.join(self.state, "layers"), exist_ok=True)
+        with open(os.path.join(self.state, desktop.RELEASE), "w") as f:
+            json.dump(doc, f)
+
+    def test_an_app_older_than_the_last_good_one_is_broken(self):
+        self.assertIsNone(desktop.broken(self.state))                      # nothing known
+        self.app("1.2.0")
+        self.assertEqual(desktop.installed_version(self.state), "1.2.0")
+        self.assertIsNone(desktop.broken(self.state))                      # no release named
+        self.release(version="1.2.1", desktop_ok="1.2.1")
+        self.assertEqual(desktop.broken(self.state), {"version": "1.2.0", "ok": "1.2.1"})
+        self.app("1.2.1")
+        self.assertIsNone(desktop.broken(self.state))
+        self.app("1.10.0")                                                 # numbers, not text
+        self.release(version="1.10.0", desktop_ok="1.9.0")
+        self.assertIsNone(desktop.broken(self.state))
+
+    def test_the_update_pass_keeps_the_apps_part_of_releases_json(self):
+        from modules.update import layer
+        up = layer.LayerUpdater.__new__(layer.LayerUpdater)
+        up.state_dir = self.state
+        os.makedirs(os.path.join(self.state, "layers"), exist_ok=True)
+        up._desktop({"channels": {}, "desktop": {"version": "1.3.0", "desktop_min": "1.0.0", "desktop_ok": "1.2.0",
+                                                 "builds": {"mac-arm64": {}}, "notes": {"en": "x"}}})
+        self.assertEqual(desktop.release(self.state), {"version": "1.3.0", "desktop_min": "1.0.0", "desktop_ok": "1.2.0"})
+        up._desktop({"channels": {}})                                       # the server names no app any more
+        self.assertEqual(desktop.release(self.state), {})
+        self.assertFalse(os.path.exists(os.path.join(self.state, desktop.RELEASE)))
 
 
 class OpenTheApp(unittest.TestCase):

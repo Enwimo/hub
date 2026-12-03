@@ -6,6 +6,8 @@ did not answer, not a Mac — False, and `hub open` opens the browser, as before
 The link only navigates (the app drops what it does not know): a site can open agentshub:// too."""
 import json
 import os
+import plistlib
+import re
 import secrets
 import subprocess
 import time
@@ -16,6 +18,46 @@ LINK = "desktop.json"
 ACK = "desktop-open.ack"
 WAIT = 10        # s: the app shows its window or the browser opens
 STEP = 0.1
+# the desktop app's part of the delivery server's releases.json, as the last update pass read it
+# (modules/update/layer.py): {version, desktop_min?, desktop_ok?}
+RELEASE = os.path.join("layers", "desktop-release.json")
+VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
+
+
+def release(state_dir):
+    """{version, desktop_min?, desktop_ok?} the delivery server last named, {} when it names none (or a hub of git)."""
+    try:
+        with open(os.path.join(state_dir, RELEASE), encoding="utf-8") as f:
+            data = json.loads(f.read(64 * 1024))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if k in ("version", "desktop_min", "desktop_ok") and isinstance(v, str)
+            and VERSION.fullmatch(v)}
+
+
+def installed_version(state_dir):
+    """The version of the app desktop.json names (its Info.plist), None when there is none."""
+    path = app_path(state_dir)
+    if not path:
+        return None
+    try:
+        with open(os.path.join(path, "Contents", "Info.plist"), "rb") as f:
+            v = plistlib.load(f).get("CFBundleShortVersionString")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    return v if isinstance(v, str) and VERSION.fullmatch(v) else None
+
+
+def broken(state_dir):
+    """{version, ok}: the installed app is older than the delivery server's desktop_ok (a release that broke was taken
+    back): the page offers the fixed one. None otherwise."""
+    from core import appcode
+    have, ok = installed_version(state_dir), release(state_dir).get("desktop_ok")
+    if have and ok and appcode.version_key(have) < appcode.version_key(ok):
+        return {"version": have, "ok": ok}
+    return None
 
 
 def app_path(state_dir):
