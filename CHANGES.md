@@ -108,6 +108,14 @@ attaches to each session's next message only what it has not seen yet; the page 
   Now the host asks Codex for the thread without its history (it only needs the id, the model and the folder), so the
   answer is small whatever the length of the conversation, and the conversation continues as before. Takes effect after
   a restart — thanks: @GreatMedivack
+- The page can show a system notification for each new question that waits for you: the session's name and the first
+  140 characters of the question; a click opens its card, an answered question takes its notification away, and a page
+  in front sends none. In a browser it is off: turn it on in Settings → Look → Notifications (the browser asks for
+  permission then; the choice is kept in that browser). Telegram notifies as before. No restart needed: reload the page
+- Ready for the Hub desktop app (coming for macOS): `hub open` opens the app's window of this hub when the app is
+  installed, and the browser as before when it is not or does not answer within 10 s. The page and "Files" can prove to
+  the app that they are this hub, so a program that takes the hub's port while it is down cannot pose as it. Nothing
+  changes for a browser. Takes effect after a restart
 
 ### For sessions
 - A recording on disk into text: `hub voice transcribe <file>`; add `--remove` when the file is not needed after it.
