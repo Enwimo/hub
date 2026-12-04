@@ -263,8 +263,9 @@ The Mac app carries this script of its release (`Contents/Resources/install/inst
 app §6). `--from-app <the app's absolute path>` means `--yes --no-open` (the app asks nothing and shows the page in its
 own window); with fd 3 open, the course goes there as JSON lines — `{"step"}`, `{"step","done","total"}` (the bytes of
 a download), `{"step","ok"}`, `{"say"}`, `{"fail","log"[,"offline"]}`, the steps `check`, `env`, `code`, `service`,
-`start`, then `claude` and `chrome`: Claude Code and Chrome for the agents, which the app never carries — an app hub's
-first start downloads them from Anthropic and Google (`modules/setup/auto.py`, each step a `job.py`), and setup.py
+`start`, then `git`, `claude` and `chrome`: git where the system has none, Claude Code and Chrome for the agents,
+which the app never carries — an app hub's first start downloads them from their makers (`modules/setup/auto.py`, each
+step a `job.py`; a code with no git step of its own, `Setup.item_git`, says `git` done at once), and setup.py
 follows those jobs to their end with their bytes; a step neither in place nor under way it starts itself at once, as
 the page's «Retry» does (a run again is the app's «Try again»). One that did not come — the network gone
 (`"offline": true`) or another reason in the words — ends the run with code 6: the hub and its environment are
@@ -288,9 +289,9 @@ of a `releases.json` entry plus `platform` and `flavor` — takes the place of `
 is checked by its size and sha256 where it lies and unpacked from there (it stays in the app); another platform or
 build, or a damaged copy, is refused in one line ("download the app again"). The folder reaches setup.py as
 `HUB_INSTALL_SEED`: no hand-over to a newer release and no `releases.json` (the hub's own update asks once it is up).
-The seed holds the environment only — never Claude Code, Chrome or ffmpeg (their licenses give no right to hand them
-out; `desktop.py` refuses a seed with one of them): the hub and its environment install with no network, Claude Code
-and Chrome come with the steps `claude` and `chrome` above. The app passes `--seed` for a new hub only, never for a
+The seed holds the environment only — never Claude Code, Chrome, ffmpeg or git (the owner's decision: nothing whose
+license gives no right to hand it out or asks for more than the app does; `desktop.py` refuses a seed with one of
+them): the hub and its environment install with no network, git, Claude Code and Chrome come with the steps above. The app passes `--seed` for a new hub only, never for a
 repair.
 
 `HUB_INSTALL="--channel main --move"` gives the same words (either spelling on Windows); the command line wins: its
@@ -299,5 +300,5 @@ repair.
 gives the key to a script the server did not write one into (the team build's; the open build's script reads none).
 
 Exit codes: 0 done; 1 refused or failed; 3 a hub from git and nobody to ask (also a second one with no main hub); 4 installed, the page did not answer; 5 a
-move that did not come up, back on the clone; 6 (`--from-app`) installed and up, Claude Code or Chrome did not download
+move that did not come up, back on the clone; 6 (`--from-app`) installed and up, git, Claude Code or Chrome did not download
 (the words say why; the hub tries again by itself); 64 a wrong flag or contract.

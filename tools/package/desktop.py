@@ -27,7 +27,7 @@ the build stops and says why:
    every program, Info.plist, app.asar against its integrity, the signature's kind and Team ID, Gatekeeper and the
    ticket of a notarized app, a copy taken out of the .dmg keeps its signature, the sizes within
    desktop/build/budget.json, Electron's licenses inside, and the seed (Resources/seed) holding the environment only —
-   never Claude Code, Chrome or ffmpeg, neither beside it nor inside its archive (the hub downloads each from its maker).
+   never Claude Code, Chrome, ffmpeg or git, neither beside it nor inside its archive (the hub downloads each).
 In <out>: Hub-<version>[-open]-mac-<arch>.zip and .dmg, and desktop-<version>[-open].json — the sheet: Electron,
 Chromium and Node, sizes and sha256, the fuses, the entitlements, the signature, the notarization's ids.
 
@@ -373,13 +373,15 @@ SEED = "seed"
 # Electron's license and the notices of Chromium and what it carries (libffmpeg among them): build/package.mjs puts
 # them into Contents/Resources (@electron/packager leaves them beside the app, out of the .dmg)
 LICENSES = ("LICENSE.electron.txt", "LICENSES.chromium.html")
-# what the app never carries (not_ours), by a file's or folder's name: (what, (names — the first one also as
-# runtime/<it> of an environment), (beginnings of names))
-NOT_OURS = (("Claude Code", ("claude", "claude.exe", "claude-code"), ("@anthropic-ai",)),
-            ("ffmpeg", ("ffmpeg", "ffmpeg.exe", "ffprobe", "ffprobe.exe"),
+# what the app never carries (not_ours), by a file's or folder's name: (what, its folder of an environment —
+# runtime/<it>, (names), (beginnings of names)). git by its folder and its programs' names only: npm carries a module
+# folder named git (@npmcli/git) that is no git
+NOT_OURS = (("Claude Code", "claude", ("claude", "claude.exe", "claude-code"), ("@anthropic-ai",)),
+            ("ffmpeg", "ffmpeg", ("ffmpeg", "ffmpeg.exe", "ffprobe", "ffprobe.exe"),
              ("libavcodec.", "libavformat.", "avcodec-", "avformat-")),
-            ("Chrome", ("chrome", "chrome.exe", "google chrome for testing.app", "chromium.app"),
-             ("chrome-mac", "chrome-win", "chrome-linux", "chrome-headless-shell")))
+            ("Chrome", "chrome", ("chrome", "chrome.exe", "google chrome for testing.app", "chromium.app"),
+             ("chrome-mac", "chrome-win", "chrome-linux", "chrome-headless-shell")),
+            ("git", "git", ("git.exe", "git-lfs", "git-lfs.exe", "git-credential-manager"), ("git-2.", "mingit-")))
 
 
 def seed_tag(src):
@@ -418,8 +420,9 @@ def seed_env(src, tag, flavor, arch):
 
 def not_ours(names):
     """[problem] of the paths of an environment's archive (or of the seed folder) naming a program the app may not carry
-    (the owner's decision: Claude Code, Chrome for Testing and ffmpeg are never in what Icons8 hands out — the hub
-    downloads each from its maker at the first start or at the first need). By the name of a file or folder, not its
+    (the owner's decision: Claude Code, Chrome for Testing, ffmpeg and git are never in the app — the hub takes the
+    system's git or downloads each from its maker at the first start or at the first need). By the name of a file or
+    folder, not its
     bytes: the hub's own wrapper hosts/nested/claude is a script of the code, not Claude Code; the texts of licenses/
     are no program. One problem for a folder, not for each file in it."""
     bad, seen = [], set()
@@ -429,8 +432,8 @@ def not_ours(names):
             continue
         low = [p.lower() for p in parts]
         for i, p in enumerate(low):   # the outermost folder or file that is one of them
-            what = next((w for w, words, starts in NOT_OURS if p in words or p.startswith(starts)
-                         or (i and low[i - 1] == "runtime" and p == words[0])), None)
+            what = next((w for w, folder, words, starts in NOT_OURS if p in words or p.startswith(starts)
+                         or (i and low[i - 1] == "runtime" and p == folder)), None)
             if what:
                 rel = "/".join(parts[:i + 1])
                 if rel not in seen:
@@ -462,8 +465,9 @@ def make_seed(work, src, tag, flavor, arch):
     """The first install's seed of one platform (spec §10.1): a folder with the environment (its layer inside) and
     seed.json naming it by size and sha256 — what `install.sh --seed` takes instead of the network; install.json is the
     environment's entry for that script (one flat object, the form of a releases.json entry: a shell script reads it).
-    Nothing else: Claude Code and Chrome for the agents the hub downloads from their makers at its first start (the
-    setup screen shows it), ffmpeg at its first need; an environment that carries one of them is refused (not_ours).
+    Nothing else: Claude Code, Chrome for the agents and git (where the system has none) the hub downloads from their
+    makers at its first start (the setup screen shows it), ffmpeg at its first need; an environment that carries one of
+    them is refused (not_ours).
     -> (folder, seed.json's document)."""
     folder = os.path.join(work, f"seed-{arch}", SEED)
     shutil.rmtree(os.path.dirname(folder), ignore_errors=True)
@@ -1252,7 +1256,7 @@ def main(argv=None):
                                            "any other hub there is neither read nor asked")
         ap.add_argument("--seed-from", help="tools/package/factory.py's output of the release: its environments go "
                                             "into the .dmg's app as the first install's seed (an environment that "
-                                            "carries Claude Code, Chrome or ffmpeg is refused)")
+                                            "carries Claude Code, Chrome, ffmpeg or git is refused)")
     ap.add_argument("--flavor", choices=("team", "open"), default="team")
     ap.add_argument("--mode", choices=("release", "e2e"), default="release")
     ap.add_argument("--sign", choices=("adhoc", "developer-id"), default="adhoc")

@@ -71,6 +71,7 @@ PAGE_WAIT = 90        # s for the page to answer after the service started (a co
 # the app's screen follows the hub's first downloads (fetch_programs): a look this often; a step started here that has
 # not begun this long after — failed; downloads still under way this long — the hub goes on with them by itself
 FETCH_TICK, FETCH_START, FETCH_LIFE = 0.5, 60, 2 * 3600
+FETCHED = ("git", "claude", "chrome")   # the steps of the hub's first downloads, as the app's screen names them
 SETUP = os.path.join("deploy", "oneline", "setup.py")
 KEY = re.compile(r"[A-Za-z0-9_-]{16,200}\Z")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}\Z")
@@ -229,9 +230,10 @@ class Install:
         return seed if os.path.isabs(seed) else None
 
     def fetch_programs(self, tick=FETCH_TICK, life=FETCH_LIFE):
-        """The desktop app's screen (install.sh --from-app): the steps `claude` and `chrome` — Claude Code and Chrome for
-        the agents, which an app hub downloads from their makers at its first start (modules/setup/auto.py, each step
-        in its own job.py: the app carries neither) — followed to their end, their bytes on fd 3. A step not in place
+        """The desktop app's screen (install.sh --from-app): the steps `git`, `claude` and `chrome` — git where the
+        system has none, Claude Code and Chrome for the agents, which an app hub downloads from their makers at its
+        first start (modules/setup/auto.py, each step in its own job.py: the app carries none of them) — followed to
+        their end, their bytes on fd 3. A code with no git step of its own (Setup.item_git) says git done. A step not in place
         and not under way is started here at once, as the page's «Retry» starts it (the job's lock keeps it one with
         auto.py's): a run again is the screen's «Try again». A hub from git, or a code older than these steps — nothing
         to follow. The network gone, or any other failure: the hub and its environment stay installed, the words say
@@ -245,20 +247,22 @@ class Install:
         if not s.app:
             return OK
         cfg = s.cfg()
-        steps = ("chrome",) if cfg.get("host") == "codex" else ("claude", "chrome")
-        if "claude" not in steps:
-            self.progress(step="claude", ok=True)   # a hub on Codex: no Claude Code to download
+        steps = tuple(n for n in FETCHED if not (n == "claude" and cfg.get("host") == "codex")   # Codex: no Claude Code
+                      and (n != "git" or hasattr(s, "item_git")))
+        for name in FETCHED:
+            if name not in steps:
+                self.progress(step=name, ok=True)
         # began: the wall clock the jobs' files are written by; t0: this run's own clock for how long it waits
         began, t0, shown, lang = time.time(), self.clock(), {}, self.environ.get("HUB_LANG") or None
         started, watched = set(), set()   # steps begun here or seen under way; seen under way
 
         def look(name):
             """(state ok|run|wait|failed, the step's job)."""
-            it = s.item_claude() if name == "claude" else s.item_chrome(cfg)
+            it = s.item_claude() if name == "claude" else s.item_chrome(cfg) if name == "chrome" else s.item_git()
             j = it.get("job") or {}
             if name == "claude" and it.get("state") == "ok" and not it.get("pending") or \
-                    name == "chrome" and (it.get("state") == "ok" or "sandbox" in it or not it.get("available")):
-                return "ok", j   # (Chrome the hub cannot download here — a Linux sandbox — is the page's band's)
+                    name != "claude" and (it.get("state") == "ok" or "sandbox" in it or it.get("available") is False):
+                return "ok", j   # (one the hub cannot download here — Chrome in a Linux sandbox — is the page's band's)
             if j.get("state") == "running":
                 started.add(name)   # under way in this run (auto.py's, or begun here): its end is this run's
                 watched.add(name)
@@ -301,7 +305,7 @@ class Install:
                 self.sleep(tick)
         if not failed:
             return OK
-        names = ", ".join({"claude": "Claude Code", "chrome": "Chrome"}[n] for n in steps if n in failed)
+        names = ", ".join({"git": "git", "claude": "Claude Code", "chrome": "Chrome"}[n] for n in steps if n in failed)
         offline = all(j.get("why") in auto.NETWORK for j in failed.values())
         why = "; ".join(str(j.get("text") or j.get("why") or "")[:300] for j in failed.values() if j.get("text") or j.get("why"))
         words = t("cli.oneline.fetch_offline", what=names) if offline else t("cli.oneline.fetch_failed", what=names, why=why)

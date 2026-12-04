@@ -129,9 +129,9 @@ test("no hub on the machine: the install screen runs the line's script, shows it
     prefs: typeof window.require,
   }));
   assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["code", "now"], ["service", "wait"], ["start", "wait"],
-    ["claude", "wait"], ["chrome", "wait"]]);
+    ["git", "wait"], ["claude", "wait"], ["chrome", "wait"]]);
   assert.equal(seen.title, "Setting up the hub");
-  assert.ok(seen.bar >= 30 && seen.bar < 50, String(seen.bar));   // the hub's own downloads are most of what is left
+  assert.ok(seen.bar >= 20 && seen.bar < 40, String(seen.bar));   // the hub's own downloads are most of what is left
   assert.equal(seen.retry, true);   // nothing to press while it runs
   assert.equal(seen.prefs, "undefined");
   const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith("hubapp://setup"))?.getContentSize());
@@ -183,6 +183,7 @@ test("after the first start: Claude Code and Chrome download on the same screen,
     note: document.getElementById("note").textContent,
   }));
   assert.deepEqual(seen.steps.slice(4), [["start", "done", "The hub's first start", "done"],
+    ["git", "done", "git: the Mac's own, or downloading it", "done"],
     ["claude", "now", "Downloading Claude Code from Anthropic", "100 of 400 MB"],
     ["chrome", "now", "Downloading Chrome for the agents from Google", "50 of 200 MB"]]);
   assert.match(seen.left, /^(About \d+ min left|Less than a minute left)$/);
@@ -214,7 +215,7 @@ test("no network for the downloads: the hub is installed, the words say so, Try 
   assert.equal(seen.title, "No network");
   assert.equal(seen.words, "Claude Code, Chrome did not download: there is no network.");
   assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["code", "done"], ["service", "done"], ["start", "done"],
-    ["claude", "fail"], ["chrome", "fail"]]);
+    ["git", "done"], ["claude", "fail"], ["chrome", "fail"]]);
   assert.equal(seen.action, "Try again");
   await shot(screen, "setup-offline");
   await screen.click("#retry");

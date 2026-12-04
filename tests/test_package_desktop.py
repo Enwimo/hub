@@ -266,7 +266,7 @@ def factory_out(root, tag="v1.13.0", archs=("arm64", "x64"), extra=()):
         name = f"agents-hub-{tag}-{plat}.tar.gz"
         top = os.path.join(root, f"env-{plat}", f"agents-hub-{tag}-{plat}")
         for rel in ("code-seed/core/version.py", "code-seed/hosts/nested/claude", "code-seed/modules/setup/chrome.py",
-                    "runtime/python/bin/python3", "runtime/git/bin/git",
+                    "runtime/python/bin/python3", "runtime/node/lib/node_modules/npm/node_modules/@npmcli/git/x.js",
                     "runtime/mcp/node_modules/chrome-devtools-mcp/package.json", "licenses/ffmpeg/LICENSE.md", *extra):
             put(os.path.join(top, *rel.split("/")), b"x")
         with tarfile.open(os.path.join(out, name), "w:gz") as tar:
@@ -348,6 +348,11 @@ class Seed(unittest.TestCase):
             self.m.make_seed(os.path.join(self.root, "work2"), older, "v1.13.0", "team", "arm64")
         self.assertIn("runtime/ffmpeg: ffmpeg", str(e.exception))
         self.assertNotIn("bin/ffmpeg", str(e.exception))      # one line for the folder, not one for each of its files
+        # git too (the owner: the hub takes the system's or downloads it) — an environment of today carries it
+        with_git = factory_out(os.path.join(self.root, "git"), extra=("runtime/git/bin/git",))
+        with self.assertRaises(self.m.Refused) as e:
+            self.m.make_seed(os.path.join(self.root, "work3"), with_git, "v1.13.0", "team", "arm64")
+        self.assertIn("runtime/git: git", str(e.exception))
 
     def test_what_the_app_never_carries_by_name(self):
         flagged = lambda *names: [b.split(":")[0] for b in self.m.not_ours(names)]   # noqa: E731
@@ -363,7 +368,11 @@ class Seed(unittest.TestCase):
         # the hub's own code and programs, and the texts of licenses, are not these programs
         self.assertEqual(flagged("e/code-seed/hosts/nested/claude", "e/code-seed/modules/setup/chrome.py",
                                  "e/runtime/mcp/node_modules/chrome-devtools-mcp/build/index.js",
-                                 "e/licenses/ffmpeg/LICENSE.md", "e/code-seed/core/ownclaude.py", "./"), [])
+                                 "e/licenses/ffmpeg/LICENSE.md", "e/code-seed/core/ownclaude.py", "./",
+                                 "e/runtime/node/lib/node_modules/npm/node_modules/@npmcli/git/lib/index.js",
+                                 "e/licenses/git/COPYING"), [])
+        self.assertEqual(flagged("e/runtime/git/libexec/git-core/git", "w/runtime/git/cmd/git.exe", "x/bin/git-lfs"),
+                         ["e/runtime/git", "w/runtime/git", "x/bin/git-lfs"])
 
     def test_an_environment_not_the_one_its_sheet_names_is_refused(self):
         with open(os.path.join(self.src, "agents-hub-v1.13.0-mac-x64.tar.gz"), "ab") as f:

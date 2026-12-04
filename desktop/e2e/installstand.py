@@ -71,7 +71,9 @@ say(step="service", ok=True)
 say(step="start")
 time.sleep(0.2)
 say(step="start", ok=True)
-# the hub's first downloads (setup.py fetch_programs): Claude Code and Chrome side by side, with their bytes
+# the hub's first downloads (setup.py fetch_programs): git (the system's here), Claude Code and Chrome side by side
+say(step="git")
+say(step="git", ok=True)
 say(step="claude")
 say(step="chrome")
 say(step="claude", done=0, total=400000000)

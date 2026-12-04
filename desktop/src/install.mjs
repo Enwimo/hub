@@ -14,14 +14,14 @@ import { personsEnv } from "./hubcmd.mjs";
 export const BASH = "/bin/bash";
 export const LINK = "desktop.json";
 // the steps the app's screen shows, in order: the machine and the release, the environment (its download and unpack),
-// the hub's code, its service, its first start; then Claude Code and Chrome for the agents, which the app never
-// carries (their licenses give no right to hand them out): the hub's first start downloads them from Anthropic and
-// Google, side by side, and setup.py says their bytes (deploy/oneline/README.md). The sign-in comes after, on the hub's
-// own page
-export const STEPS = Object.freeze(["check", "env", "code", "service", "start", "claude", "chrome"]);
-// the steps with bytes to download; the last two go at once — one of them starting says nothing of the other's end
-const DOWNLOADS = Object.freeze(["env", "claude", "chrome"]);
-const PARALLEL = Object.freeze(["claude", "chrome"]);
+// the hub's code, its service, its first start; then git (the system's, or downloaded), Claude Code and Chrome for the
+// agents, which the app never carries (their licenses give no right to hand them out): the hub's first start downloads
+// them from their makers, side by side, and setup.py says their bytes (deploy/oneline/README.md). The sign-in comes
+// after, on the hub's own page
+export const STEPS = Object.freeze(["check", "env", "code", "service", "start", "git", "claude", "chrome"]);
+// the steps with bytes to download; the last three go at once — one of them starting says nothing of another's end
+const DOWNLOADS = Object.freeze(["env", "git", "claude", "chrome"]);
+const PARALLEL = Object.freeze(["git", "claude", "chrome"]);
 // what the steps after the environment take, roughly, for the time left: the code, the service and the first start;
 // and the bytes the hub downloads after it — Claude Code ≈ 384 MB and Chrome for Testing ≈ 193 MB (December 2026) —
 // at the environment's speed, while that is the only speed there is
@@ -233,8 +233,8 @@ export class Course {
 }
 
 // the share of the whole install done, 0..1, for the bar: the downloads are most of the time — the environment (none
-// from the .dmg, which carries it), Claude Code (≈ 384 MB) and Chrome (≈ 193 MB)
-const WEIGHTS = { check: 0.02, env: 0.3, code: 0.05, service: 0.03, start: 0.08, claude: 0.35, chrome: 0.17 };
+// from the .dmg, which carries it), git (none where the system has it), Claude Code (≈ 384 MB) and Chrome (≈ 193 MB)
+const WEIGHTS = { check: 0.02, env: 0.25, code: 0.05, service: 0.03, start: 0.07, git: 0.08, claude: 0.33, chrome: 0.17 };
 export function share(view) {
   let sum = 0;
   for (const { id, state } of view.steps) {
@@ -248,8 +248,8 @@ export function share(view) {
 const MB = 1000000;
 // the keys spelled out: the catalogs' check finds every text the app asks for by its full key
 const STEP_TEXT = Object.freeze({ check: "app.setup.step_check", env: "app.setup.step_env", code: "app.setup.step_code",
-  service: "app.setup.step_service", start: "app.setup.step_start", claude: "app.setup.step_claude",
-  chrome: "app.setup.step_chrome" });
+  service: "app.setup.step_service", start: "app.setup.step_start", git: "app.setup.step_git",
+  claude: "app.setup.step_claude", chrome: "app.setup.step_chrome" });
 const TITLE = Object.freeze({ install: "app.setup.title_install", repair: "app.setup.title_repair" });
 const SUB = Object.freeze({ install: "app.setup.sub_install", repair: "app.setup.sub_repair" });
 
