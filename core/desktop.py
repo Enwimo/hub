@@ -21,7 +21,9 @@ STEP = 0.1
 # the desktop app's part of the delivery server's releases.json, as the last update pass read it
 # (modules/update/layer.py): {version, desktop_min?, desktop_ok?}
 RELEASE = os.path.join("layers", "desktop-release.json")
-VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
+# numbers only: the app is built so (tools/package/desktop.py) and compares so (desktop/src/update.mjs); a suffix would
+# be one it never takes, and appcode.version_key would put "1.2.3-rc1" above "1.2.3"
+VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
 def release(state_dir):

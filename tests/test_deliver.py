@@ -941,6 +941,25 @@ class Upload(Stand):
         self.assertIn("not the file the sheet names", err)
         self.assertIsNone(self.releases())
 
+    def test_a_sheet_out_of_form_is_refused_in_a_line_not_a_traceback(self):
+        # a version with a suffix (the app takes numbers only), a "notarized" that is null, a notes file that is not there
+        sheet = self.desktop_sheet()
+        with open(sheet) as f:
+            doc = json.load(f)
+        for change, want in (({"version": "1.0.0-beta.1"}, 2), ({"sign": "developer-id", "builds": {
+                k: {**v, "notarized": None} for k, v in doc["builds"].items()}}, 0)):   # not notarized: a stand's
+            with open(sheet, "w") as f:
+                json.dump({**doc, **change}, f)
+            code, _, err = self.up("desktop", sheet, "--stand")
+            self.assertEqual(code, want, (change, err))
+            self.assertNotIn("Traceback", err)
+        with open(sheet, "w") as f:
+            json.dump(doc, f)
+        code, _, err = self.up("desktop", sheet, "--notes", os.path.join(self.dir, "no-such-notes.json"), "--stand")
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", err)
+        self.assertIsNone(self.releases())
+
     def test_an_ad_hoc_build_never_goes_to_a_server_people_download_from(self):
         send = sys.modules["deliver_send"]
         far = types.SimpleNamespace(server="https://deliver.example.test")

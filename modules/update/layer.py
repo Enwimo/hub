@@ -410,15 +410,15 @@ class LayerUpdater(base.Updater):
     def _desktop(self, doc):
         """The desktop app's part of releases.json (its current version, desktop_min, desktop_ok) into
         layers/desktop-release.json: the page's hello hands them to the app, "About the hub" names a broken app. None
-        there — the file goes."""
+        there — the file goes. It is only shown: a disk that cannot take it (full, read-only) never stops the update."""
         desk = doc.get("desktop") if isinstance(doc, dict) else None
         keep = {k: desk[k] for k in ("version", "desktop_min", "desktop_ok")
                 if isinstance(desk, dict) and isinstance(desk.get(k), str) and desktop.VERSION.fullmatch(desk[k])}
         path = os.path.join(self.state_dir, desktop.RELEASE)
-        if keep.get("version"):
-            catalog.write_private(path, keep)
-        else:
-            with contextlib.suppress(FileNotFoundError):
+        with contextlib.suppress(OSError):
+            if keep.get("version"):
+                catalog.write_private(path, keep)
+            else:
                 os.unlink(path)
 
     # --- one pass

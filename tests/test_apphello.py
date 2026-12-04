@@ -300,9 +300,17 @@ class AppRelease(Folder):
         up._desktop({"channels": {}, "desktop": {"version": "1.3.0", "desktop_min": "1.0.0", "desktop_ok": "1.2.0",
                                                  "builds": {"mac-arm64": {}}, "notes": {"en": "x"}}})
         self.assertEqual(desktop.release(self.state), {"version": "1.3.0", "desktop_min": "1.0.0", "desktop_ok": "1.2.0"})
+        # numbers only, as the app compares them: a suffix the app would never take is not kept
+        up._desktop({"desktop": {"version": "1.3.1", "desktop_min": "2.0.0-rc.1", "desktop_ok": "1.2.3-beta"}})
+        self.assertEqual(desktop.release(self.state), {"version": "1.3.1"})
         up._desktop({"channels": {}})                                       # the server names no app any more
         self.assertEqual(desktop.release(self.state), {})
         self.assertFalse(os.path.exists(os.path.join(self.state, desktop.RELEASE)))
+        # the record is only shown (the hello, "About the hub"): a disk that cannot take it never stops the hub's update
+        with mock.patch("core.catalog.write_private", side_effect=OSError(28, "No space left on device")):
+            up._desktop({"desktop": {"version": "1.4.0"}})
+        with mock.patch("os.unlink", side_effect=PermissionError(13, "read-only")):
+            up._desktop({})
 
 
 class OpenTheApp(unittest.TestCase):

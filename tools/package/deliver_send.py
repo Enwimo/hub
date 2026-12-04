@@ -326,7 +326,8 @@ def script(c, a):
 
 
 DESKTOP_PLATFORMS = ("mac-arm64", "mac-x64")          # the server's
-DESKTOP_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
+# numbers only, as desktop.py builds it (CFBundleVersion) and the app compares it (desktop/src/update.mjs)
+DESKTOP_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
 def on_this_machine(server):
@@ -367,7 +368,8 @@ def desktop(c, a):
         raise Stop(2, f"{a.sheet}: a check build (it sees only {', '.join(map(str, sheet['only']))}) — never one "
                       "people get")
     signed = sheet.get("sign") == "developer-id" and all(
-        isinstance(p, dict) and p.get("notarized", {}).get("app") and p.get("notarized", {}).get("dmg")
+        isinstance(p, dict) and isinstance(p.get("notarized"), dict) and p["notarized"].get("app")
+        and p["notarized"].get("dmg")
         for p in sheet["builds"].values())
     if not signed:
         # an address on this machine is no proof of a stand (the real server is reached through a tunnel too): the
@@ -393,11 +395,11 @@ def desktop(c, a):
             files.append((platform, ext, path, *got))
     notes = {}
     if a.notes:
-        with open(a.notes, encoding="utf-8") as f:
-            try:
+        try:
+            with open(a.notes, encoding="utf-8") as f:
                 notes = json.load(f)
-            except ValueError:
-                raise Stop(2, f"{a.notes}: JSON {{language: text}}") from None
+        except (OSError, ValueError) as e:
+            raise Stop(2, f"{a.notes}: JSON {{language: text}} ({e})") from None
     print(f"desktop {version} ({sheet['sign']}): {', '.join(sorted(sheet['builds']))}")
     todo = False
     for platform, ext, path, name, size, digest in files:
