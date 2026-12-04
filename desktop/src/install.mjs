@@ -28,6 +28,7 @@ const PARALLEL = Object.freeze(["claude", "chrome"]);
 // 2026) — at the environment's speed, while that is the only speed there is
 const AFTER_ENV_S = 60;
 const AFTER_ENV_BYTES = 645e6;
+const GIT_BYTES = 65e6;
 // setup.py's exit: the hub installed and up, Claude Code or Chrome did not come (the words say why; the hub tries
 // again by itself) — "Open the hub" beside "Try again"
 export const FETCH_FAILED = 6;
@@ -222,7 +223,10 @@ export class Course {
     const now = DOWNLOADS.filter((s) => this.states[s] === "now" && this.bytes[s].total);
     if (!now.length) return null;
     const rest = now.reduce((sum, s) => sum + Math.max(0, this.bytes[s].total - this.bytes[s].done), 0);
-    const after = this.states.env === "now" ? AFTER_ENV_S + AFTER_ENV_BYTES / speed : 0;
+    // what comes after the download under way, at its speed: after the environment — git, the hub's steps and its
+    // downloads; after git — the hub's steps and its downloads
+    const after = this.states.env === "now" ? AFTER_ENV_S + AFTER_ENV_BYTES / speed
+      : this.states.git === "now" ? AFTER_ENV_S + (AFTER_ENV_BYTES - GIT_BYTES) / speed : 0;
     return Math.round(rest / speed + after);
   }
 

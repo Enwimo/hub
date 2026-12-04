@@ -1280,19 +1280,31 @@ class Release(unittest.TestCase):
         inst = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(inst)
         path = os.path.join(self.src, "course.jsonl")
-        c = inst.Course({"HUB_INSTALL_PROGRESS": path})
+        c = inst.Course({"HUB_INSTALL_PROGRESS": path, "HUB_INSTALL_LOG": "/home/x/install.log"})
+        env = os.path.join(self.src, "env")
+        os.makedirs(env, exist_ok=True)
+        with open(os.path.join(env, "fetch.json"), "w") as f:
+            json.dump({"parts": {"git": {}}}, f)
+        c.begin(env)   # git to download: its step begins before its first line (a failure before it is git's)
         for line in ("git 2.56.0: downloading 65 MB from https://example.test/dugite.tar.gz", "git: 30%", "git: 100%",
                      "git: download 1 of 3 did not work out: x", "cryptography: 50%", "git: in place"):
             c(line)
         c.failed("the environment is not ready (OSError): <urlopen error [Errno -2] Name or service not known>")
         c.failed("the environment is not ready (OSError): not the pinned 9 bytes")
+        # a certificate refused is no missing network: its own words stay
+        c.failed("the environment is not ready (OSError): <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] x>")
         with open(path) as f:
             got = [json.loads(x) for x in f]
-        self.assertEqual(got[:4], [{"step": "git", "done": 0, "total": 65000000},
+        self.assertEqual(got[:5], [{"step": "git"}, {"step": "git", "done": 0, "total": 65000000},
                                    {"step": "git", "done": 19500000, "total": 65000000},
                                    {"step": "git", "done": 65000000, "total": 65000000}, {"step": "git", "ok": True}])
-        self.assertIs(got[4]["offline"], True)
-        self.assertNotIn("offline", got[5])
+        self.assertEqual((got[5]["offline"], got[5]["log"]), (True, "/home/x/install.log"))
+        self.assertNotIn("offline", got[6])
+        self.assertNotIn("offline", got[7])
+        os.unlink(os.path.join(env, "fetch.json"))   # an environment with nothing to download: no git step
+        c.begin(env)
+        with open(path) as f:
+            self.assertEqual(len(f.readlines()), 8)
         inst.Course({})("git: 30%")   # no file named: nothing written, nothing raised
 
     def test_a_mac_s_git_comes_from_its_builder_at_install(self):
@@ -1322,7 +1334,7 @@ class Release(unittest.TestCase):
         self.assertIn("git: in place", err.getvalue())
         with open(course) as f:
             lines = [json.loads(x) for x in f]
-        self.assertEqual((lines[0]["step"], lines[0]["done"], lines[-1]), ("git", 0, {"step": "git", "ok": True}))
+        self.assertEqual((lines[0], lines[1]["done"], lines[-1]), ({"step": "git"}, 0, {"step": "git", "ok": True}))
         self.assertTrue(os.access(os.path.join(top, "runtime", "git", "bin", "git"), os.X_OK))
         self.assertEqual(os.readlink(os.path.join(top, "runtime", "git", "libexec", "git-core", "git-upload-pack")),
                          "../../bin/git")                                        # dugite's own links stay

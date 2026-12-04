@@ -135,7 +135,8 @@ test("git before the hub, then Claude Code and Chrome side by side, each with it
   let v = c.view();
   assert.deepEqual(v.steps.map((s) => s.state), ["done", "done", "now", "wait", "wait", "wait", "wait", "wait"]);
   assert.equal(v.speed, 13e6);
-  assert.equal(v.left, 3);
+  // the rest of git, then the hub's steps and Claude Code and Chrome at git's speed — not "less than a minute"
+  assert.equal(v.left, Math.round(39e6 / 13e6 + 60 + 580e6 / 13e6));
   assert.equal(install.render(v, tr).steps[2].detail, '<app.setup.mb_of {"done":26,"total":65}>');
   c.feed({ step: "git", ok: true });
   for (const step of ["code", "service", "start"]) c.feed({ step, ok: true });

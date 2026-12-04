@@ -46,13 +46,27 @@ class Course:
     START = re.compile(r"^(\w+)(?: [^:]*)?: downloading (\d+) MB from ")
     SHARE = re.compile(r"^(\w+): (\d+)%$")
     DONE = re.compile(r"^(\w+): in place$")
-    # what a download that found no network says (urllib, the socket): the screen says "no network", not the words
-    OFFLINE = ("urlopen error", "timed out", "Network is unreachable", "Name or service not known",
-               "nodename nor servname", "No route to host", "Temporary failure in name resolution")
+    # what a download that found no network says (the resolver, the socket): the screen says "no network", not the
+    # words. Not any urllib error: a certificate or a proxy refusing is no missing network, its words stay
+    OFFLINE = ("timed out", "Network is unreachable", "Name or service not known", "nodename nor servname",
+               "No route to host", "Temporary failure in name resolution", "getaddrinfo failed")
 
     def __init__(self, environ=None):
-        self.path = (os.environ if environ is None else environ).get("HUB_INSTALL_PROGRESS") or ""
+        self.environ = os.environ if environ is None else environ
+        self.path = self.environ.get("HUB_INSTALL_PROGRESS") or ""
         self.total = {}
+
+    def begin(self, env):
+        """The environment has git to download (its fetch.json): the step begins now — a failure before the download's
+        first line is git's too, never the hub's code."""
+        try:
+            with open(os.path.join(env, "fetch.json"), encoding="utf-8") as f:
+                parts = json.load(f).get("parts") or {}
+        except (OSError, ValueError, AttributeError):
+            parts = {"git": True} if os.path.exists(os.path.join(env, "fetch.json")) else {}
+        for step in self.STEPS:
+            if step in parts:
+                self.write(step=step)
 
     def write(self, **o):
         if not self.path:
@@ -77,7 +91,7 @@ class Course:
             self.write(step=step, ok=True)
 
     def failed(self, why):
-        self.write(fail=why, log=os.environ.get("HUB_INSTALL_LOG") or "",
+        self.write(fail=why, log=self.environ.get("HUB_INSTALL_LOG") or "",
                    **({"offline": True} if any(s in why for s in self.OFFLINE) else {}))
 
 
@@ -205,6 +219,8 @@ def prepare(env, run=subprocess.run, course=None):
     why it is not ready."""
     if os.path.exists(os.path.join(env, SEALED)):
         return None
+    if course is not None:
+        course.begin(env)
     course = course or (lambda text: None)
     tell = lambda text: (say(text), log(text), course(text))   # noqa: E731
     try:

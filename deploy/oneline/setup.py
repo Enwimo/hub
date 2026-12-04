@@ -278,7 +278,7 @@ class Install:
             it = s.item_claude() if name == "claude" else s.item_chrome(cfg)
             j = it.get("job") or {}
             if name == "claude" and it.get("state") == "ok" and not it.get("pending") or \
-                    name == "chrome" and (it.get("state") == "ok" or "sandbox" in it or not it.get("available")):
+                    name == "chrome" and (it.get("state") == "ok" or "sandbox" in it or it.get("available") is False):
                 return "ok", j   # (one the hub cannot download here — Chrome in a Linux sandbox — is the page's band's)
             if j.get("state") == "running":
                 started.add(name)   # under way in this run (auto.py's, or begun here): its end is this run's
