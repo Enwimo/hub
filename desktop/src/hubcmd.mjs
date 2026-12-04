@@ -32,8 +32,9 @@ export function find(hubName, { home = os.homedir(), exists = (p) => { try { fs.
 // person's: started from a shell of a hub's session (`open` hands that shell's environment on) it would carry the
 // session's HUB_SESSION, its hub's folders and ports, its account — and a hub's command would take the press for that
 // session's (the command of another hub refuses one: «reached through the bus»), or act on that hub. Only the app's own
-// knobs stay: HUB_DESKTOP_* (its e2e), HUB_DELIVER_* and HUB_INSTALL_* (the install script's, never a session's)
-const OWN = /^HUB_(DESKTOP|DELIVER|INSTALL)_/;
+// knobs stay: HUB_DESKTOP_* (its e2e), HUB_DELIVER_* and HUB_INSTALL_* (the install script's, never a session's), and
+// the person's HUB_LANG (the language the install speaks)
+const OWN = /^HUB_((DESKTOP|DELIVER|INSTALL)_|LANG$)/;
 
 export function personsEnv(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith("HUB_") || OWN.test(k)));

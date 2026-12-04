@@ -43,12 +43,12 @@ test("an app started from a shell of a hub's session hands its commands nothing 
   const session = { PATH: "/usr/bin", HOME: "/home/x", HUB_SESSION: "maps", HUB_STATE_DIR: "/home/x/.hub-other",
     HUB_CONFIG_DIR: "/home/x/.config/hub-other", HUB_ACCOUNT: "a1", HUB_TREE: "9", HUB_UP_CHILD: "1", HUB_AGENT_FILE: "/x",
     HUB_NESTED_DENY: "1", HUB_REAL_CLAUDE: "/x/claude", HUB_INSTANCE: "other", HUB_INSTALL: "--move",
-    HUB_DESKTOP_E2E: "1", HUB_DELIVER_URL: "https://deliver.example.test", HUB_INSTALL_PROGRESS: "fast" };
+    HUB_DESKTOP_E2E: "1", HUB_DELIVER_URL: "https://deliver.example.test", HUB_INSTALL_PROGRESS: "fast", HUB_LANG: "el" };
   for (const e of [hubcmd.envFor({ name: "maps", state: "/home/x/.hub-maps" }, { home: "/home/x", env: session }),
     install.envFor({ env: session, home: "/home/x" })]) {
     const hubs = Object.keys(e).filter((k) => k.startsWith("HUB_")).sort();
     assert.deepEqual(hubs.filter((k) => !["HUB_INSTALL_LOOK"].includes(k)),
-      ["HUB_DELIVER_URL", "HUB_DESKTOP_E2E", "HUB_INSTALL_PROGRESS"]);   // the app's own knobs only
+      ["HUB_DELIVER_URL", "HUB_DESKTOP_E2E", "HUB_INSTALL_PROGRESS", "HUB_LANG"]);   // the app's own knobs, the person's language
     assert.equal(e.HOME, "/home/x");
   }
 });

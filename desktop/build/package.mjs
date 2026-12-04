@@ -69,6 +69,7 @@ export async function build(job) {
     if (job[k] === undefined || job[k] === null || job[k] === "") throw new Error(`job: no ${k}`);
   }
   if (!["arm64", "x64"].includes(job.arch)) throw new Error(`job: arch ${job.arch}`);
+  if (!["adhoc", "developer-id"].includes(job.sign)) throw new Error(`job: sign ${job.sign}`);   // it decides a fuse
   const electron = JSON.parse(fs.readFileSync(path.join(job.dir, "node_modules", "electron", "package.json"), "utf8"));
   const [made] = await packager({
     dir: job.dir,
