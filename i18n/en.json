@@ -1183,7 +1183,7 @@
  "cli.oneline.fetch_failed": "{what} did not download: {why}. The hub and its environment are installed, and the hub tries again by itself; \"Try again\" starts it now.",
  "cli.oneline.fetch_not_begun": "the download did not begin (the log: {log})",
  "cli.oneline.fetch_offline": "{what} did not download: there is no network. The hub and its environment are installed, and the hub takes them by itself once the network is back; \"Try again\" starts it now.",
- "cli.oneline.fetch_slow": "{what} is still downloading after two hours. The hub and its environment are installed, and the hub goes on with it by itself.",
+ "cli.oneline.fetch_refused": "This version of the hub cannot download {what} ({why}). The hub and its environment are installed: open the hub, its page says what is left.",
  "cli.oneline.foreign": "A hub is already in {state}, put neither by this install nor from a git clone of the hub. Nothing was changed. A second hub next to it: the same line with --instance <name>.",
  "cli.oneline.foreign_app": "A hub is already in {state}, put neither by this app nor from a git clone of the hub. Nothing was changed: that hub stays as it is.",
  "cli.oneline.instance_git": "The hub {name} of this computer runs from git ({repo}): the line without --instance moves only the main hub. To move {name} to this install too, run:",

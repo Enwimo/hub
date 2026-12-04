@@ -432,10 +432,12 @@ def not_ours(names):
         if not parts or "/".join(parts[-4:]) == "code-seed/hosts/nested/claude":
             continue
         low = [p.lower() for p in parts]
-        # the environment's own licenses/ (at its top): a folder there named after a program holds its texts
-        texts = low.index("licenses") + 1 if "licenses" in low[:2] else None
+        # the environment's own licenses/ (at its top) holds texts in folders named after programs: there only a file
+        # named as a program is one
+        texts = "licenses" in low[:2]
+        folder = name.replace("\\", "/").endswith("/")
         for i, p in enumerate(low):   # the outermost folder or file that is one of them
-            if i == texts:
+            if texts and (i + 1 < len(low) or folder):
                 continue
             what = next((w for w, folder, words, starts in NOT_OURS if p in words or p.startswith(starts)
                          or (i and low[i - 1] == "runtime" and p == folder)), None)
@@ -452,8 +454,8 @@ def archive_names(env):
     """The paths inside an environment's archive (tar.gz)."""
     import tarfile
     try:
-        with tarfile.open(env, "r:gz") as tar:
-            return [m.name for m in tar]
+        with tarfile.open(env, "r:gz") as tar:   # a folder with "/" at its end (not_ours tells them from files)
+            return [m.name.rstrip("/") + "/" if m.isdir() else m.name for m in tar]
     except (OSError, tarfile.TarError) as e:
         raise Refused(f"{env}: cannot be read ({e})") from None
 

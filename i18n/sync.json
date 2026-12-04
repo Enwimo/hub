@@ -60276,7 +60276,7 @@
   "cli.oneline.fetch_failed": "b7a355720452",
   "cli.oneline.fetch_not_begun": "0765cb684781",
   "cli.oneline.fetch_offline": "1e7b6f358cf9",
-  "cli.oneline.fetch_slow": "2f8fb9ca00af",
+  "cli.oneline.fetch_refused": "b851877343f0",
   "cli.oneline.foreign": "06a5b6b38c64",
   "cli.oneline.foreign_app": "0fc8e5d92418",
   "cli.oneline.foreign_stopped": "5840cfadf814",

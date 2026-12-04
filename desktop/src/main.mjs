@@ -616,7 +616,10 @@ class Setup {
   done() {
     forgotten.clear();   // a hub is installed again: none is passed over any more
     const hub = hubFor(this.name || hubs.MAIN, { guess: true });
-    if (!hub) return;
+    if (!hub) {
+      log(`install: no hub ${this.name || hubs.MAIN} to open after it`);   // the screen stays, "Try again" on it
+      return;
+    }
     hub.located();
     hub.downSince = null;
     hub.wait = RETRY_MS;

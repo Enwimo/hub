@@ -375,8 +375,10 @@ class Seed(unittest.TestCase):
                          ["e/runtime/git", "w/runtime/git", "x/bin/git-lfs"])
         # only the environment's top licenses/ holds texts: a program inside it, or a licenses folder deeper, is named
         self.assertEqual(flagged("e/licenses/ffmpeg/bin/ffmpeg", "e/runtime/x/licenses/ffmpeg/COPYING",
-                                 "e/x/hosts/nested/claude"),
-                         ["e/licenses/ffmpeg/bin/ffmpeg", "e/runtime/x/licenses/ffmpeg", "e/x/hosts/nested/claude"])
+                                 "e/x/hosts/nested/claude", "e/licenses/claude"),
+                         ["e/licenses/claude", "e/licenses/ffmpeg/bin/ffmpeg", "e/runtime/x/licenses/ffmpeg",
+                          "e/x/hosts/nested/claude"])
+        self.assertEqual(flagged("e/licenses/claude/", "e/licenses/git/"), [])   # folders of texts (a tar's folders)
 
     def test_an_environment_not_the_one_its_sheet_names_is_refused(self):
         with open(os.path.join(self.src, "agents-hub-v1.13.0-mac-x64.tar.gz"), "ab") as f:

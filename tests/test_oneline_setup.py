@@ -1181,6 +1181,7 @@ class Fetch(Base):
 
     def run_with(self, fake, app=True):
         environ = {"HUB_INSTALL_PROGRESS": self.course, **({"HUB_INSTALL_APP": self.app} if app else {})}
+        open(self.course, "w").close()   # this run's course only
         with mock.patch("modules.setup.setup.Setup", fake):
             code = self.install(environ=environ)
         with open(self.course, encoding="utf-8") as f:
@@ -1295,19 +1296,23 @@ class Fetch(Base):
         code, lines = self.run_with(fake)
         self.assertEqual(code, 6, self.out)
         fail = [x for x in lines if "fail" in x][0]["fail"]
-        self.assertIn("git: step", fail)                    # its refusal, not "the download did not begin"
-        self.assertNotIn("setup.log", fail)
+        # its refusal, not "the download did not begin", and no promise that the hub tries again (it will not)
+        self.assertEqual(fail, i18n.tr("en", "cli.oneline.fetch_refused", what="git", why="git: step"))
 
-    def test_downloads_still_under_way_after_the_wait_are_never_said_done(self):
-        fake = FakeSetup(claude=[{"state": "running", "job": self.job("running", progress=[1, 9])}],
+    def test_a_download_is_followed_as_long_as_its_job_lives(self):
+        """No time limit of its own: a slow download is followed to its end (a long run of looks under way), and a job
+        whose process went (Setup.job: "gone") is a failure, never "done"."""
+        running = {"state": "running", "job": self.job("running", progress=[1, 9])}
+        fake = FakeSetup(claude=[running] * 500 + [{"state": "ok", "own": True}], chrome=[{"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 0, self.out)
+        self.assertIn({"step": "claude", "ok": True}, lines)
+        fake = FakeSetup(claude=[running, {"state": "failed", "job": {**self.job("failed", why="gone")}}],
                          chrome=[{"state": "ok"}])
-        with mock.patch.object(self.setup, "FETCH_LIFE", 30):
-            code, lines = self.run_with(fake)
+        code, lines = self.run_with(fake)
         self.assertEqual(code, 6, self.out)
         self.assertNotIn({"step": "claude", "ok": True}, lines)
-        fail = [x for x in lines if "fail" in x][0]
-        self.assertEqual(fail["fail"], i18n.tr("en", "cli.oneline.fetch_slow", what="Claude Code"))
-        self.assertIs(fail["offline"], False)
+        self.assertIn(i18n.tr("en", "web.setup.gone"), [x for x in lines if "fail" in x][0]["fail"])   # in words
 
     def test_the_line_and_a_hub_from_git_follow_nothing(self):
         fake = FakeSetup(claude=[{"state": "todo", "job": None}], chrome=[{"state": "todo", "available": True}])
