@@ -134,7 +134,9 @@ function hubMenu(model, tr) {
     // a hub that is on this machine: not the window of one still to be installed (model.installed)
     { label: tr("app.menu.remove_hub"), enabled: !!hub && hub.installed !== false, action: ["removeHub"] },
   );
-  return { label: tr("app.menu.hub"), submenu: items };
+  // named by what it holds (the hub's service: its browser page, update, restart, log, folder, removal), not "Hub": the
+  // app's own menu is called that in every language
+  return { label: tr("app.menu.server"), submenu: items };
 }
 
 function windowMenu(model, tr) {

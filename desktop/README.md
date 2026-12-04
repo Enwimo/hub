@@ -10,8 +10,8 @@ What decides is in plain modules with their own tests (`menus`, `contextmenu`, `
 `hubcmd`, `ui`); `darwin.mjs` only puts it on the screen. `win32.mjs` and `linux.mjs` are empty until their slices.
 
 - **Menu bar:** the app (About with the hub's version, Hub settings ⌘, , App settings, Quit), Edit (⌘C and ⌘V work
-  only because the menu is there; find ⌘F ⌘G ⇧⌘G), View, Hub, Window (the hubs' windows), Help. The developer tools
-  only by ⌥⌘I. The Hub menu acts on the hub whose window is in front: restart, turn off, turn on — the hub's own
+  only because the menu is there; find ⌘F ⌘G ⇧⌘G), View, Server, Window (the hubs' windows), Help. The developer tools
+  only by ⌥⌘I. The Server menu (named by what it holds: the app's own menu is "Hub") acts on the hub whose window is in front: restart, turn off, turn on — the hub's own
   command (`hub`, `hub-<name>`), never launchctl; "Open in the browser" only for a hub that has just proved itself.
 - **Context menu** of a hub's window: cut, copy, paste, spelling, open a link in the browser (only what
   `policy.externalOk` lets out), copy a link or an image, save an image from the hub.
@@ -43,7 +43,7 @@ What decides is in plain modules with their own tests (`menus`, `contextmenu`, `
 - **The link with the service:** a hub that proves itself gets `<state>/desktop.json` `{"bundle_id","path"}` (0600),
   and when it changed, `install.sh --from-app --associate` puts the app's identifier into the agent's file (only the
   file: launchd reads it at the next sign-in). A checkout's run links nothing: it is not the app people have.
-- **Hub → Remove the hub…:** a sheet with "and all of the hub's data" (with it, a second one), then
+- **Server → Remove the hub…:** a sheet with "and all of the hub's data" (with it, a second one), then
   `hub uninstall --yes [--purge]` of that hub; the app forgets its window, place and link. With no other hub left it
   offers to move itself and its own data to the Trash.
 

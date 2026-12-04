@@ -1,6 +1,6 @@
 // The first run and the hub's service (spec §6, §8): the install screen running the line's own install.sh against a
 // stand-in delivery server (installstand.py), the repair of a main hub with no service, a hub that does not start, the
-// link of the app with the service (<state>/desktop.json) and "Hub → Remove the hub…". The real Electron with the Mac's
+// link of the app with the service (<state>/desktop.json) and "Server → Remove the hub…". The real Electron with the Mac's
 // file (HUB_DESKTOP_PLATFORM=darwin) on a temporary HOME; nothing reaches a live hub.
 // Run: xvfb-run -a node --test --test-concurrency=1 e2e/install.e2e.mjs
 import assert from "node:assert/strict";

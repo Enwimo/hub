@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import * as contextmenu from "../src/contextmenu.mjs";
+import * as i18n from "../src/i18n.mjs";
 import * as menus from "../src/menus.mjs";
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
@@ -40,10 +41,19 @@ test("the app's own update in its menu: check, the offer, the download, the .dmg
     ["installAppUpdate"]);
 });
 
-test("the menu bar: the app, Edit, View, Hub, Window, Help — in the Mac's order", () => {
+test("the menu bar: the app, Edit, View, Server, Window, Help — in the Mac's order", () => {
   const bar = menus.menuBar(model([hub("main")]), tr);
-  assert.deepEqual(bar.map((m) => m.label), ["Hub", "<app.menu.edit>", "<app.menu.view>", "<app.menu.hub>", "<app.menu.window>", "<app.menu.help>"]);
+  assert.deepEqual(bar.map((m) => m.label), ["Hub", "<app.menu.edit>", "<app.menu.view>", "<app.menu.server>", "<app.menu.window>", "<app.menu.help>"]);
   assert.deepEqual(bar.map((m) => m.role), [undefined, "editMenu", "viewMenu", undefined, "window", "help"]);
+});
+
+test("no two menus of the bar share a name in any language: the hub's own menu is named by what it holds", () => {
+  // the app is called Hub in every language, so a menu of the hub's service called "Hub" too read as two app menus
+  for (const lang of fs.readdirSync(CATALOG).filter((f) => /^[a-z]{2}(-[A-Z]{2})?\.json$/.test(f)).map((f) => f.slice(0, -5))) {
+    const real = (k, p) => i18n.t(path.join(SRC, ".."), lang, k, p);
+    const names = menus.menuBar(model([hub("main")]), real).map((m) => m.label);
+    assert.equal(new Set(names).size, names.length, `${lang}: ${names.join(" | ")}`);
+  }
 });
 
 test("Edit has what ⌘C and ⌘V need, and find", () => {

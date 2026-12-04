@@ -1,5 +1,5 @@
 // The Mac's native behaviour (spec §4): the menu bar, the number, the Dock, the shortcut, the settings screen, the find bar,
-// the context menu, the quit sheet, the Hub menu's commands — the real Electron against a stand-in hub. The Mac's file
+// the context menu, the quit sheet, the Server menu's commands — the real Electron against a stand-in hub. The Mac's file
 // (platform/darwin.mjs) is run on Linux under Xvfb (HUB_DESKTOP_PLATFORM=darwin) and what it put on the screen is read
 // back through `globalThis.__hubDesktop` (HUB_DESKTOP_E2E=1); what needs a real Mac screen is in the report of the slice.
 // Run: xvfb-run -a node --test --test-concurrency=1 e2e/native.e2e.mjs
@@ -74,13 +74,13 @@ afterEach(async () => {
   hub?.close();
 });
 
-test("the menu bar: the app, Edit with what ⌘C and ⌘V need, View, Hub, Window, Help — in the hub's language", async () => {
+test("the menu bar: the app, Edit with what ⌘C and ⌘V need, View, Server, Window, Help — in the hub's language", async () => {
   hub = await new FakeHub().start();
   app = await launch(hub);
   await hubPage();
   await until(async () => (await applied())?.policy);
   const items = await bar();
-  assert.deepEqual(items.map((i) => i.label), [await app.evaluate(({ app: a }) => a.getName()), "Edit", "View", "Hub", "Window", "Help"]);
+  assert.deepEqual(items.map((i) => i.label), [await app.evaluate(({ app: a }) => a.getName()), "Edit", "View", "Server", "Window", "Help"]);
   const edit = items[1].items;
   // (Electron keeps a role in lower case; the Speech submenu's two are inside it)
   assert.deepEqual(edit.filter((i) => i.role).map((i) => i.role), ["undo", "redo", "cut", "copy", "paste", "pasteandmatchstyle", "selectall"]);

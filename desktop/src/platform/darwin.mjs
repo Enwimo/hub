@@ -362,7 +362,7 @@ class Native {
     for (const ms of [1500, 6000]) setTimeout(() => { hub.wait = 2000; hub.connect(); }, ms).unref?.();
   }
 
-  // "Hub → Remove the hub…" (spec §8): a sheet with the box "and all of the hub's data"; with it, a second sheet says it
+  // "Server → Remove the hub…" (spec §8): a sheet with the box "and all of the hub's data"; with it, a second sheet says it
   // cannot be undone. Then `hub uninstall --yes [--purge]` of this hub, the app forgets it, and when no other hub is
   // left on the machine it offers to go to the Trash itself. -> what happened, for the e2e: "cancelled", "failed",
   // "removed", "removed+app"

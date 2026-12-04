@@ -1,4 +1,4 @@
-// "Hub → Restart / Turn off / Turn on / Remove the hub…": the commands of the hub itself — `hub` for the main hub, `hub-<name>` for a
+// "Server → Restart / Turn off / Turn on / Remove the hub…": the commands of the hub itself — `hub` for the main hub, `hub-<name>` for a
 // further one (core/instance.py command_name) — run with no shell and with a word of a fixed list. The app never
 // touches launchd: `hub off` takes the service off (and `KeepAlive` does not bring it back), `hub on` puts it back.
 import { execFile } from "node:child_process";
@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 const NAME = /^[a-z][a-z0-9-]{1,15}$/;
-// the verb → the words of the command line. "Hub → Remove the hub…" (spec §8): `hub uninstall`, the same command as in a
+// the verb → the words of the command line. "Server → Remove the hub…" (spec §8): `hub uninstall`, the same command as in a
 // terminal, its typed confirmation replaced by the app's sheets (--yes); "purge" takes the hub's data too
 export const VERBS = Object.freeze({ restart: ["restart"], off: ["off"], on: ["on"], uninstall: ["uninstall", "--yes"],
   purge: ["uninstall", "--purge", "--yes"] });
