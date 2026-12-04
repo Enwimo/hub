@@ -1,6 +1,6 @@
 // The session feed is a document, like a Claude Code transcript: › you, ● model, ● Tool(argument) ⎿ result.
 import { fileNames, quotedBy } from "./quotefind.js";
-import { $, el, icon, time, kb, elapsed, SPIN, REASONS, CHANNELS, stamp, kit, avatarNode, stepNode, chevron, OWN } from "./dom.js";
+import { $, el, icon, time, kb, elapsed, SPIN, REASONS, CHANNELS, stamp, kit, avatarNode, stepNode, chevron, svcButton, OWN } from "./dom.js";
 import { S, render, renderLive, foldOn, runningStep } from "./state.js";
 import { banner, post } from "./api.js";
 import { copyText, fileLink, md, linkAbsPaths, linkAll, shownCards } from "./markdown.js";
@@ -830,9 +830,7 @@ function svcFold(it) {
   // "An executor's whole task" in Brief: the frame is open until a click closes it
   const key = "s" + (it.id ?? it.seq), open = S.openSteps.has(key) !== (S.compact && S.brief.task);
   const svc = el("div", "hubth-svc");
-  const btn = el("button", "linkbtn", `${open ? "▾" : CLOSED} ${t("web.feed.hub_svc")}`);
-  btn.type = "button";
-  btn.setAttribute("aria-expanded", String(open));
+  const btn = svcButton(open);
   btn.addEventListener("click", () => { flip0(key); render(); });
   svc.append(btn);
   if (open) svc.append(el("pre", null, String(it.text || "")));
@@ -956,7 +954,7 @@ function inReply(it) {
   const full = !S.compact || S.brief.quote;
   const line = full ? el("div", "quote quote-jump", t("web.feed.quote", { text: quote })) : el("div", "in-reply");
   if (!full) {
-    line.append(icon("quote", "reply"), document.createTextNode(t("web.feed.quote", { text: quote.replace(/\s+/g, " ").trim() })));
+    line.append(icon("reply"), document.createTextNode(t("web.feed.quote", { text: quote.replace(/\s+/g, " ").trim() })));
     line.title = t("web.feed.in_reply", { text: quote });
     if (note && note !== "seek") line.classList.add("open");
   }

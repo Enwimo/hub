@@ -550,6 +550,11 @@ def _apply(st, ev, actions):
                 st["owner"]["mcp_reconnect_hold"] = True
             else:
                 st["owner"].pop("mcp_reconnect_hold", None)
+        if "keep_work" in data:   # hub.json keep_work (on by default): restart.turns_held_until, the task after a compaction
+            if data["keep_work"] is False:
+                st["owner"]["keep_work"] = False
+            else:
+                st["owner"].pop("keep_work", None)
         if "until_limit" in data:   # hub.json budget.until_limit (off by default): core/budget.until_limit
             if data["until_limit"] is True:
                 st["owner"]["until_limit"] = True
@@ -1068,6 +1073,8 @@ def _apply(st, ev, actions):
         return _handoff_timer(st, ev, ctx)
     if kind == "timer.fired" and str(ev.get("entity", "")).startswith(NET_TIMER):
         return _net_resume(st, ev)
+    if kind == "timer.fired" and ev.get("entity") == restart.HOLD_TIMER:   # the turns hold ended: _pump types the queue
+        return restart.hold_fired(st)
     if kind == "timer.fired":
         return _timer(st, ev, data, actions)
     if kind == "delegation.created":
@@ -4344,6 +4351,14 @@ def out_head(text):
     """The start of a result on one line (OUT_HEAD characters, cut with "..."), without Markdown marks: clients put it in
     a list row as is (the web page used to strip them itself, the native ones showed "**bold**" literally)."""
     return one_line(head_text(str(text or "")[:MD_SCAN]), OUT_HEAD)
+
+
+def backfill_head(sess, ev):
+    """out_head of a session whose last result is older than the field, from that turn.result event (journal.backfill_heads);
+    no such event — None in both keys, so it is not searched again."""
+    text = shown_text((ev.get("data") or {}).get("text")) if ev and ev.get("type") == "turn.result" else ""
+    head = out_head(text) if text.strip() else None
+    sess["out_head"], sess["out_head_ts"] = head, ev["ts"] if head else None
 
 
 def _reflect(st, sess, ev):
@@ -7900,6 +7915,8 @@ def _pump(st, ev, actions):
             if h and h not in (st.get("runs") or {}) and h not in st["sessions"]:
                 m.pop("handover")
         queued = [m for m in mine if m["state"] == "queued" and not m.get("handover")]
+        if queued and restart.holds_turns(st, ts):   # a whole-hub restart waits: no new turn to cut (core/restart.py)
+            queued = [m for m in queued if restart.lets_through(st, m)]
         if queued:
             msg = min(queued, key=queue_key)   # urgent first
             _msg_move(msg, "_pump", ts)
@@ -8857,5 +8874,6 @@ def pending_timers(state, now=None):
                   + (handoff_timers(state) if "sessions" in state else [])
                   + (schedule.pending(state) if "schedule" in state else [])
                   + [(s["net_cut"]["due"], NET_TIMER + n, 0) for n, s in state.get("sessions", {}).items()
-                     if s.get("net_cut") and n not in _awaited(state)],
+                     if s.get("net_cut") and n not in _awaited(state)]
+                  + (restart.hold_timer(state) if "sessions" in state else []),
                   key=lambda x: x[0])

@@ -645,6 +645,9 @@ class PageInChrome(test_web.WebTest):
                          {"until": "!!document.querySelector('.app-setup .su-item[data-id=doctor]')", "ms": 10000},
                          {"eval": "import('/static/js/state.js').then((m) => { window.__m = m; }), 1"},
                          {"until": "!!window.__m", "ms": 5000},
+                         # "What is new" opens in place (Settings redesign 20A): open, it makes the page tall enough to scroll
+                         {"eval": "(() => { document.querySelectorAll('main .sp-fold').forEach((d) => { d.open = true; }); return 1; })()"},
+                         {"sleep": 300},
                          {"eval": "(() => { const f = document.querySelector('main .feed'); f.scrollTop = Math.min(1500, f.scrollHeight - f.clientHeight); return 1; })()"},
                          {"sleep": 300}, {"eval": top}]
                 for _ in range(8):
@@ -652,7 +655,7 @@ class PageInChrome(test_web.WebTest):
                 got = self.app_band(*steps, look=look, doctor={"id": "doctor", "state": "warn", "ts": 1, "stale": False, "job": None,
                                                                "rows": [["warn", "disk", "90% full"]]})
                 self.assertTrue(got[2]["until"] and got[4]["until"], got)
-                tops = [got[i]["eval"] for i in range(7, len(got), 3)]   # after each rebuild
+                tops = [got[i]["eval"] for i in range(9, len(got), 3)]   # after each rebuild
                 self.assertGreater(tops[0], 300, tops)   # the page is tall enough for the case to be real
                 self.assertEqual(set(tops), {tops[0]}, tops)
 
@@ -1517,6 +1520,29 @@ class PageInChrome(test_web.WebTest):
         self.assertIsNone(compact[1])                          # no quote, no line
         self.assertEqual(got[3]["eval"], "pre-wrap")           # a tap expands it (a phone has no tooltips)
         self.assertEqual(got[7]["eval"], [f"“{long}”", None])  # "Detailed": the whole quote
+
+    def test_the_mark_over_a_quote_is_the_arrow_of_the_reply_button_in_both_looks(self):
+        # the line over a quoted reply wore a speech cloud in Clean, while "Reply" is an arrow everywhere: one sign for one act
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        e = self.j.append("message.received", None, {"to": "a", "text": "why?", "channel": "web", "owner": True, "quote": "What it answers"})
+        self.ev("turn.started", "a", marker=f"m{e['seq']}", prompt_head="why?")
+        self.ev("turn.result", "a", text="ok")
+        self.ev("turn.stopped", "a")
+        probe = ("(() => { const i = document.querySelector('.feed .in-reply .icon'); if (!i) return null; "
+                 "return [i.classList.contains('kit-img') ? [i.style.backgroundImage, i.style.getPropertyValue('--clean-mask')].join(' ') "
+                 ": (i.querySelector('use') || {getAttribute: () => ''}).getAttribute('href'), "
+                 "getComputedStyle(i).width, getComputedStyle(i).height]; })()")
+        for look in ("clean", "classic"):
+            with self.subTest(look=look):
+                got = self.page({"go": "about:blank", **({"look": None} if look == "clean" else {})},
+                                {"local": {"hub.theme": '{"id":"core:%s"}' % look}},
+                                {"go": f"http://127.0.0.1:{self.port}/#/s/a", "feed": "compact", **({"look": None} if look == "clean" else {})},
+                                {"until": "!!document.querySelector('.feed .in-reply .icon')", "ms": 8000}, {"sleep": 300}, {"eval": probe})
+                sign, width, height = got[-1]["eval"]
+                self.assertTrue(sign.endswith("#i-reply") if look == "classic" else "/clean/i/reply.svg" in sign, sign)
+                self.assertNotIn("quote", sign)
+                self.assertEqual(width, height)
 
     # a tap on the "In reply to" quote goes to the row that was replied to: it lands mid-window and is highlighted.
     # The position is judged by the visible row, not by scrollTop
@@ -4233,6 +4259,115 @@ class PageInChrome(test_web.WebTest):
         self.assertRegex(got[13]["eval"], r"^hub\.textScale\.\d+=1\.3333$")   # named by the hub's own "Files" port: two hubs on a host do not clash
         self.assertEqual(got[16]["eval"], "")
 
+    def test_settings_sections_live_in_the_side_column_and_esc_goes_back(self):
+        # Settings (redesign 20A): while they are open the side column holds their sections in groups instead of the
+        # sessions; a section has its own address and a page with its title. The search narrows the sections, Esc goes
+        # back to the session that was open. A phone shows the list of sections first, a section is the next screen
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        side = ("[[...document.querySelectorAll('.setnav-gt')].map((g) => g.textContent),"
+                " [...document.querySelectorAll('.setnav-item')].map((b) => b.dataset.settingsTab),"
+                " getComputedStyle(document.querySelector('#list')).display, getComputedStyle(document.querySelector('.setnav')).display,"
+                " document.querySelector('.setnav-item[aria-current=page]')?.dataset.settingsTab, document.querySelector('.set-ph h1')?.textContent]")
+        find = ("(() => { const i = document.querySelector('.setnav-find input'); i.focus(); i.value = 'plug'; i.dispatchEvent(new Event('input'));"
+                " return [...document.querySelectorAll('.setnav-item')].map((b) => b.dataset.settingsTab); })()")
+        got = self.page({"go": base + "#/s/a"}, {"sleep": 1500}, {"eval": "location.hash = '#/settings/plugins'; 1"},
+                        {"until": "document.querySelector('.set-ph h1')?.textContent === 'Plugins'", "ms": 8000}, {"eval": side},
+                        {"eval": "document.querySelector('[data-settings-tab=about]').click(); 1"},
+                        {"until": "location.hash === '#/settings/about' && document.querySelector('.set-ph h1')?.textContent === 'About'", "ms": 8000},
+                        {"eval": find}, {"key": "Escape"}, {"sleep": 300},
+                        {"eval": "[document.querySelector('.setnav-find input').value, document.querySelectorAll('.setnav-item').length > 3, location.hash]"},
+                        {"eval": "document.querySelector('[data-settings-tab=about]').focus(); 1"}, {"key": "Escape"},
+                        {"until": "location.hash === '#/s/a'", "ms": 5000},
+                        {"eval": "[getComputedStyle(document.querySelector('#list')).display !== 'none', document.querySelector('#app').hasAttribute('data-settings')]"})
+        groups, items, listShown, navShown, current, title = got[4]["eval"]
+        self.assertEqual(groups, ["Hub", "Connections", "Extensions", "Look"])
+        self.assertEqual(items[:2], ["about", "general"])
+        self.assertIn("plugins", items)
+        self.assertEqual([listShown, navShown, current, title], ["none", "flex", "plugins", "Plugins"])
+        self.assertTrue(got[6]["until"])
+        self.assertIn("plugins", got[7]["eval"])                 # the search keeps the sections that hold the word
+        self.assertNotIn("about", got[7]["eval"])
+        self.assertEqual(got[10]["eval"], ["", True, "#/settings/about"])   # Esc in the search clears it and stays in Settings
+        self.assertTrue(got[13]["until"])                        # Esc elsewhere goes back to the session
+        self.assertEqual(got[14]["eval"], [True, False])
+        phone = self.page({"go": base + "#/settings"}, {"shot": os.path.join(self.state, "settings-phone.png"), "width": 390, "height": 844},
+                          {"until": "document.querySelector('#app').dataset.view === 'list' && getComputedStyle(document.querySelector('.setnav')).display === 'flex'", "ms": 8000},
+                          {"eval": "document.querySelector('[data-settings-tab=about]').click(); 1"},
+                          {"until": "document.querySelector('#app').dataset.view === 'session' && document.querySelector('main > .head.set-head h2')?.textContent === 'About'", "ms": 8000},
+                          {"eval": "document.querySelector('main > .head.set-head .back').click(); 1"},
+                          {"until": "location.hash === '#/settings' && document.querySelector('#app').dataset.view === 'list'", "ms": 5000})
+        self.assertTrue(phone[2]["until"])                        # first the list of sections
+        self.assertTrue(phone[4]["until"])                        # a section is the next screen
+        self.assertTrue(phone[6]["until"])                        # its back goes to the sections
+
+    def test_settings_links_open_their_section_and_a_theme_link_leaves_esc_to_the_session(self):
+        # a link into Settings (a theme link, the limits line, "Link this hub") names its section in the address: a phone
+        # opens that section, not the list of sections. The theme link's own address is not "where Esc goes back to" —
+        # Esc would land on it, apply the theme again and stay in Settings. A broken escape in the address does not stop
+        # the page
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        got = self.page({"go": base + "#/s/a"}, {"sleep": 1500}, {"eval": "location.hash = '#/theme/core%3Aclassic'; 1"},
+                        {"until": "location.hash === '#/settings/theme' && document.querySelector('.set-ph h1')?.textContent === 'Look'", "ms": 8000},
+                        {"eval": "document.querySelector('[data-settings-tab=about]').click(); 1"},
+                        {"until": "location.hash === '#/settings/about'", "ms": 5000},
+                        {"eval": "document.activeElement.blur(); 1"}, {"key": "Escape"},
+                        {"until": "location.hash === '#/s/a'", "ms": 5000}, {"sleep": 500}, {"eval": "location.hash"})
+        self.assertTrue(got[3]["until"], got)
+        self.assertTrue(got[8]["until"], got)
+        self.assertEqual(got[-1]["eval"], "#/s/a")               # and it stays there
+        phone = self.page({"go": base + "#/s/a"}, {"shot": os.path.join(self.state, "settings-link-phone.png"), "width": 390, "height": 844},
+                          {"eval": "location.hash = '#/theme/core%3Aclassic'; 1"},
+                          {"until": "document.querySelector('#app').dataset.view === 'session' && document.querySelector('main > .head.set-head h2')?.textContent === 'Look'", "ms": 8000},
+                          {"go": base + "#/settings/%E0"}, {"errors": 1500},
+                          {"eval": "[location.hash, !!document.querySelector('.setnav')]"})
+        self.assertTrue(phone[3]["until"], phone)                # the section, not the list of sections
+        self.assertEqual(phone[5]["errors"], [])
+        self.assertEqual(phone[6]["eval"], ["#/settings/%E0", True])
+
+    def test_update_all_presses_only_the_safe_updates_and_show_leads_to_the_failed_plugin(self):
+        # "Update all" on the Plugins band presses the updates a catalog or a fine review stands behind; a review still to
+        # start (a task for Hub Developer) and a "risky" verdict stay on their rows. "Show" leads to the plugin that failed,
+        # not to a disabled one with a warning
+        from unittest import mock
+        path = os.path.join(self.state, "plug-up")
+        os.makedirs(path)
+        gone = os.path.join(self.state, "no-such-folder")
+        cfg = os.path.join(self.state, "hub.json")
+        ext = {"aoff": {"path": gone, "source": "acme/off", "hub": "^1.3", "disabled": True},
+               "bbroken": {"path": gone, "source": "acme/broken", "hub": "^1.3"},
+               **{n: {"path": path, "source": f"acme/{n}", "hub": "^1.3"} for n in ("cok", "drisky", "enew")}}
+        with open(cfg, "w") as f:
+            json.dump({"extensions": ext}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        # the authors' newer versions and the presses: the page's own fetch, answered here
+        init = ("window.__posts = []; const f0 = window.fetch;"
+                " const ok = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { 'Content-Type': 'application/json' } }));"
+                " window.fetch = (u, o) => { const s = String(u);"
+                "  if (s.startsWith('/api/plugins/updates')) return ok({ updates: {"
+                "   cok: { version: '2.0', unchecked: false, review: { state: 'ok', commit: 'abc1234' } },"
+                "   drisky: { version: '3.0', unchecked: false, review: { state: 'risky', commit: 'def5678' } },"
+                "   enew: { version: '4.0', unchecked: false } } });"
+                "  if (o?.method === 'POST' && /^\\/api\\/plugins\\/(update|review)/.test(s)) { window.__posts.push([s, JSON.parse(o.body)]); return ok({ ok: true }); }"
+                "  return f0(u, o); };")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/settings/plugins", "init": init},
+                        {"until": "document.querySelectorAll('.plugin-bands .sp-alert').length === 2", "ms": 10000},
+                        {"eval": "[...document.querySelectorAll('.plugin-bands .sp-alert')][0].querySelector('button').click(), 1"},
+                        {"sleep": 800}, {"eval": "window.__posts"},
+                        # the focus right at the press: the list is drawn anew with the next snapshot
+                        {"eval": "[...document.querySelectorAll('.plugin-bands .sp-alert')][1].querySelector('button').click(),"
+                                 " [document.querySelectorAll('.plugin-row[data-failed]').length,"
+                                 " document.activeElement.closest('.plugin-row') === document.querySelector('.plugin-row[data-failed]'),"
+                                 " document.querySelector('.plugin-row[data-failed]')?.textContent.includes('bbroken')]"})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual(got[4]["eval"], [["/api/plugins/update", {"name": "cok", "reviewed": True}]])
+        self.assertEqual(got[-1]["eval"], [1, True, True])
+
     def test_the_theme_tab_names_the_folder_of_this_hubs_own_themes(self):
         # not the main hub's ~/.config/hub-core/themes/: the page asks /api/themes, which names the folder it reads
         got = self.page({"local": {"hub.settingsTab": "theme"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
@@ -4873,7 +5008,7 @@ class PageInChrome(test_web.WebTest):
     def test_without_voice_the_modules_tab_tells_about_handy(self):
         # owner request: for the voice module, tell users who do not have voice activated how to get it
         self.ev("session.requested", "a", session_id="s-a", cwd="/w")
-        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/settings"}, {"wait": "Settings"}, {"click": "Modules"},
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/settings"}, {"until": "!!document.querySelector('.setnav-item')", "ms": 8000}, {"click": "Modules"},
                         {"wait": "Hub voice is not set up"}, {"wait": "press a hotkey"}, {"href": "Handy"})
         self.assertEqual(got[-1]["url"], "https://github.com/danyiimp/handy-codex")
 
@@ -12823,7 +12958,7 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"local": {"hub.settingsTab": "about"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
                         {"until": f"{box}.includes('v9.0.1')"}, {"eval": box},
                         {"eval": "[...document.querySelectorAll('.upd-check button')].find(b => b.textContent === 'Update').click()"},
-                        {"until": "(() => { const b = [...document.querySelectorAll('.upd-check button')]"
+                        {"until": "(() => { const b = [...document.querySelectorAll('.about button')]"   # under "Rollback" (Settings redesign 20A)
                                   ".find(b => b.textContent === 'Return v9.0.0'); if (b) b.click(); return !!b; })()"},
                         {"sleep": 800})
         self.assertTrue(got[2]["until"])
@@ -12875,7 +13010,7 @@ class PageInChrome(test_web.WebTest):
         self.ev("update.modules", None, ok=False, access=False, missing=["stats"], modules={"stats": "missing"}, ref="pm-v1.0.0",
                 why="git@github.com: Permission denied (publickey).", channel="cli", owner=True)
         # not all of "main": "What is new" there carries the text of CHANGES
-        facts = "((document.querySelector('.about-facts') || {}).innerText || '') + ((document.querySelector('.upd-check') || {}).innerText || '')"
+        facts = "((document.querySelector('.about-facts') || {}).textContent || '') + ((document.querySelector('.upd-check') || {}).innerText || '')"
         got = self.page({"local": {"hub.settingsTab": "about"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
                         {"until": f"(() => {{ const t = {facts}; return t.includes('gh auth login') && t.includes('ssh key'); }})()"},
                         {"eval": facts})
@@ -12919,6 +13054,9 @@ class PageInChrome(test_web.WebTest):
         self.ev("session.stop_requested", "nap", channel="cli", owner=True)    # the executor is asleep
         with mock.patch.object(version, "MIN_CLAUDE", "2.1.290"):
             got = self.page({"local": {"hub.settingsTab": "about"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
+                            # the sessions with their versions open under the band (Settings redesign 20A)
+                            {"until": "!!document.querySelector('.sp-alert .sp-a')", "ms": 8000},
+                            {"eval": "(document.querySelector('.sp-alert .sp-a').click(), 1)"},
                             {"wait": "Older than needed"}, {"eval": "document.querySelector('.claude-compat').innerText"})
         text = [g["eval"] for g in got if "eval" in g][-1]
         self.assertIn("2.1.290", text)          # required: not older than
@@ -12956,7 +13094,7 @@ class PageInChrome(test_web.WebTest):
             json.dump({"tag": "v1.3.0", "at": int(time.time())}, f)
         self.ev("update.checked", None, result="available", behind=2, version="v1.5.0", update_channel="stable",
                 notes=["New theme"], channel="cli", owner=True)
-        facts = "document.querySelector('.about-facts').innerText"
+        facts = "document.querySelector('.about-facts').textContent"   # "Technical details" fold in place (Settings redesign 20A)
         code = self.web.code   # tests run in a copy of the code where origin may exist: here it is the shared hub, without it
         self.web.code = lambda: {**code(), "upstream": False}
         with mock.patch.object(version, "release", lambda repo, state_dir=None: "v1.4.0"):
@@ -14004,7 +14142,10 @@ class PageInChrome(test_web.WebTest):
         def reached(got):
             self.assertTrue(all(r["until"] for r in got if "until" in r), got)
         got = self.page({"local": {"hub.settingsTab": "about"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                        row("not checked yet"), {"click": "Check for updates"}, row("Checking whether"))
+                        row("not checked yet"),
+                        # About's own button is "Check" (Settings redesign 20A)
+                        {"eval": "([...document.querySelectorAll('.upd-check button')].find((b) => b.textContent === 'Check').click(), 1)"},
+                        row("Checking whether"))
         reached(got)
         # "Looking..." is drawn at the click itself, before the POST reaches the server: the flag appears a little later
         end = time.time() + 8
@@ -14035,7 +14176,8 @@ class PageInChrome(test_web.WebTest):
         # in parentheses: without them `a || b || ''.includes(...)` returns the text itself (always truthy) and until
         # does not wait (the test flaked: the "tests are running" line was still on the page at the check)
         check = "((document.querySelector('.upd-check') || {}).textContent || '')"
-        got = self.page({"until": f"{check}.includes('latest version')", "ms": 8000}, {"eval": check})
+        # About shows "Latest version" as the row's value (Settings redesign 20A)
+        got = self.page({"until": f"{check}.toLowerCase().includes('latest version')", "ms": 8000}, {"eval": check})
         self.assertTrue(got[0]["until"])   # until does not fail by itself on timeout
         self.assertNotIn("tests are running", got[-1]["eval"])
 
@@ -14055,7 +14197,7 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"local": {"hub.settingsTab": "about"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
                         {"until": f"{line}.includes('a new version is available (2 changes)') && {button}", "ms": 8000},
                         *([{"shot": os.path.join(shot, "about-main.png"), "width": 900, "height": 900}] if shot else []),
-                        {"eval": "document.querySelector('.about-facts').innerText"})
+                        {"eval": "document.querySelector('.about-facts').textContent"})
         self.assertTrue(got[2]["until"])   # until does not fail by itself on timeout
         self.assertIn("everything new at once (main), once an hour", got[-1]["eval"])   # no channel to pick in Settings
         self.assertNotIn("Settings", got[-1]["eval"])
@@ -16041,25 +16183,26 @@ class PageInChrome(test_web.WebTest):
                "'Plugin flag')); return l.querySelector('input').checked; })()")
         other = ("import('/static/js/state.js').then(({render}) => { localStorage.setItem('hub.opt.opts', "
                  "JSON.stringify({flag: true})); render(); window.__other = true; }); 1")
-        look = "[...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.startsWith('Look')).click(), 1"
+        look = "[...document.querySelectorAll('[data-settings-tab]')].find((b) => b.textContent.startsWith('Look')).click(), 1"
         got = self.page({"eval": look},
                         {"until": "document.body.innerText.includes('Plugin flag')", "ms": 8000}, {"eval": box},
                         {"eval": other}, {"until": "window.__other === true"}, {"eval": box})
         self.assertEqual([g["eval"] for g in got if "eval" in g], [1, False, 1, True])
 
     def test_a_settings_tab_keeps_keyboard_focus_through_live_updates(self):
-        # PR #218: the "Settings" tabs are rebuilt on every snapshot — a tab selected by keyboard lost focus
+        # PR #218: the "Settings" sections are rebuilt on every snapshot — a section selected by keyboard lost focus
+        # (redesign 20A: the sections are the side column's items)
         self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
-        focus = ("(() => { document.querySelector('[role=tab][aria-selected=true]').focus(); "
+        focus = ("(() => { document.querySelector('[data-settings-tab][aria-selected=true]').focus(); "
                  "return document.activeElement.textContent; })()")
         live = ("import('/static/js/state.js').then(({render}) => { render(); render(); "
                 "requestAnimationFrame(() => requestAnimationFrame(() => { window.__live = true; })); }); 1")
         got = self.page({"local": {"hub.settingsTab": "about"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                        {"until": "!!document.querySelector('[role=tab][aria-selected=true]')", "ms": 8000},
+                        {"until": "!!document.querySelector('[data-settings-tab][aria-selected=true]')", "ms": 8000},
                         {"eval": focus}, {"eval": live}, {"until": "window.__live === true"},
-                        {"eval": "[document.activeElement.getAttribute('role'), document.activeElement.textContent]"})
+                        {"eval": "[document.activeElement.dataset.settingsTab, document.activeElement.textContent]"})
         evals = [g["eval"] for g in got if "eval" in g]
-        self.assertEqual(evals[-1], ["tab", evals[0]])
+        self.assertEqual(evals[-1], ["about", evals[0]])
 
     def test_secrets_buttons_have_a_gap_between_them_in_every_theme(self):
         # the cards of "Secrets" reused the classes of the page-key row, whose rule left with that setting: the card's
@@ -16077,12 +16220,14 @@ class PageInChrome(test_web.WebTest):
                                 {"go": f"http://127.0.0.1:{self.port}/#/settings", "init": vault},
                                 {"until": "!!document.querySelector('.sec-card') && document.documentElement.classList.contains('th-clean') == "
                                           + ("true" if clean else "false"), "ms": 8000},
+                                # "Change" and "Remove" are behind the secret's "…" (Settings redesign 20A)
+                                {"eval": "(document.querySelector('.sec-more-btn').click(), 1)"},
                                 {"eval": gaps % "'.sec-card .btn'"},
-                                {"eval": "(window.__edit = document.querySelectorAll('.sec-card .btn')[2].textContent, 1)"},
+                                {"eval": "(window.__edit = document.querySelector('.sec-more-body .btn').textContent, 1)"},
                                 {"eval": edit}, {"until": "!!document.querySelector('.sec-form button[type=submit]')", "ms": 8000},
                                 {"eval": gaps % "'.sec-form button[type=submit]'"})
                 card, form = got[-5]["eval"], got[-1]["eval"]
-                self.assertEqual([r[-1] for r in card], [4])   # copy password, copy login, change, remove
+                self.assertEqual([r[-1] for r in card], [3, 2])   # copy password, copy login, "…"; change, remove
                 for row in (*card, *form):
                     self.assertGreater(len(row), 1, row)
                     self.assertTrue(all(g >= 4 for g in row[:-1]), (theme, row))
@@ -16091,17 +16236,17 @@ class PageInChrome(test_web.WebTest):
         self.views_plugin()
         self.assertEqual(self.page({"eval": "typeof window.__viewsHub.openSettings"})[-1]["eval"], "function")
         self.page({"eval": "window.__viewsHub.openSettings('x:sidebar'); true"}, {"wait": "Sidebar options"})
-        got = self.page({"eval": "[location.hash, document.querySelector('[role=tab][aria-selected=true]').textContent]"})[-1]["eval"]
-        self.assertEqual(got, ["#/settings", "Sidebar"])
+        got = self.page({"eval": "[location.hash, document.querySelector('[data-settings-tab][aria-selected=true]').textContent]"})[-1]["eval"]
+        self.assertEqual(got, ["#/settings/x%3Asidebar", "Sidebar"])
         got = self.page({"eval": "(() => {const i = document.createElement('input');"
                                  "document.querySelector('main .feed .settings-sec').append(i); i.focus();"
                                  "return window.__viewsHub.openSettings('about');})()"},
-                        {"eval": "document.querySelector('[role=tab][aria-selected=true]').textContent"})
+                        {"eval": "document.querySelector('[data-settings-tab][aria-selected=true]').textContent"})
         self.assertTrue(got[0]["eval"])
         self.assertEqual(got[-1]["eval"], "About", "explicit navigation must leave a focused settings field")
         self.page({"eval": "window.__viewsHub.openSettings('x:sidebar'); true"}, {"wait": "Sidebar options"})
         got = self.page({"eval": "window.__viewsHub.openSettings('missing')"},
-                        {"eval": "document.querySelector('[role=tab][aria-selected=true]').textContent"})
+                        {"eval": "document.querySelector('[data-settings-tab][aria-selected=true]').textContent"})
         self.assertFalse(got[0]["eval"])
         self.assertEqual(got[-1]["eval"], "Sidebar", "unknown tabs must leave the selection alone")
 
@@ -17018,13 +17163,15 @@ class PageInChrome(test_web.WebTest):
                 mock.patch.object(market.Market, "search", return_value=[]):
             got = self.page({"local": {"hub.settingsTab": "plugins"}},
                             {"go": f"http://127.0.0.1:{self.port}/#/settings"}, {"wait": "v2.0.0 available"},
-                            {"wait": "Check and update"}, {"count": "Update without checking"},
+                            {"wait": "Check and update"},
+                            # "Update without checking" is behind the plugin's "…" (Settings redesign 20A)
+                            {"eval": "[...document.querySelectorAll('.plugin-row button')].filter((b) => b.textContent === 'Update without checking').length"},
                             {"eval": "[...document.querySelectorAll('.plugin-row')].map(r => [r.querySelector('h4').textContent, "
                                      "[...r.querySelectorAll('button')].map(b => b.textContent)])"})
         rows = dict(got[-1]["eval"])
         self.assertIn("Check and update", rows["owl"])
         self.assertFalse([b for b in rows["fox"] if "Update" in b or "update" in b])   # nothing to update — no button
-        self.assertEqual(got[-2]["n"], 1)
+        self.assertEqual(got[-2]["eval"], 1)
 
     def test_plugins_link_to_their_repos(self):
         # owner request: show links to the plugins' repos, for navigation
@@ -17276,7 +17423,8 @@ class PageInChrome(test_web.WebTest):
                 mock.patch.object(market.Market, "updates", return_value={}):
             got = self.page({"local": {"hub.settingsTab": "plugins"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
                             {"until": f"!!{row} && !!document.querySelector('.plugin-mp')", "ms": 8000},
-                            {"eval": "[...document.querySelectorAll('.plugin-section')].map((h) => h.textContent)"},
+                            # the count stands beside a heading, not after a dot (Settings redesign 20A)
+                            {"eval": "[...document.querySelectorAll('.plugin-section')].map((h) => [h.firstChild.textContent, h.querySelector('.sp-cnt')?.textContent].filter(Boolean).join(' '))"},
                             {"eval": "[...document.querySelectorAll('.plugin-entry h4')].map((h) => h.textContent).sort().join()"},
                             {"eval": "!!document.querySelector('.plugin-cat')"},
                             {"eval": "[...document.querySelectorAll('.plugin-mp h4')].map((h) => h.textContent).join()"},
@@ -17306,7 +17454,7 @@ class PageInChrome(test_web.WebTest):
                                      f"const l = {row}.querySelector('.plugin-part'); [l.getAttribute('aria-expanded'), l.classList.contains('clamp-1')]"},
                             {"errors": 1500})
         self.assertTrue(got[2]["until"], got[2])
-        self.assertEqual(got[3]["eval"], ["Installed · 2", "Claude and Codex plugins · 1", "Available to install · 3", "Marketplaces"])
+        self.assertEqual(got[3]["eval"], ["Installed 2", "Claude and Codex plugins 1", "Available to install 3", "Marketplaces"])
         self.assertEqual(got[4]["eval"], "dusk,notes,owl")       # fox of zeta is not in the shared list
         self.assertFalse(got[5]["eval"])                          # one catalog left there: no catalog filter
         self.assertEqual(got[6]["eval"], "shop,zeta")             # the catalogs themselves stay at the bottom
@@ -17601,7 +17749,7 @@ class PageInChrome(test_web.WebTest):
                         # the window with the feed does not cover the art (the new page look gave main a solid background — the
                         # art was not visible)
                         {"eval": "getComputedStyle(document.querySelector('main')).backgroundColor"},
-                        {"click": "Find themes in the plugin catalog"}, {"wait": "Installed ·"},
+                        {"click": "Find themes in the plugin catalog"}, {"wait": "Installed"},
                         {"eval": "[document.querySelector('.plugin-filter').value, "
                                  "[...document.querySelectorAll('.plugin-row')].filter(r => !r.hidden).length]"},
                         {"errors": 1500})
@@ -17618,7 +17766,7 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "[document.documentElement.classList.contains('has-art'), location.hash, "
                                  "document.querySelector('.theme-row[aria-pressed=true] .nm').textContent]"})
         self.assertEqual(got[2]["eval"], False)
-        self.assertEqual(got[-1]["eval"], [True, "#/settings", "Neon"])
+        self.assertEqual(got[-1]["eval"], [True, "#/settings/theme", "Neon"])   # the section's address: a phone opens it too
 
     # --- free groups and a custom icon (docs/spec-session-groups.md) -----------------------------------------------
     def fleet(self):
@@ -21753,7 +21901,7 @@ class PageInChrome(test_web.WebTest):
         self.ev("update.checked", None, result="current", behind=0, version="v9.0.1", app=True, previous="v9.0.0",
                 channel="cli", owner=True)
         line = "document.querySelector('.upd-check .hint').textContent"
-        back = "[...document.querySelectorAll('.upd-check button')].find((b) => b.textContent === 'Return v9.0.0')"
+        back = "[...document.querySelectorAll('.about button')].find((b) => b.textContent === 'Return v9.0.0')"   # under "Rollback" (Settings redesign 20A)
         answers = ("(() => { const f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/update/rollback')"
                    " ? Promise.resolve(new Response(JSON.stringify({error: 'z'}), {status: 500,"
                    " headers: {'Content-Type': 'application/json'}})) : f(u, o); return 1; })()")
@@ -21796,6 +21944,9 @@ class PageInChrome(test_web.WebTest):
             with self.subTest(look=look):
                 got = self.page({"go": "about:blank", **({"look": None} if look == "clean" else {})}, {"local": {"hub.settingsTab": "about"}},
                                 {"go": f"http://127.0.0.1:{self.port}/#/settings", **({"look": None} if look == "clean" else {})},
+                                # "What is new" is a reference line of About (Settings redesign 20A): it opens in place, whole
+                                {"until": "!!document.querySelector('main .sp-fold')", "ms": 8000},
+                                {"eval": "(document.querySelector('main .sp-fold').open = true, 1)"},
                                 {"until": "document.querySelector('main').innerText.includes('An older note.')", "ms": 8000},
                                 {"eval": "[document.querySelectorAll('main .upd').length, document.querySelectorAll('main details.upd').length]"},
                                 {"eval": "((h, li) => [getComputedStyle(h).cursor, getComputedStyle(h).display, getComputedStyle(li).marginTop])"
@@ -22646,7 +22797,7 @@ class PageInChrome(test_web.WebTest):
                                  "return [...document.querySelectorAll('.ask-card .other-row > *')].every((e) => "
                                  "e.getBoundingClientRect().right <= c.right + 0.5); })()"},
                         # other page fields (settings, plugins) have no microphone
-                        {"eval": "(location.hash = '#/settings', 1)"}, {"wait": "Settings"}, {"click": "Plugins"},
+                        {"eval": "(location.hash = '#/settings', 1)"}, {"until": "!!document.querySelector('.setnav-item')", "ms": 8000}, {"click": "Plugins"},
                         {"until": "!!document.querySelector('.plugin-filter')", "ms": 6000},
                         {"eval": "document.querySelectorAll('.dictate').length"},
                         {"eval": "JSON.stringify(window.__posts)"})
@@ -23044,7 +23195,7 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[9]["eval"], "#/hub/maps")
         got = self.page({"key": "Escape"}, {"rclick": row}, {"until": "!!document.querySelector('.gpop')", "ms": 3000},
                         {"eval": "document.querySelectorAll('.gpop .gi-l')[1].click(), 1"}, {"sleep": 400}, {"eval": "location.hash"})
-        self.assertEqual(got[-1]["eval"], "#/settings")
+        self.assertEqual(got[-1]["eval"], "#/settings/hubs")
 
     def rights_page(self, init, extra=(), theme=None):
         """The hub's card in Settings (the row's menu «Link to a contact»), the page's own fetches left alone; `theme`:
@@ -23766,7 +23917,7 @@ class PageInChrome(test_web.WebTest):
                          "ms": 10000},
                         {"eval": "location.hash"}, {"eval": sends})
         self.assertIn(link, got[1]["until"])
-        self.assertEqual(got[2:], [{"eval": "#/settings"}, {"eval": 0}])
+        self.assertEqual(got[2:], [{"eval": "#/settings/hubs"}, {"eval": 0}])
         # «Send as text» — the owner's word: it goes
         got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/maps"},
                         {"until": "!!document.querySelector('#msg')"}, {"eval": self.PREP}, {"sleep": 300},
@@ -24614,6 +24765,51 @@ class PageInChrome(test_web.WebTest):
                         {"until": "!document.querySelector('.hubth-svc pre')", "ms": 5000})
         self.assertTrue(got[2]["until"] and got[4]["until"], got)
 
+    def test_the_fold_for_the_model_is_the_show_all_button_with_a_chevron_in_clean(self):
+        # "Show all" and "For the model only" were two looks of one act (a text button with a chevron, a small gray ▸ link):
+        # in Clean both are drawn as one button (a chevron on the right, the label with a capital by CSS, in the second text color);
+        # Classic keeps the plain link with the ▸/▾ mark in front of the lowercase label, as it was
+        self.ev("session.requested", "hub", session_id="s-hub", cwd="/w", kind="hub")
+        self.ev("session.started", "hub", session_id="s-hub")
+        self.ev("session.requested", "w", session_id="s-w", cwd="/w", executor=True, raised_by="hub")
+        self.ev("session.started", "w", session_id="s-w")
+        brief = "map the exports"
+        d = self.j.append("delegation.created", None, {"session": "w", "for_session": "hub", "channel": "session", "owner": False,
+                                                       "sender": "hub", "context": brief + "\n\nFRAME-RULE: report in the result.",
+                                                       "lead": len(brief)})
+        self.ev("turn.started", "w", marker=f"m{d['seq']}")
+        self.settle()
+        probe = ("(() => { const b = document.querySelector('.hubth-svc > button'), cs = getComputedStyle(b), a = getComputedStyle(b, '::after'), "
+                 "m = b.querySelector('.fold-mark'), l = b.querySelector('.svc-label'), p = document.createElement('i'); "
+                 "p.style.color = 'var(--c-t2)'; document.body.append(p); const t2 = getComputedStyle(p).color; p.remove(); "
+                 "return [b.classList.contains('svc-fold'), b.innerText.trim(), "
+                 "b.getAttribute('aria-expanded'), cs.color === t2, a.content, a.transform, m ? getComputedStyle(m).display : null, "
+                 "Math.round(b.getBoundingClientRect().height), getComputedStyle(l, '::first-letter').textTransform]; })()")
+        for look in ("clean", "classic"):
+            with self.subTest(look=look):
+                url = f"http://127.0.0.1:{self.port}/#/s/w"
+                opts = {"look": None} if look == "clean" else {}
+                got = self.page({"go": "about:blank", **opts}, {"local": {"hub.theme": '{"id":"core:%s"}' % look}},
+                                {"go": url, "feed": "full", **opts},
+                                {"until": "!!document.querySelector('.hubth-svc > button')", "ms": 10000}, {"sleep": 300}, {"eval": probe},
+                                {"eval": "document.querySelector('.hubth-svc > button').focus(), 1"}, {"key": "Enter"},
+                                {"until": "!!document.querySelector('.hubth-svc pre')", "ms": 5000}, {"sleep": 300}, {"eval": probe})
+                shut, open_ = got[5]["eval"], got[10]["eval"]
+                self.assertTrue(shut[0] and open_[0])
+                self.assertEqual((shut[2], open_[2]), ("false", "true"))
+                if look == "classic":
+                    self.assertEqual(shut[1], "▸ for the model only")    # the catalog string as it is
+                    self.assertEqual((shut[6], shut[8]), ("inline", "none"))
+                    continue
+                self.assertEqual(shut[1], "For the model only")          # the catalog string is lowercase; the capital is CSS
+                self.assertEqual(shut[8], "uppercase")
+                self.assertTrue(shut[3] and open_[3])                    # the second text color: the third is for time and the disabled
+                self.assertEqual(shut[6], "none")                        # the chevron is the sign, no ▸ before the label
+                self.assertEqual(shut[4], '""')                          # the chevron box (::after) is there
+                self.assertEqual(shut[5], "none")
+                self.assertNotEqual(open_[5], "none")                    # turned when open
+                self.assertEqual(shut[7], 24)
+
     def test_a_search_hit_in_a_tasks_folded_frame_opens_the_fold(self):
         self.ev("session.requested", "hub", session_id="s-hub", cwd="/w", kind="hub")
         self.ev("session.started", "hub", session_id="s-hub")
@@ -24751,167 +24947,6 @@ class PageInChrome(test_web.WebTest):
                 # every kind of badge was on a row (Classic has the status icon on the left)
                 kinds = {k for r in seen for k in r["kinds"]}
                 self.assertLessEqual(right[theme if theme == "core:classic" else "core:clean"], kinds, (theme, left, sorted(kinds)))
-
-    def test_settings_sections_fold_into_a_burger_when_the_clean_column_is_narrow_and_stay_as_they_are_when_it_is_wide(self):
-        # Clean keeps the header on one line, and the section bar used to be hidden there with nothing in its place: in a narrow
-        # column the sections could not be reached. Now a ☰ button opens the list (a pick, Tab, Enter, Esc work from the keyboard);
-        # a wide column keeps the bar and has no button in the markup, the title stays on the 24 line either way
-        url = f"http://127.0.0.1:{self.port}/#/settings"
-        probe = ("(() => { const h = document.querySelector('main > .head'), bar = h.querySelector('.seg.tabs'), b = h.querySelector('.clean-tabs > .menu-btn'), "
-                 "m = document.querySelector('main').getBoundingClientRect(), t = h.querySelector('h2').getBoundingClientRect(); "
-                 "return {burger: !!b && b.getClientRects().length > 0, bar: getComputedStyle(bar).display, title: Math.round(t.left - m.left), "
-                 "html: h.outerHTML.includes('clean-tabs')}; })()")
-        menu = ("(() => { const w = document.querySelector('.clean-tabs'), m = w && w.querySelector('.menu'), "
-                "b = document.querySelector('main').getBoundingClientRect(); return {open: w && w.querySelector('.menu-btn').getAttribute('aria-expanded'), "
-                "items: m ? [...m.querySelectorAll('.menu-item')].map((x) => x.textContent) : null, "
-                "checked: m ? [...m.querySelectorAll('.menu-item')].findIndex((x) => x.getAttribute('aria-checked') === 'true') : -1, "
-                "focus: document.activeElement.classList.contains('menu-item') ? 'item:' + document.activeElement.textContent : "
-                "document.activeElement.classList.contains('clean-tabs-btn') ? 'button' : 'other', "
-                "left: m ? Math.round(m.getBoundingClientRect().left - b.left) : null, "
-                "right: m ? Math.round(b.right - m.getBoundingClientRect().right) : null}; })()")
-        saved = "localStorage.getItem('hub.settingsTab')"
-        nth = lambda k: f"{saved} === document.querySelectorAll('main > .head [data-settings-tab]')[{k}].dataset.settingsTab"
-        burger = ".clean-tabs > .menu-btn"
-        steps, at = [], {}
-
-        def add(name, step):
-            at[name] = len(steps)
-            steps.append(step)
-        for step in ({"go": "about:blank", "look": None}, {"local": {"hub.settingsTab": "modules"}}, {"go": url, "look": None},
-                     {"until": "!!document.querySelector('main > .head [data-settings-tab=about]')", "ms": 10000}):
-            steps.append(step)
-        # 800: above the phone layout (760) and too narrow for the bar with the sections of either flavor (the open one has
-        # fewer: no Accounts) — at 900 the open flavor's bar fits and there is no burger to test
-        steps.append({"shot": os.path.join(self.state, "tabs-narrow.png"), "width": 800, "height": 600})
-        add("burger", {"until": f"!!document.querySelector('{burger}')", "ms": 5000})
-        add("seen", {"eval": probe})
-        steps.append({"mclick": burger})
-        steps.append({"until": "!!document.querySelector('.clean-tabs .menu')", "ms": 3000})
-        add("opened", {"eval": menu})
-        steps.append({"mclick": ".clean-tabs .menu-item:nth-child(3)"})
-        add("picked", {"until": nth(2), "ms": 3000})
-        steps.append({"until": "!document.querySelector('.clean-tabs .menu')", "ms": 3000})
-        add("closed", {"eval": menu})
-        steps += [{"eval": f"document.querySelector('{burger}').focus(), 1"}, {"key": "Enter"}, {"sleep": 200}]
-        add("by_key", {"eval": menu})
-        steps += [{"key": "ArrowDown"}, {"key": "ArrowDown"}, {"eval": "window.__head = document.querySelector('main > .head'), 1"}]
-        # a snapshot makes the core draw the header anew: the open list and the place of focus in it must survive
-        add("redrawn", {"until": "window.__head !== document.querySelector('main > .head') && !!document.querySelector('.clean-tabs .menu')", "ms": 8000})
-        add("kept", {"eval": menu})
-        steps += [{"key": "Enter"}, {"until": nth(4), "ms": 3000}, {"sleep": 300}]
-        add("keyed", {"eval": menu})
-        steps += [{"key": "Enter"}, {"sleep": 200}, {"key": "Escape"}, {"sleep": 200}]
-        add("escaped", {"eval": menu})
-        steps += [{"key": "Enter"}, {"sleep": 200}, {"key": "Tab"}, {"sleep": 200}]
-        add("tabbed", {"eval": menu})
-        stop = threading.Event()
-
-        def snapshots():   # events arrive while the keyboard user stands on the 5th section
-            while not stop.wait(0.4):
-                self.ev("session.said", "a", text="x")
-        self.ev("session.requested", "a", session_id="s-a", cwd="/home/x/work")
-        self.ev("session.started", "a", session_id="s-a")
-        threading.Thread(target=snapshots, daemon=True).start()
-        try:
-            got = self.page(*steps)
-        finally:
-            stop.set()
-        ev = lambda name: got[at[name]]["eval"]
-        self.assertTrue(got[at["burger"]]["until"], got)
-        self.assertEqual(ev("seen"), {"burger": True, "bar": "none", "title": 24, "html": True}, ev("seen"))
-        self.assertEqual(ev("opened")["open"], "true", ev("opened"))
-        self.assertGreaterEqual(len(ev("opened")["items"]), 5, ev("opened"))
-        self.assertEqual(ev("opened")["checked"], ev("opened")["items"].index("Modules"), ev("opened"))   # the stored section is ticked
-        self.assertEqual(ev("opened")["focus"], "item:Modules", ev("opened"))   # the list takes focus on the section being shown
-        self.assertEqual(ev("opened")["left"], 24, ev("opened"))                # on the same 24 line as the title
-        self.assertGreaterEqual(ev("opened")["right"], 24, ev("opened"))
-        self.assertTrue(got[at["picked"]]["until"], got)                        # a click on an item switches the section
-        self.assertIsNone(ev("closed")["items"], ev("closed"))                  # and closes the list
-        self.assertEqual((ev("closed")["open"], ev("closed")["focus"]), ("false", "button"), ev("closed"))
-        self.assertEqual(ev("by_key")["open"], "true", ev("by_key"))            # Enter on the button opens the list
-        self.assertEqual(ev("by_key")["checked"], 2, ev("by_key"))
-        self.assertEqual(ev("by_key")["focus"], "item:" + ev("by_key")["items"][2], ev("by_key"))
-        self.assertTrue(got[at["redrawn"]]["until"], got)
-        self.assertEqual(ev("kept")["open"], "true", ev("kept"))
-        self.assertEqual(ev("kept")["focus"], "item:" + ev("kept")["items"][4], ev("kept"))   # focus stays where the keys put it
-        self.assertEqual((ev("keyed")["open"], ev("keyed")["focus"]), ("false", "button"), ev("keyed"))   # Enter picks it
-        self.assertEqual((ev("escaped")["open"], ev("escaped")["focus"]), ("false", "button"), ev("escaped"))   # Esc: the list only
-        self.assertEqual(ev("tabbed")["open"], "false", ev("tabbed"))           # Tab leaves and closes it
-        self.assertEqual(ev("tabbed")["focus"], "other", ev("tabbed"))
-        wide = self.page(*steps[:4], {"shot": os.path.join(self.state, "tabs-wide.png"), "width": 1500, "height": 600},
-                         {"until": "document.querySelector('main > .head .seg.tabs').getClientRects().length > 0", "ms": 5000}, {"sleep": 400},
-                         {"eval": probe})
-        self.assertEqual(wide[-1]["eval"], {"burger": False, "bar": "flex", "title": 24, "html": False}, wide)
-
-    def test_settings_sections_fold_into_a_burger_on_a_phone_and_stay_folded(self):
-        # on a phone the header hid the section bar whenever it held a menu-wrap, and the burger's own wrapper is one: the fold's
-        # measurement (it shows the bar for a moment) saw a hidden bar, took the sections for fitting and unfolded, the next
-        # measurement folded them again — whichever it ended on, a loaded page was left now with the burger, now with the bar
-        # 600 wide that scrolled the column sideways (the account cards test saw it as "scroll:MAIN" one run in three)
-        url = f"http://127.0.0.1:{self.port}/#/settings"
-        shown = ("(() => { const h = document.querySelector('main > .head'), bar = h.querySelector(':scope > .seg.tabs'), was = h.className; "
-                 "h.classList.remove('clean-tabs-fold'); const display = getComputedStyle(bar).display; h.className = was; "
-                 "const m = document.querySelector('main'); return {display, burger: !!h.querySelector('.clean-tabs > .menu-btn'), "
-                 "fold: h.classList.contains('clean-tabs-fold'), scroll: m.scrollWidth - m.clientWidth}; })()")
-        got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.settingsTab": "modules"}}, {"go": url, "look": None},
-                        {"until": "!!document.querySelector('main > .head [data-settings-tab=about]')", "ms": 10000},
-                        {"shot": os.path.join(self.state, "tabs-phone.png"), "width": 390, "height": 800},
-                        {"until": "!!document.querySelector('.clean-tabs > .menu-btn')", "ms": 5000}, {"sleep": 1200},
-                        {"eval": shown})
-        self.assertTrue(got[-3]["until"], got)
-        self.assertEqual(got[-1]["eval"], {"display": "flex", "burger": True, "fold": True, "scroll": 0}, got)
-
-    def test_the_open_sections_list_of_the_burger_does_not_flicker_while_snapshots_redraw_the_header(self):
-        # the core draws Settings anew on every snapshot, and the open ☰ list used to be built anew with it: the fade-in played
-        # again, the items under the mouse were replaced — "it twitches and redraws while I move the mouse over it". Now the
-        # list is the same node through the redraws, plays its fade-in once, and the item under the pointer stays hovered
-        url = f"http://127.0.0.1:{self.port}/#/settings"
-        burger = ".clean-tabs > .menu-btn"
-        watch = ("(() => { window.__heads = new Set(); window.__menus = new Set(); window.__menu0 = document.querySelector('.clean-tabs .menu'); "
-                 "window.__top = window.__menu0.getBoundingClientRect().top; window.__lost = 0; window.__moved = 0; "
-                                  "const tick = () => { const h = document.querySelector('main > .head'); h && window.__heads.add(h); "
-                 "const m = document.querySelector('.clean-tabs .menu'), it = m && m.querySelector('.menu-item:nth-child(5)'); m && window.__menus.add(m); "
-                 "if (it && !it.matches(':hover')) window.__lost++; if (m && Math.abs(m.getBoundingClientRect().top - window.__top) > 0.01) window.__moved++; "
-                 "requestAnimationFrame(tick); }; tick(); return 1; })()")
-        res = ("(() => { const m = document.querySelector('.clean-tabs .menu'); return {same: m === window.__menu0, built: window.__menus.size, "
-               "heads: window.__heads.size, lost: window.__lost, moved: window.__moved, fading: m ? m.getAnimations().length : -1}; })()")
-        steps = lambda theme: [
-            {"go": "about:blank", "look": None}, {"local": {"hub.settingsTab": "modules", "hub.theme": json.dumps({"id": theme})}},
-            {"go": url, "look": None}, {"until": "!!document.querySelector('main > .head [data-settings-tab=about]')", "ms": 10000},
-            {"shot": os.path.join(self.state, "tabs-flicker.png"), "width": 800, "height": 600},
-            {"until": f"!!document.querySelector('{burger}')", "ms": 5000}, {"mclick": burger},
-            {"until": "!!document.querySelector('.clean-tabs .menu')", "ms": 3000}, {"sleep": 500},
-            {"hover": ".clean-tabs .menu-item:nth-child(5)"}, {"sleep": 200}, {"eval": watch},
-            {"until": "window.__heads.size >= 8", "ms": 15000}, {"eval": res},
-            # a pick on the list that went through the redraws switches the section (the stored one was Modules, the 3rd)
-            {"mclick": ".clean-tabs .menu-item:nth-child(4)"},
-            {"until": "localStorage.getItem('hub.settingsTab') === document.querySelectorAll('main > .head [data-settings-tab]')[3].dataset.settingsTab", "ms": 3000}]
-
-        def snapshots():
-            while not stop.wait(0.3):
-                self.ev("session.said", "a", text="x")
-        self.ev("session.requested", "a", session_id="s-a", cwd="/home/x/work")
-        self.ev("session.started", "a", session_id="s-a")
-        stop = threading.Event()
-        threading.Thread(target=snapshots, daemon=True).start()
-        try:
-            for theme in ("core:clean", "core:clean-dark"):
-                got = self.page(*steps(theme))
-                self.assertTrue(got[-4]["until"] and got[-1]["until"], (theme, got))
-                seen = got[-3]["eval"]
-                self.assertGreaterEqual(seen["heads"], 8, (theme, seen))   # the header really was drawn anew
-                self.assertEqual((seen["same"], seen["built"], seen["lost"], seen["moved"], seen["fading"]), (True, 1, 0, 0, 0), (theme, seen))
-        finally:
-            stop.set()
-
-    def test_settings_sections_stay_a_bar_without_a_burger_in_the_classic_look_at_a_narrow_width(self):
-        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                        {"until": "!!document.querySelector('main > .head [data-settings-tab=about]')", "ms": 10000},
-                        {"shot": os.path.join(self.state, "tabs-classic.png"), "width": 900, "height": 600}, {"sleep": 400},
-                        {"eval": "(() => { const b = document.querySelector('main > .head .seg.tabs'); "
-                                 "return [!!document.querySelector('.clean-tabs'), getComputedStyle(b).display, "
-                                 "[...b.children].every((x) => x.getClientRects().length > 0)]; })()"})
-        self.assertEqual(got[-1]["eval"], [False, "flex", True], got)
 
     def test_the_badges_on_the_right_stand_on_the_line_of_the_name(self):
         # the executors counter, the tag, the dot and the status icons are centered on the line of the name (the counter stood
@@ -25782,6 +25817,39 @@ class CleanTheme(PageInChrome):
     def go(self, where="#/", **kw):
         return {"go": f"http://127.0.0.1:{self.port}/{where}", "look": None, **kw}
 
+    def test_the_recording_wave_follows_the_microphone_the_core_opened(self):
+        # Clean's recording strip drew one fixed picture of bars, the same for silence and speech. Now a canvas stands
+        # before the clock and listens to the stream the core's recorder opened (no second getUserMedia): a loud tone
+        # raises the bars to the full 24, silence keeps them at the 4 px floor
+        from unittest import mock
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        mic = "form.composer .btn.round.mic"
+        stub = ("((loud) => { navigator.permissions.query = () => Promise.resolve({state: 'granted'}); window.__mics = 0;"
+                " navigator.mediaDevices.getUserMedia = () => { window.__mics++; const c = new AudioContext({sinkId: {type: 'none'}}),"
+                " o = c.createOscillator(), g = c.createGain(), d = c.createMediaStreamDestination(); g.gain.value = loud ? 0.9 : 0;"
+                " o.connect(g); g.connect(d); o.start(); c.resume(); return Promise.resolve(d.stream); }; return 1; })")
+        probe = ("(() => { const w = document.querySelector('form.composer.rec .recstrip > .clean-wave'), cv = w && w.querySelector('canvas');"
+                 " if (!cv) return null; const g = cv.getContext('2d'), k = cv.width / 54, px = g.getImageData(0, 0, cv.width, cv.height).data;"
+                 " let top = 0; for (let x = 0; x < cv.width; x++) { let n = 0; for (let y = 0; y < cv.height; y++) if (px[(y * cv.width + x) * 4 + 3] > 128) n++;"
+                 " top = Math.max(top, n); }"
+                 " return {tall: Math.round(top / k), before: !!w.nextElementSibling?.matches('[data-rec-clock]'), mics: window.__mics,"
+                 " size: [Math.round(w.getBoundingClientRect().width), Math.round(w.getBoundingClientRect().height)]}; })()")
+        got = {}
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            for loud in (True, False):
+                got[loud] = self.page(self.go("#/s/a"), {"until": f"!!document.querySelector('{mic}')", "ms": 8000},
+                                      {"eval": f"{stub}({'true' if loud else 'false'})"}, {"mclick": mic},
+                                      {"until": "!!document.querySelector('form.composer.rec .recstrip > .clean-wave canvas')", "ms": 5000},
+                                      {"sleep": 1500}, {"eval": probe}, {"errors": 300})
+        for loud, steps in got.items():
+            self.assertTrue(steps[4]["until"], (loud, steps[4]))
+            seen = steps[6]["eval"]
+            self.assertEqual((seen["before"], seen["mics"], seen["size"]), (True, 1, [54, 24]), (loud, seen))
+            self.assertEqual(steps[-1]["errors"], [], loud)
+        self.assertGreaterEqual(got[True][6]["eval"]["tall"], 20, got[True][6])   # speech: the bars rise
+        self.assertLessEqual(got[False][6]["eval"]["tall"], 5, got[False][6])     # silence: the floor
+
     def test_the_star_card_is_a_warm_plate_in_both_clean_themes_and_tab_reaches_the_cross_and_the_button(self):
         # Clean: the plate is the star's yellow at 14% (light) / 16% (dark) — the --c-star-soft token; the list's own fade runs under
         # the card, so the card draws no gradient of its own; one key press moves the focus: the cross, then the button
@@ -26117,6 +26185,64 @@ class CleanTheme(PageInChrome):
                         {"sleep": 800}, {"eval": "[...document.querySelectorAll('#list .srow')].map((r) => r.querySelector(':scope > .txt')?.dataset.cleanPrev || '')"})
         self.assertIn("3 helpers · gpt-6.2-astra", got[-1]["eval"])   # without the ticking time: the right column has Clean's own
 
+    def test_a_detailed_row_with_helpers_and_no_preview_keeps_name_and_time_on_the_first_line(self):
+        # "N ›" of a row with helpers stands at the bottom right, so the row is two-line even with an empty second line; the lone name
+        # floated to the middle, below the time (which stands on the first line). It stays on the first line, where a row with a preview has it
+        got = self.page({"local": {"hub.opt.core:clean": '{"detail":true}'}}, self.go(),
+                        {"until": "document.documentElement.classList.contains('th-clean-detail') && !!document.querySelector('#list li.has-forks > .srow')"},
+                        {"sleep": 400},
+                        {"eval": "JSON.stringify([...document.querySelectorAll('#list li.has-forks > .srow')].map((r) => { const t = r.querySelector(':scope > .txt'),"
+                                 " b = r.getBoundingClientRect(), n = r.querySelector('.nm').getBoundingClientRect(), s = r.querySelector(':scope > .dot, :scope > .glyph, :scope > .tag');"
+                                 " return [r.querySelector('.nm').textContent.trim(), t.dataset.cleanPrev || '', r.dataset.cleanTwo || '', n.top - b.top, getComputedStyle(r, '::before').top,"
+                                 " t.getBoundingClientRect().height, b.height]; }))"})
+        rows = {r[0]: r for r in json.loads(got[-1]["eval"])}
+        bare = [r for r in rows.values() if not r[1]]
+        self.assertTrue(bare, rows)   # a row with helpers and no preview is on the stand
+        for name, prev, two, name_top, ago_top, txt_h, row_h in bare:
+            with self.subTest(row=name):
+                self.assertEqual(two, "1")
+                self.assertEqual(round(name_top), 8, rows)   # the row's padding: the first line
+                self.assertEqual(round(txt_h), round(row_h) - 16, rows)   # the text box fills the row: the avatar is centered on it
+
+    def test_the_list_scroll_bar_sits_on_the_panels_edge_and_the_rows_keep_the_same_margin_on_both_sides(self):
+        # the scroll bar was 12 inside the panel (its padding) with the rows 12 further in: it hung in the air. The list reaches the edge
+        # and keeps the padding itself: the bar is on the edge, the rows end as far from it as they start from the left edge
+        got = self.page(self.go(),
+                        {"until": "document.documentElement.classList.contains('th-clean') && document.querySelectorAll('#list .srow').length > 3"},
+                        {"sleep": 300},
+                        {"eval": "(() => { const a = document.querySelector('aside').getBoundingClientRect(), l = document.getElementById('list').getBoundingClientRect(),"
+                                 " rows = [...document.querySelectorAll('#list .srow:not(.nav)')].map((r) => r.getBoundingClientRect()).filter((b) => b.width);"
+                                 " return [innerWidth, l.right - a.right, Math.min(...rows.map((b) => b.left)) - a.left, a.right - Math.max(...rows.map((b) => b.right))]; })()"})
+        width, edge, left, right = got[-1]["eval"]
+        self.assertGreater(width, 761)
+        self.assertEqual(round(edge, 1), 0, got[-1])
+        self.assertEqual(round(right, 1), round(left, 1), got[-1])
+
+    def test_a_header_chip_has_a_tooltip_only_when_its_text_is_cut_or_the_tip_says_more(self):
+        # a mini-hub with uncommitted work: the chip next to the status carries the note; its tip repeated the text that is in full view
+        self.ev("owner.settings", None, timezone="UTC", parallel=3, channel="core")
+        self.ev("session.requested", "docs", session_id="s-d", cwd="/d", role="agent", about="docs", channel="cli", owner=True)
+        self.ev("session.started", "docs", session_id="s-d")
+        self.ev("session.folder", "docs", channel="core", git="ok", dirty=16)
+        self.ev("session.wake_requested", "docs", channel="cli", owner=True)
+        self.ev("session.started", "docs", session_id="s-d")
+        hover = "(() => { const c = document.querySelector('main > .head .clean-bg'); c.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); return c.hasAttribute('data-tip-off'); })()"
+        got = self.page(self.go("#/s/docs"), {"until": "!!document.querySelector('main > .head .clean-bg')"}, {"sleep": 300},
+                        {"eval": "document.querySelector('main > .head .clean-bg').dataset.tip"}, {"eval": hover},
+                        # the chip narrows: the text is cut, the tip is needed
+                        {"eval": "(document.querySelector('main > .head .clean-bg').style.maxWidth = '80px', 1)"}, {"eval": hover},
+                        # a chip with a native title: the same text — no title; more than the text — it stays; cut — it stays
+                        {"eval": "(() => { const h = document.querySelector('main > .head'); const mk = (text, title, w) => { const c = document.createElement('span');"
+                                 " c.className = 'chip probe'; c.textContent = text; c.title = title; if (w) c.style.cssText = `display:inline-block;max-width:${w}px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap`;"
+                                 " h.append(c); return c; };"
+                                 " const same = mk('Same words', 'Same words'), more = mk('Short', 'Short\\nand the rest'), cut = mk('A very long chip text that gets cut', 'A very long chip text that gets cut', 60);"
+                                 " const out = [same, more, cut].map((c) => { c.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); return c.getAttribute('title'); });"
+                                 " return out; })()"})
+        self.assertIn("(git status: 16)", got[3]["eval"])
+        self.assertTrue(got[4]["eval"], got)   # in full view: no tooltip
+        self.assertFalse(got[6]["eval"], got)   # cut: the tooltip
+        self.assertEqual(got[7]["eval"], [None, "Short\nand the rest", "A very long chip text that gets cut"])
+
     def test_sorting_by_the_last_message_is_off_by_default_and_rows_drag(self):
         # owner decision (10.11): the theme's sorting comes unchecked — the hub's own order stays and rows drag; checked, a
         # drag of a row is not taken (the sorting owns the order)
@@ -26251,14 +26377,16 @@ class CleanTheme(PageInChrome):
         self.ask("seo", "r1")
         check = ("[...document.querySelectorAll('label.opt')].find((l) => l.textContent.startsWith('Waiting for you square'))"
                  "?.querySelector('input')")
-        shown = "getComputedStyle(document.getElementById('wpill')).display"
+        # the square's own display: Settings hide the whole search row in the side column (redesign 20A), so the square is
+        # not laid out as a flex item there and reads as its own inline-flex
+        shown = "(getComputedStyle(document.getElementById('wpill')).display === 'none' ? 'none' : 'shown')"
         got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.settingsTab": "theme", "hub.opt.core:clean": "{}"}},
                         self.go("#/settings"), {"wait": "Waiting for you square"}, {"sleep": 800}, {"eval": f"({check}).click(), 1"},
                         {"until": "document.documentElement.classList.contains('th-clean-waitbox')", "ms": 8000}, {"eval": shown},
                         {"eval": f"({check}).click(), 1"},
                         {"until": "!document.documentElement.classList.contains('th-clean-waitbox')", "ms": 8000}, {"eval": shown})
         self.assertTrue(got[6]["until"] and got[9]["until"], got)
-        self.assertEqual((got[7]["eval"], got[10]["eval"]), ("flex", "none"), got)
+        self.assertEqual((got[7]["eval"], got[10]["eval"]), ("shown", "none"), got)
 
     def test_the_clean_options_sit_under_the_chosen_clean_row_and_nowhere_else(self):
         # owner (17.11): a theme carries its own settings next to it; with another theme chosen, Clean's are not shown

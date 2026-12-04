@@ -24,13 +24,12 @@
 // It goes as the page background under a veil of the background color (veil is its density, 0.5-0.95: the feed text
 // stays readable); glass — translucent panels with blur. The server provides the image address (/api/themes/art).
 import { el, kit } from "./dom.js";
-import { render } from "./state.js";
 import { findPlugins } from "./plugins.js";
 import { themeOptions, optionValue, setOption, setChosenTheme } from "./ext.js";
 import { tickRow } from "./settingrow.js";
 import { t } from "./i18n.js";
 import { STEPS, savedScale, setTextScale } from "./textscale.js";
-import { kitFaces, probe as probeFaces } from "../clean/faces.js";
+import { GLYPHS, kitFaces, probe as probeFaces } from "../clean/faces.js";
 
 const KEY = "hub.theme";
 export const DEFAULT = "core:clean";
@@ -41,7 +40,9 @@ export const builtIn = (id) => Object.hasOwn(BUILTIN, id || "");
 const MOVED = { "kalimullin:clean:clean.json": "core:clean-light", "kalimullin:clean:clean-dark.json": "core:clean-dark" };
 const MOVED_OPTIONS = ["hub.opt.kalimullin:clean", "hub.opt.core:clean"];   // main.js registers Clean as core:clean
 const CLEAN_ICONS = ["send", "attach", "mic", "search", "settings", "menu", "allow", "deny", "close", "stop", "clock", "info",
-  "board", "browser", "flow", "usage", "chevron", "star", "away", "copy", "reply", "quote"];
+  "board", "browser", "flow", "usage", "chevron", "star", "away",
+  "person", "link", "modules", "plugin", "palette", "sound", "back", "warn", "more", "key",   // Settings (settings.js, setrows.js)
+  "copy", "reply"];
 const darkSystem = matchMedia("(prefers-color-scheme: dark)");
 const REQUIRED = ["background", "foreground", "primary"];
 const KEYS = ["background", "foreground", "card", "muted", "muted-2", "muted-foreground", "accent", "border", "input",
@@ -151,7 +152,7 @@ function applyBuiltIn(id, quiet = false) {
     root.classList.add("th-clean");
     root.classList.toggle("th-clean-dark", dark);
     kit.icons = { ...Object.fromEntries(CLEAN_ICONS.map((n) => [n, `${dir}${n}.svg`])), account: `${dir}settings.svg` };
-    kit.avatars = { ...kitFaces(), "⏰": `${dir}clock.svg`, "🔔": `${dir}bell.svg`, "⛔": `${dir}noentry.svg` };
+    kit.avatars = { ...kitFaces(), ...Object.fromEntries(Object.entries(GLYPHS).map(([e, f]) => [e, dir + f])) };
     // the characters do not load (an older page server, no network): the emoji and letters stay, once
     if (!probed) { probed = true; probeFaces(() => { if (shownBuiltIn === id) applyBuiltIn(id); }); }
   }
@@ -240,7 +241,7 @@ export function themeFromLink() {
   if (!m) return;
   const id = MOVED[decodeURIComponent(m[1])] || decodeURIComponent(m[1]);
   localStorage.setItem("hub.settingsTab", "theme");
-  history.replaceState(null, "", "#/settings");
+  history.replaceState(null, "", "#/settings/theme");   // the section's address: a phone opens it, not the list of sections
   if (builtIn(id)) { choose({ id }); return; }
   fetch("/api/themes").then((r) => r.json()).then((j) => {
     const t = (j.themes || []).find((x) => x.id === id);
@@ -310,7 +311,7 @@ export function themesSection() {
   const list = el("div", "theme-list");
   const more = el("button", "btn quiet small", t("web.themes.find_more"));
   more.type = "button";
-  more.addEventListener("click", () => { localStorage.setItem("hub.settingsTab", "plugins"); findPlugins(t("web.themes.find_query")); render(); });
+  more.addEventListener("click", () => { findPlugins(t("web.themes.find_query")); location.hash = "#/settings/plugins"; });   // the address follows the section
   const intro = el("p", "hint");   // names the folder of this hub's own themes: the answer of /api/themes has it
   intro.hidden = true;
   const showIntro = (folder) => {   // a server that does not name it yet (not restarted after an update): the main hub's

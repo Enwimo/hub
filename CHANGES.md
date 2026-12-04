@@ -5,6 +5,85 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-04
+- The hub's packages are smaller and carry only what their licenses let us hand on, each part with its license texts
+  inside (Python's too, for the libraries built into it). A new environment (number 3) has neither ffmpeg nor git in it.
+  git comes while the hub installs, from its builder's own release: on a Mac dugite-native's build (about 65 MB), on
+  Windows Git for Windows (about 120 MB, 160 MB on Windows on ARM); Linux keeps using the system's git. ffmpeg comes the
+  first time it is needed — when you turn voice on (counted in the size the switch shows) or at the first `hub video` —
+  from its build's author: 55–80 MB on Linux and Windows, 57 MB on an Apple silicon Mac and 68 MB
+  on an Intel one; a machine with ffmpeg in `PATH` or in the settings downloads nothing. Hubs already installed keep
+  their environment; nothing to do
+- With six or more tabs of the hub open in one browser the page no longer hangs: a voice message stuck on
+  "Recognizing…", the feed did not load and a send did not go. A browser keeps at most six connections to one address,
+  and every tab held one for its live updates, so the page's own requests waited for a free one forever. Now a tab in
+  the background lets its connection go after 30 s and takes it back the moment you open it (with a full refresh, as on
+  a reload). One background tab keeps it for the others, so every tab's title and icon still show "(N)" questions
+  waiting for you. Hubs on other ports are not affected: the limit and the tabs' coordination are per address and port.
+  A page opened over plain http from another machine keeps the old behaviour. No restart needed: reload the open tabs
+  — thanks: @Eugenius-S (PR #27)
+- Settings → Plugins: a new order "Newest first" puts the plugins of the connected catalogs in one list by the day each
+  came into its catalog, with "added 29 Oct" on the row (the year shows only when it is not this one). It appears once a
+  catalog names the day (`added`, `YYYY-MM-DD`, an optional field of a catalog entry; entries without it go last); until
+  then the choice is not offered and the order stays "Most popular first". Plugins under review by link take no part in
+  the order, whatever their own manifest says. No restart needed: reload the page — thanks: @ManyLattice (PR #23)
+- Clean, the detailed session list: a row that has helpers but no message preview keeps its name on the first line,
+  next to the time, as a row with a preview does; before, the lone name floated to the middle of the row, below the
+  time. Classic is unchanged. No restart needed: reload the page — thanks: @kalimullin (PR #67)
+- Clean: the session list's scroll bar now sits on the edge of the left panel instead of hanging 12 px inside it; the rows
+  keep the same margin on both sides. Classic and the phone layout are unchanged. No restart needed: reload the page
+  — thanks: @kalimullin (PR #68)
+- Clean: a session that wears the ⏰, 🔔 or ⛔ icon is drawn in the list as a tile with that icon (the same Forma icons the
+  theme uses elsewhere) instead of an empty gray square; so is the Hub row when it wears one. Classic is unchanged. No
+  restart needed: reload the page — thanks: @kalimullin (PR #65)
+- Clean: a chip in the session header (the note about uncommitted work, a refusal's reason, the schedule's jobs) shows its
+  tooltip only when it tells something the chip does not — its text is cut by an ellipsis or the tip is longer than the
+  text; a tip that merely repeats the visible text no longer covers the chip. Classic is unchanged. No restart needed:
+  reload the page — thanks: @kalimullin (PR #69)
+- Clean: the mark over a quoted reply in a sent message is the same arrow as the Reply button (it was a speech cloud, a
+  second sign for the same act). Classic is unchanged. No restart needed: reload the page — thanks: @kalimullin (PR #60)
+- Clean: the wave in the voice recording strip now follows the level of your microphone instead of a fixed picture: bars
+  rise with your voice and sit low in silence, in the composer and in the small recording button of a question card or
+  the search. It listens to the stream the page's recorder already opened (the microphone is not opened a second time),
+  stops when the recording ends, and with "reduce motion" on the bars stand still. Classic is unchanged. No restart
+  needed: reload the page — thanks: @kalimullin (PR #59)
+- Settings are a page per section. While they are open, the side column holds the sections in four groups (Hub,
+  Connections, Extensions, Look) with a search through the settings, and a red number beside a section that waits for you
+  (a plugin that failed or can be updated, an old Claude Code, a hub to restart); "All sessions" and Esc go back to the
+  session you came from. Each section has its own address, `#/settings/<section>`, and a title with a line about it; a
+  phone shows the list of sections first and a section on the next screen. About, Plugins and Secrets are laid out as
+  rows: "Update all" on top of Plugins updates what a catalog or a review found fine (a review to start or a "risky"
+  one stays on its row), a plugin's version, source and rarer actions are behind "…". A plugin's own tab stays, under
+  Extensions; a plugin can put it in another group with its icon (`hub.addSettings({ group, icon })`, Plugin API 1.44,
+  EXTENDING.md). No restart needed: reload the page — thanks: @kalimullin (PR #58)
+- A session on a long task no longer forgets what it has done and your corrections after its context is compacted.
+  Right after the compaction the core gives it its open task back: the brief and the notes written with `hub task note`
+  (your corrections, the versions it made and their paths), the newest notes first when the record is long. A direction
+  session still gets its backlog, as before. Codex sessions get it too — thanks: @Eugenius-S
+  (PR #70)
+- A hub restart no longer cuts turns that began while it waited. On a busy hub the restart waited for running turns,
+  but a session that finished took its next message at once, so the hub was never free and after
+  `restart_wait_minutes` the restart cut turns only minutes old. Now, while a whole-hub restart waits, a free session
+  starts no new turn for up to 10 minutes from the request: the running turns end, the restart goes ahead, and the
+  held messages are typed right after it. Your own messages, the ones the hub passes on from you and urgent ones still
+  go at once; `hub restart --now` and a recording on the page that holds the restart are as before.
+  `"keep_work": false` in hub.json turns off both changes. Takes effect after a restart — thanks: @Eugenius-S (PR #70)
+- A mini-hub with uncommitted changes in its folder costs less to bring up: its note no longer carries the list of
+  changed files, only the command that shows it. The list changed with every write in the folder, and with it the
+  session's system prompt, so each bring-up paid for the whole conversation's prompt cache anew. Now the note stays the
+  same while the folder stays dirty. Nothing to enable; it applies from the next bring-up after the update
+  — thanks: @Eugenius-S (PR #71)
+- Clean: the fold "For the model only" (the rules a session got along with a task, the markers of a hub thread) is now
+  the same button as "Show all" under a long message — a label with a chevron on the right that turns when it is open,
+  a little quieter, with the label starting with a capital letter. Classic is unchanged: it keeps its ▸/▾ mark and the
+  lowercase label. No restart needed: reload the page — thanks: @kalimullin (PR #61)
+
+### For sessions
+- After a context compaction the core puts your open task's record (`hub task show <id> --full`) into the context; keep
+  your steps and the owner's corrections in it with `hub task note <id> "…"`
+- A mini-hub's note about uncommitted changes names the command (`git -C <repo root> status --short`) instead of
+  listing the files: run it yourself to see what to sort out.
+
 ## 2026-12-03
 - The session list now asks once for a GitHub star: after the hub's chat has given its first finished answer, a small
   card "Enjoying Hub? Star on GitHub" appears above ☰ and the limits. The button opens the repository in a new tab and
@@ -128,19 +207,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   package it came from (name and version), its skills with their descriptions, the package's own principles and its
   eval files with the number of cases, so the page can show the base before the agent's own lines. Files outside the
   package are not read (Plugin API 1.44); needs `hub restart` — thanks: @Eugenius-S (PR #55)
-- With six or more tabs of the hub open in one browser the page no longer hangs: a voice message stuck on
-  "Recognizing…", the feed did not load and a send did not go. A browser keeps at most six connections to one address,
-  and every tab held one for its live updates, so the page's own requests waited for a free one forever. Now a tab in
-  the background lets its connection go after 30 s and takes it back the moment you open it (with a full refresh, as on
-  a reload). One background tab keeps it for the others, so every tab's title and icon still show "(N)" questions
-  waiting for you. Hubs on other ports are not affected: the limit and the tabs' coordination are per address and port.
-  A page opened over plain http from another machine keeps the old behaviour. No restart needed: reload the open tabs
-  — thanks: @Eugenius-S (PR #27)
-- Settings → Plugins: a new order "Newest first" puts the plugins of the connected catalogs in one list by the day each
-  came into its catalog, with "added 29 Oct" on the row (the year shows only when it is not this one). It appears once a
-  catalog names the day (`added`, `YYYY-MM-DD`, an optional field of a catalog entry; entries without it go last); until
-  then the choice is not offered and the order stays "Most popular first". Plugins under review by link take no part in
-  the order, whatever their own manifest says. No restart needed: reload the page — thanks: @ManyLattice (PR #23)
+- A session whose last result for you came before the core kept the start of results (`out_head`) no longer sits in the
+  list with an empty second line for good: at start hubd takes that line from the result in the journal or an archive,
+  once. Executors, sessions with their own gist and results that went to another session are not touched; the "new"
+  badge is not set. Needs `hub restart` — thanks: @kalimullin (PR #64)
 
 ### For sessions
 - A recording on disk into text: `hub voice transcribe <file>`; add `--remove` when the file is not needed after it.
