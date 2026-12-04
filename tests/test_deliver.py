@@ -958,7 +958,16 @@ class Upload(Stand):
         code, _, err = self.up("desktop", sheet, "--notes", os.path.join(self.dir, "no-such-notes.json"), "--stand")
         self.assertEqual(code, 2)
         self.assertNotIn("Traceback", err)
+        # notes of another form: refused before any file goes (the server would refuse releases.json only after them)
+        notes = os.path.join(self.dir, "notes.json")
+        for bad in (["fixes"], "fixes", {"en": 5}, {"en": "x" * 4001}):
+            with open(notes, "w") as f:
+                json.dump(bad, f)
+            self.assertEqual(self.up("desktop", sheet, "--notes", notes, "--stand", "--send")[0], 2, bad)
+        self.assertEqual(self.call("GET", f"/i/{READ}/Hub-mac-arm64.dmg")[0], 404)
         self.assertIsNone(self.releases())
+        code, _, err = self.up("min", "team", "--version", "1.9.0", "--reason", os.path.join(self.dir, "no-reason.json"))
+        self.assertEqual(code, 2)
 
     def test_an_ad_hoc_build_never_goes_to_a_server_people_download_from(self):
         send = sys.modules["deliver_send"]
@@ -1089,8 +1098,11 @@ class Desktop(Install):
                     {**ok, "builds": {}}, {**ok, "builds": {"linux-x64": builds["mac-arm64"]}},
                     {**ok, "builds": {"mac-arm64": {"zip": builds["mac-arm64"]["zip"]}}},
                     {**ok, "builds": other}, {**ok, "desktop_min": "soon"}, {**ok, "notes": "text"},
-                    {**ok, "extra": 1}, {**ok, "sign": "self"}, "1.0.0"):
+                    {**ok, "extra": 1}, {**ok, "sign": "self"}, "1.0.0",
+                    # numbers only, as the app compares them: a floor or a "broken below" it would never take
+                    {**ok, "desktop_min": "1.0.0-rc.1"}, {**ok, "desktop_ok": "1.0.1-fix"}):
             self.assertEqual(self.put_desktop(bad)[0], 400, bad)
+        self.assertEqual(self.put_file("desktop", "Hub-1.0.0-beta.1-mac-arm64.dmg", b"x")[0], 404)
         # a file of another kind cannot pass for the app's, nor the app's name for another release's file
         self.assertEqual(self.put_file("desktop", "Hub-1.0.0-mac-arm64.tar.gz", b"x")[0], 404)
         self.assertEqual(self.put_file("desktop", "Hub-1.0.0-mac-arm64.exe", b"x")[0], 404)

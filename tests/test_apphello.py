@@ -307,9 +307,13 @@ class AppRelease(Folder):
         self.assertEqual(desktop.release(self.state), {})
         self.assertFalse(os.path.exists(os.path.join(self.state, desktop.RELEASE)))
         # the record is only shown (the hello, "About the hub"): a disk that cannot take it never stops the hub's update
+        # — and the old record does not pass for the server's current one (a raised desktop_ok would go unseen)
+        up._desktop({"desktop": {"version": "1.3.1", "desktop_ok": "1.1.0"}})
         with mock.patch("core.catalog.write_private", side_effect=OSError(28, "No space left on device")):
-            up._desktop({"desktop": {"version": "1.4.0"}})
-        with mock.patch("os.unlink", side_effect=PermissionError(13, "read-only")):
+            up._desktop({"desktop": {"version": "1.4.0", "desktop_ok": "1.3.1"}})
+        self.assertEqual(desktop.release(self.state), {})
+        up._desktop({"desktop": {"version": "1.3.1"}})
+        with mock.patch("modules.update.layer.os.unlink", side_effect=PermissionError(13, "read-only")):
             up._desktop({})
 
 

@@ -348,6 +348,22 @@ def stand_only(server, doc):
                       "build never goes there")
 
 
+def desktop_notes(path):
+    """--notes of `desktop`: {language: text} in the server's form (deliver/server.py: a language up to 16 characters,
+    a text up to 4000), {} without the file; anything else — Stop(2)."""
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            notes = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Stop(2, f"{path}: JSON {{language: text}} ({e})") from None
+    if not isinstance(notes, dict) or not all(isinstance(k, str) and 0 < len(k) <= 16 and isinstance(v, str)
+                                              and len(v) <= 4000 for k, v in notes.items()):
+        raise Stop(2, f"{path}: JSON {{language: text}}, a language up to 16 characters, a text up to 4000")
+    return notes
+
+
 def desktop(c, a):
     """The desktop app of one release (the sheet tools/package/desktop.py wrote, its files beside it): the zip and the
     .dmg of each platform go to /v1/desktop/, then releases.json "desktop" names them (its desktop_min and desktop_ok
@@ -393,13 +409,7 @@ def desktop(c, a):
             if got[1:] != (entry.get("size"), entry.get("sha256")):
                 raise Stop(2, f"{name}: not the file the sheet names (size or sha256 differ)")
             files.append((platform, ext, path, *got))
-    notes = {}
-    if a.notes:
-        try:
-            with open(a.notes, encoding="utf-8") as f:
-                notes = json.load(f)
-        except (OSError, ValueError) as e:
-            raise Stop(2, f"{a.notes}: JSON {{language: text}} ({e})") from None
+    notes = desktop_notes(a.notes)   # before any file goes: the server would refuse releases.json only after them
     print(f"desktop {version} ({sheet['sign']}): {', '.join(sorted(sheet['builds']))}")
     todo = False
     for platform, ext, path, name, size, digest in files:
@@ -427,11 +437,11 @@ def desktop(c, a):
 def minimum(c, a):
     entry = {"version": a.version}
     if a.reason:
-        with open(a.reason, encoding="utf-8") as f:
-            try:
+        try:
+            with open(a.reason, encoding="utf-8") as f:
                 entry["reason"] = json.load(f)
-            except ValueError:
-                raise Stop(2, f"{a.reason}: JSON {{language: text}}") from None
+        except (OSError, ValueError) as e:
+            raise Stop(2, f"{a.reason}: JSON {{language: text}} ({e})") from None
     if a.since:
         entry["since"] = a.since
     if a.stops:

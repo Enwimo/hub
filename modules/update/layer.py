@@ -415,11 +415,14 @@ class LayerUpdater(base.Updater):
         keep = {k: desk[k] for k in ("version", "desktop_min", "desktop_ok")
                 if isinstance(desk, dict) and isinstance(desk.get(k), str) and desktop.VERSION.fullmatch(desk[k])}
         path = os.path.join(self.state_dir, desktop.RELEASE)
-        with contextlib.suppress(OSError):
-            if keep.get("version"):
+        if keep.get("version"):
+            try:
                 catalog.write_private(path, keep)
-            else:
-                os.unlink(path)
+                return
+            except OSError:   # the old record would pass for the server's current one: it goes too
+                pass
+        with contextlib.suppress(OSError):
+            os.unlink(path)
 
     # --- one pass
 
