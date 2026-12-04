@@ -214,6 +214,7 @@ export class AppUi {
     ipcMain.handle("app:setup:get", (e) => (this.setupOk(e) ? this.setup?.view() ?? null : refuse("setup:get")));
     ipcMain.handle("app:setup:retry", (e) => (this.setupOk(e) ? this.setup?.retry() : refuse("setup:retry")));
     ipcMain.handle("app:setup:log", (e) => (this.setupOk(e) ? this.setup?.showLog() : refuse("setup:log")));
+    ipcMain.handle("app:setup:open", (e) => (this.setupOk(e) ? this.setup?.openHub() : refuse("setup:open")));
     ipcMain.handle("app:setup:fit", (e, height) => {
       if (!this.setupOk(e)) return refuse("setup:fit");
       if (Number.isFinite(height)) this.setupWin.setContentSize(SETUP_WIDTH, Math.round(Math.max(300, Math.min(height, 720))));

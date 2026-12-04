@@ -27,6 +27,9 @@ const PARALLEL = Object.freeze(["git", "claude", "chrome"]);
 // at the environment's speed, while that is the only speed there is
 const AFTER_ENV_S = 60;
 const AFTER_ENV_BYTES = 580e6;
+// setup.py's exit: the hub installed and up, git, Claude Code or Chrome did not come (the words say why; the hub tries
+// again by itself) — "Open the hub" beside "Try again"
+export const FETCH_FAILED = 6;
 const STDERR_TAIL = 4000;
 const ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
@@ -149,6 +152,7 @@ export class Course {
     this.said = "";
     this.error = null;      // {words, log, offline}
     this.status = "running";   // running, done, failed
+    this.installed = false;    // failed with the hub installed and up: only its first downloads did not come
   }
 
   // the bytes a second of the downloads under way now, together
@@ -196,6 +200,7 @@ export class Course {
       return;
     }
     this.status = "failed";
+    this.installed = code === FETCH_FAILED;
     if (!this.error) {
       const last = String(stderr).trim().split("\n").filter(Boolean).at(-1) || "";
       this.error = { words: last.replace(/^Hub by Icons8 install: /, "") || this.said || "", log: "" };
@@ -228,6 +233,7 @@ export class Course {
       speed: Math.round(this.speed),
       left: this.left(),
       error: this.error,
+      installed: this.installed,
     };
   }
 }
@@ -276,6 +282,7 @@ export function render(view, tr, mode = "install") {
       : view.status === "done" ? tr("app.setup.finished") : tr(TITLE[mode]),
     sub: failed ? "" : idle ? tr("app.setup.sub_none") : tr(SUB[mode]),
     action: failed ? tr("app.setup.retry") : idle ? tr("app.setup.install") : "",
+    open: failed && view.installed ? tr("app.setup.open_hub") : "",
     steps,
     share: share(view),
     left,

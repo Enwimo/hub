@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld("hubApp", {
   get: () => ipcRenderer.invoke("app:setup:get"),
   retry: () => ipcRenderer.invoke("app:setup:retry"),
   showLog: () => ipcRenderer.invoke("app:setup:log"),
+  // the hub is installed, only its first downloads did not come: its window all the same
+  openHub: () => ipcRenderer.invoke("app:setup:open"),
   // the page's height, so the window fits what it says (a failure adds its words and buttons)
   fit: (height) => ipcRenderer.invoke("app:setup:fit", Number(height)),
   // the words of the screen each time they change

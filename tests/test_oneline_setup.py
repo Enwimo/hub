@@ -1152,9 +1152,12 @@ class FakeSetup:
     def item_chrome(self, cfg):
         return {"id": "chrome", **self._next("chrome")}
 
+    refuse = ()   # steps the hub's code refuses to start (Setup.run's 400)
+
     def run(self, step, lang=None, arg=None):
         self.runs.append(step)
-        return 202, {"ok": True}
+        self.env = {k: os.environ.get(k) for k in ("HUB_STATE_DIR", "HUB_CONFIG_DIR")}   # the folders it was asked for
+        return (400, {"error": "step"}) if step in self.refuse else (202, {"ok": True})
 
 
 class Fetch(Base):
@@ -1283,6 +1286,28 @@ class Fetch(Base):
         code, lines = self.run_with(fake)
         self.assertEqual(code, 6, self.out)
         self.assertEqual(fake.runs, ["claude"])
+        self.assertEqual(fake.env["HUB_STATE_DIR"], self.state)   # the probes asked this hub's folder
+
+    def test_a_step_the_hub_s_code_refuses_is_said_at_once(self):
+        fake = FakeSetup(claude=[{"state": "ok", "own": True}], chrome=[{"state": "ok"}],
+                         git=[{"state": "todo", "available": True, "job": None}])
+        fake.refuse = ("git",)
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        fail = [x for x in lines if "fail" in x][0]["fail"]
+        self.assertIn("git: step", fail)                    # its refusal, not "the download did not begin"
+        self.assertNotIn("setup.log", fail)
+
+    def test_downloads_still_under_way_after_the_wait_are_never_said_done(self):
+        fake = FakeSetup(claude=[{"state": "running", "job": self.job("running", progress=[1, 9])}],
+                         chrome=[{"state": "ok"}])
+        with mock.patch.object(self.setup, "FETCH_LIFE", 30):
+            code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        self.assertNotIn({"step": "claude", "ok": True}, lines)
+        fail = [x for x in lines if "fail" in x][0]
+        self.assertEqual(fail["fail"], i18n.tr("en", "cli.oneline.fetch_slow", what="Claude Code"))
+        self.assertIs(fail["offline"], False)
 
     def test_the_line_and_a_hub_from_git_follow_nothing(self):
         fake = FakeSetup(claude=[{"state": "todo", "job": None}], chrome=[{"state": "todo", "available": True}])

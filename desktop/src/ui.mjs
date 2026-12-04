@@ -75,7 +75,8 @@ export function findPage(tr, lang = "en") {
 }
 
 // the install of a hub (spec of the Mac app §6): its steps and bar, no question. The words come from the main process
-// (install.render); the page only puts them in place. "Try again" and "Show the log" are there once it stopped
+// (install.render); the page only puts them in place. "Try again" and "Show the log" are there once it stopped, "Open
+// the hub" too when the hub is installed and only its first downloads did not come
 export function setupPage(tr, lang = "en") {
   return `${head(tr("app.setup.title_install"), lang, "setup.css")}<body>
 <main aria-busy="true">
@@ -85,6 +86,7 @@ export function setupPage(tr, lang = "en") {
 <div class="foot"><span id="left"></span><span id="speed"></span></div>
 <div id="error" role="alert" hidden><p id="words"></p>
 <div class="acts"><button type="button" id="retry" class="primary">${esc(tr("app.setup.retry"))}</button>
+<button type="button" id="open" hidden>${esc(tr("app.setup.open_hub"))}</button>
 <button type="button" id="log">${esc(tr("app.setup.show_log"))}</button></div></div>
 <p id="note" class="note"></p>
 </main>

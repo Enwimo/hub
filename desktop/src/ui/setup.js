@@ -39,6 +39,8 @@ function show(v) {
   $("words").textContent = v.error;
   $("words").hidden = !v.error;
   $("retry").textContent = v.action;
+  $("open").hidden = !v.open;   // the hub is installed, only its first downloads did not come: it opens all the same
+  $("open").textContent = v.open || "";
   $("log").hidden = !v.log;
   $("note").textContent = v.note;
   $("note").hidden = failed;
@@ -47,6 +49,7 @@ function show(v) {
 }
 
 $("retry").addEventListener("click", () => hubApp.retry());
+$("open").addEventListener("click", () => hubApp.openHub());
 $("log").addEventListener("click", () => hubApp.showLog());
 hubApp.onState(show);
 hubApp.get().then(show);

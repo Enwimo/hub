@@ -211,8 +211,10 @@ test("no network for the downloads: the hub is installed, the words say so, Try 
     title: document.getElementById("title").textContent, words: document.getElementById("words").textContent,
     steps: [...document.querySelectorAll("li")].map((li) => [li.dataset.step, li.className]),
     action: document.getElementById("retry").textContent,
+    open: document.getElementById("open").hidden ? null : document.getElementById("open").textContent,
   }));
   assert.equal(seen.title, "No network");
+  assert.equal(seen.open, "Open the hub");   // the hub is installed: it opens all the same
   assert.equal(seen.words, "Claude Code, Chrome did not download: there is no network.");
   assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["code", "done"], ["service", "done"], ["start", "done"],
     ["git", "done"], ["claude", "fail"], ["chrome", "fail"]]);
@@ -222,6 +224,21 @@ test("no network for the downloads: the hub is installed, the words say so, Try 
   const page = await windowAt(hub.webUrl);
   await page.waitForSelector("#h");
   assert.equal(runs(hub).length, 2);
+});
+
+test("no network for the downloads: Open the hub takes its window without installing again", { skip: needsStand() }, async () => {
+  hub = await mainHub();
+  await hub.start(hub.ports, { bare: true });
+  const once = path.join(hub.home, "offline-once");
+  fs.writeFileSync(once, "");
+  app = await launch(hub, { ...ports(hub), STUB_OFFLINE_ONCE: once });
+  const screen = await windowAt("hubapp://setup/");
+  await screen.waitForSelector("#open:not([hidden])", { timeout: 30000 });
+  await screen.click("#open");
+  const page = await windowAt(hub.webUrl);
+  await page.waitForSelector("#h");
+  assert.ok(await until(async () => !app.windows().some((w) => w.url().startsWith("hubapp://setup"))), "the install screen stays");
+  assert.equal(runs(hub).length, 1);   // the hub's page goes on with the downloads; nothing ran again
 });
 
 test("a check build made for its own instance installs that instance on the same screen, never a main hub", { skip: checkoutOnly("HUB_DESKTOP_ONLY") || needsStand() }, async () => {
@@ -255,6 +272,7 @@ test("the install stops: its words, its log, and Try again runs it once more", {
     action: document.getElementById("retry").textContent,
   }));
   assert.deepEqual(seen, { title: "The install stopped", words: "the stand's setup said no", log: true, failed: "code", action: "Try again" });
+  assert.equal(await screen.isHidden("#open"), true);   // no hub to open: the install itself stopped
   await shot(screen, "setup-failed");
   await screen.click("#retry");
   const page = await windowAt(hub.webUrl);

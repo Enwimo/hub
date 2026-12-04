@@ -229,7 +229,7 @@ class Install:
         seed = self.environ.get("HUB_INSTALL_SEED") or ""
         return seed if os.path.isabs(seed) else None
 
-    def fetch_programs(self, tick=FETCH_TICK, life=FETCH_LIFE):
+    def fetch_programs(self, tick=None, life=None):
         """The desktop app's screen (install.sh --from-app): the steps `git`, `claude` and `chrome` — git where the
         system has none, Claude Code and Chrome for the agents, which an app hub downloads from their makers at its
         first start (modules/setup/auto.py, each step in its own job.py: the app carries none of them) — followed to
@@ -243,9 +243,25 @@ class Install:
             from modules.setup import auto, setup as hub_setup
         except ImportError:
             return OK
-        s = hub_setup.Setup(self.state, lambda: catalog.config_or_last(self.state), repo=os.path.realpath(self.code()))
-        if not s.app:
-            return OK
+        # the probes ask this hub's folders, never the main hub's (an instance's Chrome is its own: runtime.chrome falls
+        # back on HUB_STATE_DIR); what this process had is put back after
+        own = {"HUB_STATE_DIR": self.state, **self.own_config()}
+        held = {k: os.environ.get(k) for k in own}
+        os.environ.update(own)
+        try:
+            s = hub_setup.Setup(self.state, lambda: catalog.config_or_last(self.state),
+                                repo=os.path.realpath(self.code()))
+            return self._fetch(s, auto, FETCH_TICK if tick is None else tick, FETCH_LIFE if life is None else life) \
+                if s.app else OK
+        finally:
+            for k, v in held.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def _fetch(self, s, auto, tick, life):
+        """fetch_programs of an app hub's Setup `s`."""
         cfg = s.cfg()
         steps = tuple(n for n in FETCHED if not (n == "claude" and cfg.get("host") == "codex")   # Codex: no Claude Code
                       and (n != "git" or hasattr(s, "item_git")))
@@ -269,7 +285,9 @@ class Install:
                 return "run", j
             if name not in started:   # not there, not under way (never begun, or failed before this run): begin it
                 started.add(name)
-                s.run(name, lang)
+                code, body = s.run(name, lang)
+                if code not in (200, 202):   # the hub's code refuses the step: said now, not after a minute's wait
+                    return "failed", {"why": "start", "text": f"{name}: {(body or {}).get('error') or code}"}
                 return "wait", j
             # the end of the job this run saw under way, or of one begun after it (not a failure from before it)
             if j.get("state") in ("failed", "done") and (name in watched or (j.get("started") or 0) >= began - 1):
@@ -298,17 +316,25 @@ class Install:
                     failed[name] = {"why": "start", "text": t("cli.oneline.fetch_not_begun",
                                                               log=os.path.join(self.state, "logs", "setup.log"))}
                     left.remove(name)
-            if left and self.clock() - t0 > life:   # still under way: the hub goes on with it by itself
+            if left and self.clock() - t0 > life:   # still under way: never "done" on the screen — the hub goes on
                 self.log(f"fetch: {', '.join(left)} still under way after {life} s — left to the hub")
-                return OK
+                for name in left:
+                    failed[name] = {"why": "slow"}
+                left = []
             if left:
                 self.sleep(tick)
         if not failed:
             return OK
-        names = ", ".join({"git": "git", "claude": "Claude Code", "chrome": "Chrome"}[n] for n in steps if n in failed)
+        label = {"git": "git", "claude": "Claude Code", "chrome": "Chrome"}
+        names = ", ".join(label[n] for n in steps if n in failed)
         offline = all(j.get("why") in auto.NETWORK for j in failed.values())
         why = "; ".join(str(j.get("text") or j.get("why") or "")[:300] for j in failed.values() if j.get("text") or j.get("why"))
-        words = t("cli.oneline.fetch_offline", what=names) if offline else t("cli.oneline.fetch_failed", what=names, why=why)
+        if all(j.get("why") == "slow" for j in failed.values()):
+            words = t("cli.oneline.fetch_slow", what=names)
+        elif offline:
+            words = t("cli.oneline.fetch_offline", what=names)
+        else:
+            words = t("cli.oneline.fetch_failed", what=names, why=why)
         self.log(f"fetch: {names} did not come: {why}")
         self.progress(fail=words, log=self.environ.get("HUB_INSTALL_LOG") or "", offline=offline)
         return FETCH_FAILED

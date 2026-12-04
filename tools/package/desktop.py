@@ -423,15 +423,20 @@ def not_ours(names):
     (the owner's decision: Claude Code, Chrome for Testing, ffmpeg and git are never in the app — the hub takes the
     system's git or downloads each from its maker at the first start or at the first need). By the name of a file or
     folder, not its
-    bytes: the hub's own wrapper hosts/nested/claude is a script of the code, not Claude Code; the texts of licenses/
-    are no program. One problem for a folder, not for each file in it."""
+    bytes: the hub's own wrapper code-seed/hosts/nested/claude is a script of the code, not Claude Code; the folder of
+    the environment's top licenses/ named after a program holds its texts (a program inside it is still named). One
+    problem for a folder, not for each file in it."""
     bad, seen = [], set()
     for name in sorted(names):
         parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
-        if not parts or "licenses" in parts or "/".join(parts[-3:]) == "hosts/nested/claude":
+        if not parts or "/".join(parts[-4:]) == "code-seed/hosts/nested/claude":
             continue
         low = [p.lower() for p in parts]
+        # the environment's own licenses/ (at its top): a folder there named after a program holds its texts
+        texts = low.index("licenses") + 1 if "licenses" in low[:2] else None
         for i, p in enumerate(low):   # the outermost folder or file that is one of them
+            if i == texts:
+                continue
             what = next((w for w, folder, words, starts in NOT_OURS if p in words or p.startswith(starts)
                          or (i and low[i - 1] == "runtime" and p == folder)), None)
             if what:

@@ -633,6 +633,12 @@ class Setup {
     if (!this.running && (this.course.status === "failed" || this.course.status === "idle")) this.start(this.mode, this.state);
   }
 
+  // the hub is installed and up, only its first downloads did not come (setup.py's code 6): its window all the same —
+  // its page's own setup bar goes on with them
+  openHub() {
+    if (!this.running && this.course.status === "failed" && this.course.installed) this.done();
+  }
+
   showLog() {
     const file = this.course.error?.log;
     if (file && fs.existsSync(file)) shell.showItemInFolder(file);

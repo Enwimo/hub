@@ -158,8 +158,12 @@ test("the hub's first downloads: git, Claude Code and Chrome side by side, each 
   v = c.view();
   assert.deepEqual(v.steps.map((s) => s.state), ["done", "done", "done", "done", "done", "done", "fail", "done"]);
   words = install.render(v, tr);
-  assert.deepEqual([words.title, words.error, words.action], ["<app.setup.offline>",
-    "Claude Code did not download: there is no network.", "<app.setup.retry>"]);
+  assert.deepEqual([words.title, words.error, words.action, words.open], ["<app.setup.offline>",
+    "Claude Code did not download: there is no network.", "<app.setup.retry>", "<app.setup.open_hub>"]);
+  assert.equal(install.render(new install.Course().view(), tr).open, "");   // running: nothing to open
+  const stopped = new install.Course();   // the install itself stopped: no hub to open
+  stopped.end(1, "");
+  assert.equal(install.render(stopped.view(), tr).open, "");
   assert.equal(install.parseLine('{"fail":"x","log":"","offline":true}').offline, true);
   assert.equal(install.parseLine('{"fail":"x","log":"","offline":"yes"}').offline, undefined);
   // both under way when the words came: both failed; another reason — the usual title
