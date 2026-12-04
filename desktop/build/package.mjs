@@ -64,6 +64,18 @@ function tidy(dir) {
   if (fs.readdirSync(nm).length === 0) fs.rmdirSync(nm);
 }
 
+// Electron's license (MIT) and the notices of Chromium and what it carries (libffmpeg among them) must go with every
+// copy: @electron/packager leaves them beside Hub.app, where the .dmg and the update's zip never take them. Into
+// Contents/Resources, named as electron-builder names them there (tools/package/desktop.py LICENSES checks them)
+export const LICENSES = Object.freeze({ LICENSE: "LICENSE.electron.txt", "LICENSES.chromium.html": "LICENSES.chromium.html" });
+export function carryLicenses(made, app) {
+  for (const [from, to] of Object.entries(LICENSES)) {
+    const src = path.join(made, from);
+    if (!fs.existsSync(src)) throw new Error(`packager left no ${from} beside the app: Electron's license must go inside`);
+    fs.copyFileSync(src, path.join(app, "Contents", "Resources", to));
+  }
+}
+
 export async function build(job) {
   for (const k of ["dir", "out", "arch", "version", "build", "bundleId", "flavor", "mode", "sign", "zipDir", "microphone"]) {
     if (job[k] === undefined || job[k] === null || job[k] === "") throw new Error(`job: no ${k}`);
@@ -102,6 +114,7 @@ export async function build(job) {
   });
   const app = (job.platform || "darwin") === "darwin" ? path.join(made, `${NAME}.app`) : made;
   if (!fs.existsSync(binary(app))) throw new Error(`packager made no ${binary(app)}`);
+  if (app !== made) carryLicenses(made, app);
   const got = await flip(app, job.flavor, job.mode, job.sign);
   return { app, fuses: got, electron: electron.version };
 }

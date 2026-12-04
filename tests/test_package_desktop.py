@@ -70,6 +70,8 @@ def fake_app(root, version="1.0.0", flavor="team"):
                  "src": {"files": {"ui": {"files": {"logo.svg": {"size": 0, "offset": "2"}}}}}})
     put(os.path.join(c, "Resources", "app.asar"), data + b"{}")
     put(os.path.join(c, "Resources", "install", "install.sh"), b"#!/bin/bash\nHUB_INSTALL_SERVER='https://x'\n")
+    for name in m.LICENSES:
+        put(os.path.join(c, "Resources", name), b"Copyright (c) Electron contributors\n" * 10)
     fw = os.path.join(c, "Frameworks", "Electron Framework.framework")
     put(os.path.join(fw, "Versions", "A", "Electron Framework"), THIN)
     put(os.path.join(fw, "Versions", "A", "Libraries", "libffmpeg.dylib"), THIN)
@@ -138,6 +140,19 @@ class Pieces(unittest.TestCase):
         bad = self.m.check_bundle(app, PLAN, "team", "1.0.0")
         self.assertTrue(any("ElectronAsarIntegrity" in b for b in bad), bad)
         self.assertTrue(any("default_app.asar" in b for b in bad), bad)
+
+    def test_electrons_licenses_go_inside_the_app(self):
+        app = fake_app(self.root)
+        res = os.path.join(app, "Contents", "Resources")
+        self.assertEqual(self.m.check_bundle(app, PLAN, "team", "1.0.0"), [])
+        # as @electron/packager leaves them: beside Hub.app, where neither the .dmg nor the update's zip takes them
+        for name in self.m.LICENSES:
+            os.replace(os.path.join(res, name), os.path.join(self.root, name))
+        bad = self.m.check_bundle(app, PLAN, "team", "1.0.0")
+        self.assertEqual(sorted(b.split(":")[0] for b in bad),
+                         ["no Contents/Resources/LICENSE.electron.txt", "no Contents/Resources/LICENSES.chromium.html"])
+        put(os.path.join(res, "LICENSE.electron.txt"), b"")                    # an empty file is no license either
+        self.assertEqual(len(self.m.check_bundle(app, PLAN, "team", "1.0.0")), 2)
 
     def test_the_app_carries_its_install_script_and_the_screens_core_files(self):
         app = fake_app(self.root)
@@ -236,9 +251,10 @@ class Pieces(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
 
-def factory_out(root, tag="v1.13.0", archs=("arm64", "x64")):
+def factory_out(root, tag="v1.13.0", archs=("arm64", "x64"), extra=()):
     """A factory's output folder as tools/package/factory.py leaves it: release.json, each platform's environment (a
-    tar.gz whose code-seed names the release's CLAUDE_TESTED 2.1.300 and its Chrome pin) and its sheet."""
+    tar.gz with its code-seed — the hub's own claude wrapper among it — its programs and the texts of licenses) and its
+    sheet. extra: more paths inside each environment (an ffmpeg of an older release)."""
     import hashlib
     import tarfile
     out = os.path.join(root, "factory")
@@ -249,9 +265,10 @@ def factory_out(root, tag="v1.13.0", archs=("arm64", "x64")):
         plat = f"mac-{arch}"
         name = f"agents-hub-{tag}-{plat}.tar.gz"
         top = os.path.join(root, f"env-{plat}", f"agents-hub-{tag}-{plat}")
-        put(os.path.join(top, "code-seed", "core", "version.py"), b'CLAUDE_TESTED = "2.1.300"\n')
-        put(os.path.join(top, "code-seed", "tools", "package", "versions.json"),
-            json.dumps({"chrome": {"version": "154.0.1 (Chrome for Testing)", "files": {}}}).encode())
+        for rel in ("code-seed/core/version.py", "code-seed/hosts/nested/claude", "code-seed/modules/setup/chrome.py",
+                    "runtime/python/bin/python3", "runtime/git/bin/git",
+                    "runtime/mcp/node_modules/chrome-devtools-mcp/package.json", "licenses/ffmpeg/LICENSE.md", *extra):
+            put(os.path.join(top, *rel.split("/")), b"x")
         with tarfile.open(os.path.join(out, name), "w:gz") as tar:
             tar.add(top, arcname=os.path.basename(top))
         with open(os.path.join(out, name), "rb") as f:
@@ -263,39 +280,22 @@ def factory_out(root, tag="v1.13.0", archs=("arm64", "x64")):
 
 
 class Seed(unittest.TestCase):
-    """The first install's seed (Resources/seed): the release's environment checked by its sheet, Claude Code from the
-    signed manifest, Chrome by its pin, seed.json naming each; never signed by the build."""
+    """The first install's seed (Resources/seed): the release's environment checked by its sheet and seed.json naming
+    it — nothing else: Claude Code, Chrome for Testing and ffmpeg are never in the app (the owner's decision: their
+    licenses give no right to hand them out); the hub downloads each from its maker. Never signed by the build."""
 
     def setUp(self):
         self.m = load()
         self.root = tempfile.mkdtemp(prefix="desktop-seed-")
         self.addCleanup(platforms.current.rmtree, self.root)
         self.src = factory_out(self.root)
-        claude = put(os.path.join(self.root, "cache", "claude-bin"), THIN + b"claude")
-        chrome = put(os.path.join(self.root, "cache", "chrome-mac-arm64.zip"), b"chrome zip")
-        sha = self.m.fetch.sha256
-        self.asked = []      # which Claude Code and which Chrome the seed asked for: the release's own
-        for name, value in (
-                ("seed_claude", lambda arch, cache, ver: self.asked.append(ver) or (claude, b'{}', b"sig", b"key", {
-                    "version": ver, "platform": f"darwin-{arch}", "name": "claude",
-                    "size": os.path.getsize(claude), "sha256": sha(claude)})),
-                ("seed_chrome", lambda arch, cache, item: self.asked.append(item["version"]) or (chrome, {
-                    "version": "154.0.1", "name": "chrome-mac-arm64.zip", "size": os.path.getsize(chrome),
-                    "sha256": sha(chrome)}))):
-            p = mock.patch.object(self.m, name, value)
-            p.start()
-            self.addCleanup(p.stop)
 
-    def test_the_seed_holds_the_releases_parts_each_named_by_its_sum(self):
-        folder, doc = self.m.make_seed(os.path.join(self.root, "work"), self.src, "v1.13.0", "team", "arm64",
-                                       os.path.join(self.root, "cache"))
+    def test_the_seed_holds_the_releases_environment_only_named_by_its_sum(self):
+        folder, doc = self.m.make_seed(os.path.join(self.root, "work"), self.src, "v1.13.0", "team", "arm64")
         self.assertEqual((doc["release"], doc["platform"], doc["environment"]["runtime"]), ("v1.13.0", "mac-arm64", 2))
-        # the release's pins (its code-seed), not the checkout's: Claude Code 2.1.300, Chrome 154
-        self.assertEqual(self.asked, ["2.1.300", "154.0.1 (Chrome for Testing)"])
-        self.assertEqual(sorted(os.listdir(folder)), ["agents-hub-v1.13.0-mac-arm64.tar.gz", "chrome-mac-arm64.zip",
-                                                      "claude", "environment.json", "install.json", "seed.json"])
-        self.assertEqual(sorted(os.listdir(os.path.join(folder, "claude"))),
-                         ["claude", "key.asc", "manifest.json", "manifest.json.sig"])
+        self.assertEqual(sorted(doc), ["environment", "flavor", "platform", "release", "v"])
+        self.assertEqual(sorted(os.listdir(folder)), ["agents-hub-v1.13.0-mac-arm64.tar.gz", "environment.json",
+                                                      "install.json", "seed.json"])
         with open(os.path.join(folder, "install.json")) as f:     # the install script's entry: flat, the environment's
             flat = json.load(f)
         self.assertEqual(flat, {"platform": "mac-arm64", "flavor": "team", "name": "agents-hub-v1.13.0-mac-arm64.tar.gz",
@@ -312,13 +312,58 @@ class Seed(unittest.TestCase):
         with open(os.path.join(folder, "seed.json")) as f:
             whole = f.read()
         with open(os.path.join(folder, "seed.json"), "w") as f:   # a part that is no object: named, not a traceback
-            json.dump({**doc, "claude": None}, f)
+            json.dump({**doc, "environment": None}, f)
         self.assertTrue(self.m.check_seed(res))
         with open(os.path.join(folder, "seed.json"), "w") as f:
             f.write(whole)
-        with open(os.path.join(folder, "chrome-mac-arm64.zip"), "ab") as f:     # a part changed after the build
+        with open(os.path.join(folder, "agents-hub-v1.13.0-mac-arm64.tar.gz"), "ab") as f:   # changed after the build
             f.write(b"x")
         self.assertEqual(len(self.m.check_seed(res)), 1)
+
+    def test_claude_code_chrome_or_ffmpeg_in_the_seed_is_refused(self):
+        """The seed a build of an earlier day made (Claude Code with its manifest, Chrome's zip) and an environment of
+        a release that still carried ffmpeg: each named — red on the code that put them there."""
+        folder, doc = self.m.make_seed(os.path.join(self.root, "work"), self.src, "v1.13.0", "team", "arm64")
+        res = os.path.dirname(folder)
+        put(os.path.join(folder, "claude", "claude"), THIN)
+        put(os.path.join(folder, "claude", "manifest.json"), b"{}")
+        put(os.path.join(folder, "chrome-mac-arm64.zip"), b"zip")
+        with open(os.path.join(folder, "seed.json"), "w") as f:
+            json.dump({**doc, "claude": {"path": "claude/claude"}, "chrome": {"name": "chrome-mac-arm64.zip"}}, f)
+        bad = self.m.check_seed(res)
+        self.assertEqual(len(bad), 3, bad)
+        self.assertIn("names ['claude', 'chrome']", bad[0])
+        self.assertTrue(bad[1].startswith("Resources/seed/chrome-mac-arm64.zip: not the seed's") and "Chrome" in bad[1])
+        self.assertTrue(bad[2].startswith("Resources/seed/claude: not the seed's") and "Claude Code" in bad[2])
+        # anything else beside the environment is not the seed's either
+        platforms.current.rmtree(os.path.join(folder, "claude"))
+        os.unlink(os.path.join(folder, "chrome-mac-arm64.zip"))
+        with open(os.path.join(folder, "seed.json"), "w") as f:
+            json.dump(doc, f)
+        put(os.path.join(folder, "notes.txt"), b"x")
+        self.assertEqual(self.m.check_seed(res), ["Resources/seed/notes.txt: not the seed's — it holds the environment only"])
+        # an environment with ffmpeg in it: refused when the seed is made, and named by the check of a made one
+        older = factory_out(os.path.join(self.root, "older"), extra=("runtime/ffmpeg/bin/ffmpeg", "runtime/ffmpeg/bin/ffprobe"))
+        with self.assertRaises(self.m.Refused) as e:
+            self.m.make_seed(os.path.join(self.root, "work2"), older, "v1.13.0", "team", "arm64")
+        self.assertIn("runtime/ffmpeg: ffmpeg", str(e.exception))
+        self.assertNotIn("bin/ffmpeg", str(e.exception))      # one line for the folder, not one for each of its files
+
+    def test_what_the_app_never_carries_by_name(self):
+        flagged = lambda *names: [b.split(":")[0] for b in self.m.not_ours(names)]   # noqa: E731
+        self.assertEqual(flagged("e/runtime/ffmpeg/bin/ffmpeg", "e/runtime/ffmpeg", "e/runtime/ffmpeg/bin"),
+                         ["e/runtime/ffmpeg"])
+        self.assertEqual(flagged("e\\runtime\\ffmpeg\\bin\\ffmpeg.exe"), ["e/runtime/ffmpeg"])
+        self.assertEqual(flagged("e/runtime/chrome/155/chrome-mac-arm64/Google Chrome for Testing.app/x"),
+                         ["e/runtime/chrome"])
+        self.assertEqual(flagged("seed/chrome-mac-x64.zip", "seed/claude/claude", "x/lib/libavcodec.62.dylib",
+                                 "x/node_modules/@anthropic-ai/claude-code/cli.js"),
+                         ["seed/chrome-mac-x64.zip", "seed/claude", "x/lib/libavcodec.62.dylib",
+                          "x/node_modules/@anthropic-ai"])
+        # the hub's own code and programs, and the texts of licenses, are not these programs
+        self.assertEqual(flagged("e/code-seed/hosts/nested/claude", "e/code-seed/modules/setup/chrome.py",
+                                 "e/runtime/mcp/node_modules/chrome-devtools-mcp/build/index.js",
+                                 "e/licenses/ffmpeg/LICENSE.md", "e/code-seed/core/ownclaude.py", "./"), [])
 
     def test_an_environment_not_the_one_its_sheet_names_is_refused(self):
         with open(os.path.join(self.src, "agents-hub-v1.13.0-mac-x64.tar.gz"), "ab") as f:
@@ -329,35 +374,12 @@ class Seed(unittest.TestCase):
             self.m.seed_env(self.src, "v1.14.0", "team", "arm64")                 # another release's folder
         self.assertEqual(self.m.seed_tag(self.src), "v1.13.0")
 
-    def test_the_releases_pins_with_or_without_a_top_folder_and_a_bad_chrome_pin_refused(self):
-        import tarfile
-        top = os.path.join(self.root, "flat")
-        put(os.path.join(top, "code-seed", "core", "version.py"), b'CLAUDE_TESTED = "2.1.301"\n')
-        put(os.path.join(top, "code-seed", "tools", "package", "versions.json"), b'{"chrome": {"version": "1", "files": {}}}')
-        arc = os.path.join(self.root, "flat.tar.gz")
-        with tarfile.open(arc, "w:gz") as tar:
-            tar.add(os.path.join(top, "code-seed"), arcname="./code-seed")
-        self.assertEqual(self.m.release_pins(arc)[0], "2.1.301")
-        m = load()                                                    # the real seed_chrome, not the stand-in
-        for bad in ({"version": "", "files": {}}, {"version": "1", "files": {"mac-arm64": "https://x"}},
-                    {"version": "1", "files": {"mac-arm64": {"url": "https://x/c.zip", "sha256": "0" * 64, "size": "9"}}}):
-            with self.assertRaises(m.Refused):
-                m.seed_chrome("arm64", os.path.join(self.root, "c"), bad)
-
     def test_the_build_never_signs_the_seed(self):
         app = fake_app(self.root)
-        put(os.path.join(app, "Contents", "Resources", "seed", "claude", "claude"), THIN)
+        put(os.path.join(app, "Contents", "Resources", "seed", "x", "program"), THIN)
         order = [os.path.relpath(p, app) for p in self.m.sign_order(app)]
         self.assertFalse([p for p in order if "seed" in p], order)
 
-    def test_claude_code_only_by_its_signed_manifest(self):
-        m = load()
-        from core import fetch as dl, pgpsig
-        with mock.patch.object(dl, "small", return_value=(200, b'{"version": "2.1.332", "platforms": {}}')), \
-                mock.patch.object(pgpsig, "verify", side_effect=pgpsig.Invalid("bad signature")):
-            with self.assertRaises(m.Refused) as e:
-                m.seed_claude("arm64", os.path.join(self.root, "c"), "2.1.332")
-        self.assertIn("signature", str(e.exception))
 
 
 class Settings(unittest.TestCase):
@@ -592,11 +614,6 @@ class DeveloperID(unittest.TestCase):
             self.signs.append(("plan", sign))
             return PLAN
         self.seed_src = factory_out(self.root)
-        cl, ch = put(os.path.join(self.root, "c", "claude"), THIN), put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
-        entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
-        self.fake_claude = lambda arch, cache, ver: (cl, b"{}", b"s", b"k", entry(cl, version=ver,
-                                                                                  platform=f"darwin-{arch}", name="claude"))
-        self.fake_chrome = lambda arch, cache, item: (ch, entry(ch, version="155", name="chrome.zip"))
         self.key = put(os.path.join(self.root, "build.key"), b"a-build-key\n")
         os.chmod(self.key, 0o600)
 
@@ -625,13 +642,11 @@ class DeveloperID(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def run_build(self, *extra):
-        # a Developer ID build is the self-contained one: the release's seed (the parts beside it stand-ins)
+        # a Developer ID build is the self-contained one: the release's seed
         if "--seed-from" not in extra:
             extra = ("--seed-from", self.seed_src, *extra)
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch.object(self.m, "seed_claude", self.fake_claude), \
-                mock.patch.object(self.m, "seed_chrome", self.fake_chrome):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = self.m.main(["--out", self.out, "--sign", "developer-id", "--signing", self.signing,
                                 "--version", "1.0.0", "--keep-work", "--deliver-url", "https://deliver.example.test",
                                 "--deliver-key", self.key, *extra])
@@ -720,14 +735,7 @@ class DeveloperID(unittest.TestCase):
 
     def test_the_self_contained_dmg_and_the_lean_update_each_signed_and_notarized(self):
         src = factory_out(self.root, archs=("arm64",))
-        claude = put(os.path.join(self.root, "c", "claude"), THIN)
-        chrome = put(os.path.join(self.root, "c", "chrome.zip"), b"zip")
-        entry = lambda p, **kw: {"size": os.path.getsize(p), "sha256": self.m.fetch.sha256(p), **kw}   # noqa: E731
-        with mock.patch.object(self.m, "seed_claude", lambda arch, cache, ver: (claude, b"{}", b"s", b"k", entry(
-                claude, version="2.1.332", platform="darwin-arm64", name="claude"))), \
-                mock.patch.object(self.m, "seed_chrome", lambda arch, cache, item: (chrome, entry(chrome, version="155",
-                                                                                           name="chrome.zip"))):
-            code, text, st = self.run_build("--arch", "arm64", "--seed-from", src)
+        code, text, st = self.run_build("--arch", "arm64", "--seed-from", src)
         self.assertEqual(code, 0, text)
         with open(os.path.join(self.out, "desktop-1.0.0.json")) as f:
             part = json.load(f)["builds"]["mac-arm64"]

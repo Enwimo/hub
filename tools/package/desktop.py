@@ -14,8 +14,8 @@ the build stops and says why:
    install script runs;
 2. Electron's zip for macOS, its sha256 from the checksums of the locked `electron` package: nothing unchecked goes in;
 3. Hub.app by desktop/build/package.mjs (@electron/packager, no signing): app.asar with its integrity in Info.plist,
-   the icons8-hub: scheme, the microphone's reason (InfoPlist.strings of each language that has it), macOS 13.5+;
-   then the fuses of desktop/build/fuses.mjs;
+   the icons8-hub: scheme, the microphone's reason (InfoPlist.strings of each language that has it), macOS 13.5+,
+   Electron's LICENSE and LICENSES.chromium.html inside Contents/Resources; then the fuses of desktop/build/fuses.mjs;
 4. the signature from the inside out — every program and library, each framework and helper, the app last: ad hoc
    (`-`), or the Developer ID of the signing settings with the hardened runtime, a secure timestamp and the
    entitlements of build/fuses.mjs (SIGNED_WITH; an entitlement off that list stops the release);
@@ -26,7 +26,8 @@ the build stops and says why:
 7. the checks (also `check <Hub.app>`): codesign --verify --deep --strict, the fuses read back, the entitlements of
    every program, Info.plist, app.asar against its integrity, the signature's kind and Team ID, Gatekeeper and the
    ticket of a notarized app, a copy taken out of the .dmg keeps its signature, the sizes within
-   desktop/build/budget.json.
+   desktop/build/budget.json, Electron's licenses inside, and the seed (Resources/seed) holding the environment only —
+   never Claude Code, Chrome or ffmpeg, neither beside it nor inside its archive (the hub downloads each from its maker).
 In <out>: Hub-<version>[-open]-mac-<arch>.zip and .dmg, and desktop-<version>[-open].json — the sheet: Electron,
 Chromium and Node, sizes and sha256, the fuses, the entitlements, the signature, the notarization's ids.
 
@@ -369,7 +370,16 @@ def source_into(staged, url, key, pages, sign):
 
 
 SEED = "seed"
-CLAUDE_PLATFORMS = {"arm64": "darwin-arm64", "x64": "darwin-x64"}
+# Electron's license and the notices of Chromium and what it carries (libffmpeg among them): build/package.mjs puts
+# them into Contents/Resources (@electron/packager leaves them beside the app, out of the .dmg)
+LICENSES = ("LICENSE.electron.txt", "LICENSES.chromium.html")
+# what the app never carries (not_ours), by a file's or folder's name: (what, (names — the first one also as
+# runtime/<it> of an environment), (beginnings of names))
+NOT_OURS = (("Claude Code", ("claude", "claude.exe", "claude-code"), ("@anthropic-ai",)),
+            ("ffmpeg", ("ffmpeg", "ffmpeg.exe", "ffprobe", "ffprobe.exe"),
+             ("libavcodec.", "libavformat.", "avcodec-", "avformat-")),
+            ("Chrome", ("chrome", "chrome.exe", "google chrome for testing.app", "chromium.app"),
+             ("chrome-mac", "chrome-win", "chrome-linux", "chrome-headless-shell")))
 
 
 def seed_tag(src):
@@ -406,95 +416,38 @@ def seed_env(src, tag, flavor, arch):
     return archive, sheet
 
 
-def release_pins(env):
-    """(CLAUDE_TESTED, versions.json "chrome") of the release the environment archive carries (its code-seed): the seed
-    takes Claude Code and Chrome of that release, never of the checkout the build runs from."""
+def not_ours(names):
+    """[problem] of the paths of an environment's archive (or of the seed folder) naming a program the app may not carry
+    (the owner's decision: Claude Code, Chrome for Testing and ffmpeg are never in what Icons8 hands out — the hub
+    downloads each from its maker at the first start or at the first need). By the name of a file or folder, not its
+    bytes: the hub's own wrapper hosts/nested/claude is a script of the code, not Claude Code; the texts of licenses/
+    are no program. One problem for a folder, not for each file in it."""
+    bad, seen = [], set()
+    for name in sorted(names):
+        parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
+        if not parts or "licenses" in parts or "/".join(parts[-3:]) == "hosts/nested/claude":
+            continue
+        low = [p.lower() for p in parts]
+        for i, p in enumerate(low):   # the outermost folder or file that is one of them
+            what = next((w for w, words, starts in NOT_OURS if p in words or p.startswith(starts)
+                         or (i and low[i - 1] == "runtime" and p == words[0])), None)
+            if what:
+                rel = "/".join(parts[:i + 1])
+                if rel not in seen:
+                    seen.add(rel)
+                    bad.append(f"{rel}: {what} — the app never carries it, the hub downloads it from its maker")
+                break
+    return bad
+
+
+def archive_names(env):
+    """The paths inside an environment's archive (tar.gz)."""
     import tarfile
-    found = {}
     try:
         with tarfile.open(env, "r:gz") as tar:
-            for m in tar:
-                at = "/" + m.name.lstrip("./")   # with or without a top folder in the archive
-                if m.isfile() and at.endswith(("/code-seed/core/version.py", "/code-seed/tools/package/versions.json")):
-                    found[m.name.rsplit("/", 1)[1]] = tar.extractfile(m).read().decode("utf-8")
-                if len(found) == 2:
-                    break
-    except (OSError, tarfile.TarError, UnicodeDecodeError) as e:
-        raise Refused(f"{env}: its code cannot be read ({e})") from None
-    m = re.search(r'^CLAUDE_TESTED\s*=\s*"([0-9][0-9A-Za-z.+-]*)"', found.get("version.py", ""), re.M)
-    try:
-        chrome = json.loads(found.get("versions.json", "")).get("chrome")
-    except (ValueError, AttributeError):
-        chrome = None
-    if not m or not isinstance(chrome, dict):
-        raise Refused(f"{env}: its code names no CLAUDE_TESTED or no Chrome pin")
-    return m.group(1), chrome
-
-
-def seed_claude(arch, cache, ver):
-    """Claude Code `ver` (the release's CLAUDE_TESTED, release_pins) for the platform, from Anthropic's signed release
-    (core/claudeinstall): the manifest only after its signature checks out by the pinned key, the binary by its
-    sha256 and size there. -> (binary, manifest bytes, signature bytes, the key's bytes, entry): the install checks
-    the manifest again with the key from the seed (the pinned fingerprint is the core's), no network."""
-    if REPO not in sys.path:
-        sys.path.insert(0, REPO)
-    from core import claudeinstall, pgpsig
-    from core import fetch as dl
-    plat = CLAUDE_PLATFORMS[arch]
-    base = f"{claudeinstall.root()}{claudeinstall.RELEASES}/{ver}"
-
-    def need(url):
-        try:
-            status, body = dl.small(url)
-        except dl.Failed as e:
-            raise Refused(f"{url}: {e}") from None
-        if status != 200:
-            raise Refused(f"{url}: HTTP {status}")
-        return body
-    raw, sig, key = need(f"{base}/manifest.json"), need(f"{base}/manifest.json.sig"), \
-        need(claudeinstall.root() + claudeinstall.KEY_PATH)
-    try:
-        pgpsig.verify(key, sig, raw, claudeinstall.FINGERPRINT)
-    except pgpsig.Invalid as e:
-        raise Refused(f"Claude Code {ver}: the manifest's signature does not check out ({e})") from None
-    try:
-        data = json.loads(raw)
-        got = (data.get("platforms") or {}).get(plat) if data.get("version") == ver else None
-    except (ValueError, AttributeError):
-        raise Refused(f"Claude Code {ver}: the signed manifest is not the form it should be") from None
-    if not isinstance(got, dict) or not re.fullmatch(r"[0-9a-f]{64}", str(got.get("checksum"))) or \
-            type(got.get("size")) is not int:
-        raise Refused(f"Claude Code {ver}: the signed manifest has no {plat}")
-    name = got.get("binary") or "claude"
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
-        raise Refused(f"Claude Code {ver}: a binary named {name!r}")
-    dest = os.path.join(cache, "claude", ver, plat, name)
-    if not (os.path.isfile(dest) and os.path.getsize(dest) == got["size"] and fetch.sha256(dest) == got["checksum"]):
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        try:
-            dl.download(f"{base}/{plat}/{name}", dest, got["checksum"], got["size"], f"Claude Code {ver}",
-                        "desktop.py again")
-        except dl.Failed as e:
-            raise Refused(f"Claude Code {ver} {plat}: {e}") from None
-    return dest, raw, sig, key, {"version": ver, "platform": plat, "name": name, "size": got["size"],
-                                 "sha256": got["checksum"]}
-
-
-def seed_chrome(arch, cache, item):
-    """Chrome for Testing for the agents (the release's versions.json "chrome", release_pins — the one its first start
-    downloads today), checked by its pinned sha256 and size. -> (zip, entry)."""
-    files = item.get("files") if isinstance(item.get("files"), dict) else {}
-    pin = files.get(platform_of(arch))
-    version = str(item.get("version") or "").split()
-    if not isinstance(pin, dict) or not isinstance(pin.get("url"), str) or not pin["url"].startswith("https://") or \
-            not re.fullmatch(r"[0-9a-f]{64}", str(pin.get("sha256"))) or type(pin.get("size")) is not int or not version:
-        raise Refused(f"the release's versions.json pins no Chrome for {platform_of(arch)} in the form it should be")
-    part = {"key": "chrome", "url": pin["url"], "sha256": pin["sha256"], "size": pin["size"], "name": fetch.name_of(pin["url"])}
-    try:
-        path = fetch.fetch(part, os.path.join(cache, "chrome"))
-    except (fetch.Mismatch, OSError) as e:
-        raise Refused(f"Chrome for {platform_of(arch)}: {e}") from None
-    return path, {"version": version[0], "name": part["name"], "size": pin["size"], "sha256": pin["sha256"]}
+            return [m.name for m in tar]
+    except (OSError, tarfile.TarError) as e:
+        raise Refused(f"{env}: cannot be read ({e})") from None
 
 
 def place(src, dst):
@@ -505,35 +458,26 @@ def place(src, dst):
         shutil.copy2(src, dst)
 
 
-def make_seed(work, src, tag, flavor, arch, cache):
-    """The first install's seed of one platform (spec §10.1): a folder with the environment (its layer inside), Claude
-    Code with its signed manifest and the key, Chrome for the agents, and seed.json naming each by size and sha256 —
-    what `install.sh --seed` takes instead of the network; install.json is the environment's entry for that script
-    (one flat object, the form of a releases.json entry: a shell script reads it). -> (folder, seed.json's document)."""
+def make_seed(work, src, tag, flavor, arch):
+    """The first install's seed of one platform (spec §10.1): a folder with the environment (its layer inside) and
+    seed.json naming it by size and sha256 — what `install.sh --seed` takes instead of the network; install.json is the
+    environment's entry for that script (one flat object, the form of a releases.json entry: a shell script reads it).
+    Nothing else: Claude Code and Chrome for the agents the hub downloads from their makers at its first start (the
+    setup screen shows it), ffmpeg at its first need; an environment that carries one of them is refused (not_ours).
+    -> (folder, seed.json's document)."""
     folder = os.path.join(work, f"seed-{arch}", SEED)
     shutil.rmtree(os.path.dirname(folder), ignore_errors=True)
     os.makedirs(folder)
     env, sheet = seed_env(src, tag, flavor, arch)
-    claude_version, chrome_pin = release_pins(env)
-    claude, raw, sig, key, centry = seed_claude(arch, cache, claude_version)
-    chrome, chentry = seed_chrome(arch, cache, chrome_pin)
+    bad = not_ours(archive_names(env))
+    if bad:
+        raise Refused(f"{os.path.basename(env)}: " + "; ".join(bad[:5]) +
+                      (f" (and {len(bad) - 5} more)" if len(bad) > 5 else ""))
     place(env, os.path.join(folder, os.path.basename(env)))
     with open(os.path.join(folder, "environment.json"), "w") as f:
         json.dump(sheet, f, ensure_ascii=False, indent=1)
-    os.makedirs(os.path.join(folder, "claude"))
-    place(claude, os.path.join(folder, "claude", centry["name"]))
-    with open(os.path.join(folder, "claude", "manifest.json"), "wb") as f:
-        f.write(raw)
-    with open(os.path.join(folder, "claude", "manifest.json.sig"), "wb") as f:
-        f.write(sig)
-    with open(os.path.join(folder, "claude", "key.asc"), "wb") as f:
-        f.write(key)
-    place(chrome, os.path.join(folder, chentry["name"]))
-    doc = {"v": 1, "release": tag, "platform": platform_of(arch), "flavor": flavor,
-           "environment": {**sheet["archive"], "runtime": sheet["runtime"], "sheet": "environment.json"},
-           "claude": {**centry, "path": f"claude/{centry['name']}", "manifest": "claude/manifest.json",
-                      "signature": "claude/manifest.json.sig", "key": "claude/key.asc"},
-           "chrome": chentry}
+    doc = {"v": 2, "release": tag, "platform": platform_of(arch), "flavor": flavor,
+           "environment": {**sheet["archive"], "runtime": sheet["runtime"], "sheet": "environment.json"}}
     with open(os.path.join(folder, "seed.json"), "w") as f:
         json.dump(doc, f, indent=1)
     with open(os.path.join(folder, "install.json"), "w") as f:
@@ -544,7 +488,9 @@ def make_seed(work, src, tag, flavor, arch, cache):
 
 
 def check_seed(res):
-    """[problem] of Resources/seed against its seed.json: every part there with its size and sha256."""
+    """[problem] of Resources/seed: the environment there with the size and sha256 its seed.json names, and nothing
+    else — no file beside the four of make_seed, nothing of not_ours in the folder or inside the environment's
+    archive."""
     folder = os.path.join(res, SEED)
     try:
         with open(os.path.join(folder, "seed.json")) as f:
@@ -554,24 +500,35 @@ def check_seed(res):
     if not isinstance(doc, dict):
         return ["Resources/seed/seed.json: not an object"]
     bad = []
-    part = {k: doc.get(k) if isinstance(doc.get(k), dict) else {} for k in ("environment", "claude", "chrome")}
-    name = lambda v: v if isinstance(v, str) and v else None   # noqa: E731 — a file of the seed is named by a string
-    for key, rel in (("environment", name(part["environment"].get("name"))), ("claude", name(part["claude"].get("path"))),
-                     ("chrome", name(part["chrome"].get("name")))):
-        entry = part[key]
-        path = os.path.join(folder, rel or "?")
-        if not rel or "/.." in "/" + rel or not os.path.isfile(path):
-            bad.append(f"Resources/seed: no {key} ({rel})")
-        elif os.path.getsize(path) != entry.get("size") or fetch.sha256(path) != entry.get("sha256"):
-            bad.append(f"Resources/seed/{rel}: not the size and sha256 seed.json names")
-    for rel in (name(part["claude"].get("manifest")), name(part["claude"].get("signature")),
-                name(part["claude"].get("key")), "environment.json"):
-        if not rel or not os.path.isfile(os.path.join(folder, rel)):
-            bad.append(f"Resources/seed: no {rel}")
+    env = doc.get("environment") if isinstance(doc.get("environment"), dict) else {}
+    rel = env.get("name") if isinstance(env.get("name"), str) and env.get("name") else None
+    path = os.path.join(folder, rel or "?")
+    if not rel or "/" in rel or "\\" in rel or rel.startswith(".") or not os.path.isfile(path):
+        bad.append(f"Resources/seed: no environment ({rel})")
+        rel = None
+    elif os.path.getsize(path) != env.get("size") or fetch.sha256(path) != env.get("sha256"):
+        bad.append(f"Resources/seed/{rel}: not the size and sha256 seed.json names")
+    else:
+        try:
+            bad += [f"Resources/seed/{rel}: {b}" for b in not_ours(archive_names(path))]
+        except Refused as e:
+            bad.append(f"Resources/seed/{rel}: {e}")
+    extra = [k for k in doc if k not in ("v", "release", "platform", "flavor", "environment")]
+    if extra:
+        bad.append(f"Resources/seed/seed.json names {extra}: the seed holds the environment only")
+    own = {"seed.json", "install.json", "environment.json"} | ({rel} if rel else set())
+    for d, dirs, names in os.walk(folder):
+        for n in sorted(dirs + names):
+            at = os.path.relpath(os.path.join(d, n), folder).replace(os.sep, "/")
+            if at not in own:
+                bad.append(f"Resources/seed/{at}: not the seed's — it holds the environment only" +
+                           "".join(f" ({b.split(': ', 1)[1]})" for b in not_ours([at])))
+        dirs[:] = []
+    if not os.path.isfile(os.path.join(folder, "environment.json")):
+        bad.append("Resources/seed: no environment.json")
     try:   # the install script's entry: the same environment seed.json names
         with open(os.path.join(folder, "install.json")) as f:
             flat = json.load(f)
-        env = part["environment"]
         if not isinstance(flat, dict) or [flat.get(k) for k in ("platform", "flavor", "name", "size", "sha256", "runtime")] != \
                 [doc.get("platform"), doc.get("flavor"), env.get("name"), env.get("size"), env.get("sha256"),
                  env.get("runtime")]:
@@ -793,8 +750,8 @@ def role(path):
 def sign_order(app):
     """[path] to sign, deepest first: every Mach-O that is not a bundle's main program, each nested bundle after its
     insides, the app last. Links are never signed (codesign follows the bundle's own). Resources/seed is data the app
-    carries, not its code: Claude Code there keeps Anthropic's signature (and the seed's files may be links to the
-    build's checked cache — a signature written into them would change it)."""
+    carries, not its code: the environment's archive is a file the install checks by its sha256 (and it may be a link
+    to the factory's checked output — a signature written into it would change it)."""
     items = []
     contents = os.path.join(app, "Contents")
     seed = os.path.join(contents, "Resources", SEED)
@@ -934,6 +891,12 @@ def check_bundle(app, want, flavor, version, bound=False, check=False):
     for extra in ("app", "default_app.asar", "app.asar.unpacked"):
         if os.path.exists(os.path.join(res, extra)):
             bad.append(f"Contents/Resources/{extra}: the code is only the checked app.asar")
+    for name in LICENSES:   # MIT and Chromium's notices: kept in every copy — inside the app, not beside it
+        p = os.path.join(res, name)
+        if not os.path.isfile(p) or os.path.getsize(p) < 200:
+            bad.append(f"no Contents/Resources/{name}: Electron's and Chromium's licenses go inside the app")
+    if os.path.isdir(os.path.join(res, SEED)):
+        bad += check_seed(res)
     return bad + check_carried(res, bound)
 
 
@@ -1125,7 +1088,7 @@ def build_one(a, arch, staged, want, s, keychain, work):
     # update's zip stays the lean one (Squirrel replaces the whole bundle: no seed in every update)
     seeded = None
     if a.seed_from:
-        folder, doc = make_seed(work, a.seed_from, a.seed_tag, a.flavor, arch, a.cache)
+        folder, doc = make_seed(work, a.seed_from, a.seed_tag, a.flavor, arch)
         seeded = os.path.join(work, f"app-{arch}-seed", NAME + ".app")
         shutil.rmtree(os.path.dirname(seeded), ignore_errors=True)
         os.makedirs(os.path.dirname(seeded))
@@ -1288,7 +1251,8 @@ def main(argv=None):
                                            "it may see, by name (main, or an instance's: hubapp), comma-separated; "
                                            "any other hub there is neither read nor asked")
         ap.add_argument("--seed-from", help="tools/package/factory.py's output of the release: its environments go "
-                                            "into the .dmg's app as the first install's seed")
+                                            "into the .dmg's app as the first install's seed (an environment that "
+                                            "carries Claude Code, Chrome or ffmpeg is refused)")
     ap.add_argument("--flavor", choices=("team", "open"), default="team")
     ap.add_argument("--mode", choices=("release", "e2e"), default="release")
     ap.add_argument("--sign", choices=("adhoc", "developer-id"), default="adhoc")
