@@ -874,6 +874,125 @@ class PageInChrome(test_web.WebTest):
         self.tool("a", "back", "after-back")
         self.page({"wait": "after-back"})
 
+    # Several tabs of one hub: a browser has six connections per host, and every tab held its own /api/stream — with six
+    # tabs open a voice message, the feed and a send waited in the browser's queue forever. The page counts its streams
+    # (EventSource wrapped), "hidden" is set by the test, and the 30 s in the background are 200 ms here
+    TABS = ("window.__es = []; const E = window.EventSource; window.EventSource = class extends E {"
+            " constructor(...a) { super(...a); window.__es.push(this); } };"
+            " Object.defineProperty(document, 'hidden', { configurable: true, get: () => !!window.__hidden });"
+            " Object.defineProperty(document, 'visibilityState', { configurable: true,"
+            " get: () => (window.__hidden ? 'hidden' : 'visible') });"
+            " const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 30000 ? 200 : ms, ...a);")
+    OPEN = "window.__es.filter((e) => e.readyState !== 2).length"
+    HIDE = "window.__hidden = true, document.dispatchEvent(new Event('visibilitychange', { bubbles: true })), 1"
+    SHOW = "window.__hidden = false, document.dispatchEvent(new Event('visibilitychange', { bubbles: true })), 1"
+    HEAR = ("window.__heard = [], window.__ch = new BroadcastChannel('hub.tabs'),"
+            " window.__ch.onmessage = (e) => window.__heard.push(e.data), 1")
+
+    def test_a_background_tab_lets_its_stream_go_and_keeps_the_waiting_count(self):
+        # another tab leads the background (its lock is taken before the page scripts): this one, hidden for a while,
+        # closes its stream, asks the streaming tabs for the count and shows the one they tell; in front again — a new
+        # stream with the current count
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("turn.started", "a", marker=None, prompt_head="x")
+        self.ev("permission.requested", "a", request_id="r1", tool="Bash", input={"command": "ls"})
+        other = "navigator.locks.request('hub.stream', () => new Promise(() => {}));"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": other + self.TABS},
+                        {"until": "document.title === '(1) Hub'", "ms": 15000}, {"eval": self.OPEN},
+                        {"eval": self.HEAR}, {"eval": self.HIDE}, {"until": f"{self.OPEN} === 0", "ms": 5000},
+                        {"eval": "window.__heard"})
+        self.assertEqual(got[2]["eval"], 1)
+        self.assertEqual(got[-2]["until"], True, "a hidden tab that does not lead keeps its stream")
+        self.assertIn({"ask": 1}, got[-1]["eval"])   # it asks the streaming tab for the count at once
+        # the leading tab tells a new count: the title follows without a stream
+        got = self.page({"eval": "new BroadcastChannel('hub.tabs').postMessage({ waits: 3 }), 1"},
+                        {"until": "document.title === '(3) Hub'", "ms": 5000}, {"eval": self.OPEN})
+        self.assertTrue(got[1]["until"])
+        self.assertEqual(got[2]["eval"], 0)
+        # in front again: the stream is back with a full snapshot, the count is its own again
+        self.ev("permission.requested", "a", request_id="r2", tool="Bash", input={"command": "pwd"})
+        got = self.page({"eval": self.SHOW}, {"until": f"{self.OPEN} === 1", "ms": 5000},
+                        {"until": "document.title === '(2) Hub'", "ms": 15000})
+        self.assertTrue(got[1]["until"])
+        self.assertTrue(got[2]["until"])
+
+    def test_the_leading_tab_keeps_its_stream_in_the_background_and_tells_the_count(self):
+        # the first tab of the hub takes the lead: hidden, it keeps the stream, so the background tabs still learn new
+        # questions — it tells the count to them when it changes
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("turn.started", "a", marker=None, prompt_head="x")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.TABS},
+                        {"until": "document.title === 'Hub'", "ms": 15000}, {"eval": self.HEAR}, {"eval": self.HIDE},
+                        {"sleep": 1000}, {"eval": self.OPEN})
+        self.assertEqual(got[-1]["eval"], 1)
+        self.ev("permission.requested", "a", request_id="r1", tool="Bash", input={"command": "ls"})
+        got = self.page({"until": "document.title === '(1) Hub'", "ms": 15000},
+                        {"until": "window.__heard.some((m) => m.waits === 1)", "ms": 5000})
+        self.assertTrue(got[0]["until"])
+        self.assertTrue(got[1]["until"])
+
+    def test_back_in_a_tab_that_let_its_stream_go_the_new_has_its_border(self):
+        # the session was open and read, the tab let its stream go in the background, a result came: back in front the
+        # "New" border is built from the fresh snapshot (the old one knew no new), and the result is not marked read unseen
+        self.unread_session()
+        last = self.j.append("owner.seen", "a", {"seq": 1, **self.OWNER})["seq"]
+        self.ev("owner.seen", "a", seq=last, **self.OWNER)
+        self.settle()
+        other = "navigator.locks.request('hub.stream', () => new Promise(() => {}));"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "feed": "compact", "init": other + self.TABS},
+                        {"wait": "New result about the beacon", "ms": 15000}, {"sleep": 800}, {"eval": self.DIVIDER},
+                        {"eval": self.HIDE}, {"until": f"{self.OPEN} === 0", "ms": 5000})
+        self.assertIsNone(got[3]["eval"])                      # all read: no border before the tab went to the background
+        self.assertTrue(got[-1]["until"], "a hidden tab that does not lead keeps its stream")
+        self.ev("turn.started", "a", marker="auto-v")
+        self.ev("session.said", "a", text="Answer about the lamp while the tab is in the background")
+        self.ev("turn.result", "a", text="Answer about the lamp while the tab is in the background", is_error=False)
+        self.settle()                                          # the core knows the result when the tab comes back
+        got = self.page({"eval": self.SHOW},
+                        {"wait": "Answer about the lamp while the tab is in the background", "ms": 15000},
+                        {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 400},
+                        {"eval": self.DIVIDER})
+        d = got[-1]["eval"]
+        self.assertIsNotNone(d, "back in a tab that let its stream go — no border")
+        self.assertEqual(d["tag"], "New · 1")
+
+    def test_a_tab_that_let_a_failing_stream_go_does_not_take_one_back_on_online(self):
+        # the stream was refused (the core page restarts), the hidden tab let it go: the network coming back ("online",
+        # the laptop gets Wi-Fi back) does not open a stream in the background — it comes back when the tab is shown
+        import socket as so
+        from unittest import mock
+        cls = self.server.RequestHandlerClass
+        orig, live, refuse = cls.stream, [], [False]
+
+        def stream(h):
+            if refuse[0]:
+                return h.send(502, b'{"error":"down"}')
+            live.append(h)
+            return orig(h)
+        patch = mock.patch.object(cls, "stream", stream)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("turn.started", "a", marker=None, prompt_head="x")
+        self.tool("a", "t1", "pytest-alpha")
+        other = "navigator.locks.request('hub.stream', () => new Promise(() => {}));"
+        self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": other + self.TABS}, {"wait": "pytest-alpha"})
+        refuse[0] = True
+        live[-1].connection.shutdown(so.SHUT_RDWR)
+        got = self.page({"until": "document.querySelector('#conn .dot')?.dataset.s === 'off'", "ms": 15000},
+                        {"eval": self.HIDE}, {"sleep": 1500})
+        self.assertTrue(got[0]["until"])
+        refuse[0] = False
+        got = self.page({"eval": "window.__n = window.__es.length, dispatchEvent(new Event('online')), 1"},
+                        {"sleep": 3000}, {"eval": self.OPEN}, {"eval": "window.__es.length - window.__n"})
+        self.assertEqual(got[2]["eval"], 0, "a hidden tab took a stream back on 'online'")
+        self.assertEqual(got[3]["eval"], 0)
+        got = self.page({"eval": self.SHOW}, {"until": f"{self.OPEN} === 1", "ms": 5000})
+        self.assertTrue(got[1]["until"])   # in front again: the stream is back
+
     def test_normal_first_snapshot_wait_has_no_connection_banner(self):
         # A slow first snapshot is not an outage. No new Connecting banner on ordinary load.
         self.seed()
@@ -4690,6 +4809,38 @@ class PageInChrome(test_web.WebTest):
         self.page({"eval": back}, {"until": "document.getElementById('away').hidden", "ms": 6000})
         self.assertEqual([e["type"] for e in self.journal_events() if e["type"] == "owner.back"], ["owner.back"])
 
+    def test_change_in_the_away_panel_keeps_the_term_and_the_deputies_it_was_not_asked_to_change(self):
+        # away for a week, handed to one of two deputies: "Change" pressed with nothing touched kept neither — the
+        # panel offered "until I'm back" and every deputy, so the away lost its end and went to everyone
+        self.away_stand()
+        self.ev("contact.deputy_set", None, **self.DEPUTY)
+        self.ev("contact.deputy_set", None, **{**self.DEPUTY, "person": {"id": "c0000a0b2", "name": "Ben Ode"},
+                                                "names": ["Ben"], "zone": "the docs site"})
+        self.settle()
+        click = "(sel) => { document.querySelector(sel).click(); return 1; }"
+        opened = "!!document.querySelector('dialog.away-dlg[open]')"
+        pick = ("(() => { const d = document.querySelector('dialog.away-dlg'); "
+                "[...d.querySelectorAll('input[name=away-term]')].find((r) => r.value === '168').click(); "
+                "d.querySelector('.away-deps input[type=checkbox]').click(); "
+                "[...d.querySelectorAll('.away-people input')].find((c) => c.value === 'Ben Ode').click(); "
+                "d.querySelector('button[type=submit]').click(); return 1; })()")
+        boxes = ("[...document.querySelectorAll('dialog.away-dlg .away-deps input[type=checkbox]')]"
+                 ".map((c) => [c.value, c.checked, c.disabled])")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('#navmenu')"},
+                        {"eval": self.fn(click, "#navmenu")}, {"until": "!!document.querySelector('#nav-extra .away-nav')", "ms": 6000},
+                        {"eval": self.fn(click, "#nav-extra .away-nav")}, {"until": opened, "ms": 6000},
+                        {"eval": pick}, {"until": "!document.querySelector('dialog.away-dlg[open]')", "ms": 6000},
+                        {"until": "document.querySelector('#nav-extra .away-nav .lb').textContent.includes('Away until')", "ms": 6000},
+                        {"eval": self.fn(click, "#nav-extra .away-nav")}, {"until": opened, "ms": 6000}, {"eval": boxes},
+                        {"eval": self.fn(click, "dialog.away-dlg button[type=submit]")},
+                        {"until": "!document.querySelector('dialog.away-dlg[open]')", "ms": 6000})
+        # the hand-over and Anna are in this away's flag: ticked and locked (a repeat only adds); Ben can be added
+        self.assertEqual(got[11]["eval"], [["on", True, True], ["Anna Lee", True, True], ["Ben Ode", False, False]])
+        first, again = [e["data"] for e in self.journal_events() if e["type"] == "owner.away"]
+        self.assertEqual((first.get("hours"), first.get("deputies")), (168, ["Anna Lee"]))
+        self.assertNotIn("deputies", again)                          # the flag of the period stays as it is
+        self.assertTrue(167.9 < (again.get("hours") or 0) < 168, again.get("hours"))   # the hours left, not "until I'm back"
+
     def test_a_card_the_hub_never_took_is_not_left_in_its_queue_after_the_owner_is_back(self):
         # the hub was busy while the owner was away: the card for it waited in its queue, and after his return the page
         # still showed it under the hub's feed (the hub's answer is refused from then on)
@@ -6782,6 +6933,98 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[3]["eval"], "owl,fox,alpha")
         self.assertEqual(got[4]["n"], 1)
         self.assertEqual((got[7]["eval"], got[8]["eval"]), ("alpha,fox,owl", "name"))
+
+    def test_catalog_newest_first_is_one_list_across_categories_by_the_day_added(self):
+        # the day comes only from a catalog entry: a row under review by link carries the author's raw manifest
+        from core import marketplaces
+        from modules.market import market
+        from tests.test_marketplace import Catalog
+        cfg = os.path.join(self.state, "hub.json")
+        with open(cfg, "w") as f:
+            json.dump({}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        plugin = lambda name, **x: {"name": name, "source": f"./plugins/{name}", "description": "x",  # noqa: E731
+                                    "rights": {"page": True}, **x}
+        files = {f"plugins/{n}/hub-plugin.json": {"name": n, "web": "main.js", "version": "1.0.0"}
+                 for n in ("alpha", "fox", "owl")}
+        files.update({f"plugins/{n}/main.js": "export default function register() {}\n" for n in ("alpha", "fox", "owl")})
+        shop = Catalog(self, {"name": "shop", "plugins": [
+            plugin("alpha", added="2026-10-01", category="look"), plugin("owl", hubs=4),
+            plugin("fox", added="2026-11-20", category="work")]}, files)
+        marketplaces.add(self.state, cfg, shop.bare)
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        link = lambda name, added: {"name": name, "repo": f"bob/hub-plugin-{name}", "description": "x",  # noqa: E731
+                                    "kinds": ["page"], "missing": [], "hubs": 0, "added": added, "mp": True}
+        found = [link("late", "2099-12-31"), link("odd", 5)]
+        names = "[...document.querySelectorAll('.plugin-entry h4')].map((x) => x.textContent).join()"
+        with mock.patch.object(market.Market, "search", return_value=found), \
+                mock.patch.object(market.Market, "updates", return_value={}):
+            got = self.page({"local": {"hub.settingsTab": "plugins", "hub.pluginSort": "newest"}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/settings"}, {"wait": "odd"},
+                            {"eval": names}, {"eval": "document.querySelectorAll('.plugin-group-head').length"},
+                            {"eval": "[...document.querySelectorAll('.plugin-meta')].filter((m) => m.firstChild?.className === 'plugin-added').length"},
+                            {"eval": "document.querySelector('.plugin-order').value"}, {"errors": 1500})
+        self.assertEqual(got[3]["eval"], "fox,alpha,owl,late,odd")
+        self.assertEqual(got[4]["eval"], 0)
+        self.assertEqual(got[5]["eval"], 2)                                # the day goes first on the row
+        self.assertEqual(got[6]["eval"], "newest")
+        self.assertEqual(got[-1]["errors"], [])
+
+    def test_catalog_newest_first_counts_an_entry_dated_in_the_future_as_undated(self):
+        # a catalog may name any real day: one later than today (UTC, a day of slack for the time zones) is not "newest"
+        import datetime
+        from core import marketplaces
+        from modules.market import market
+        from tests.test_marketplace import Catalog
+        cfg = os.path.join(self.state, "hub.json")
+        with open(cfg, "w") as f:
+            json.dump({}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        day = lambda n: (today + datetime.timedelta(days=n)).isoformat()  # noqa: E731
+        plugin = lambda name, **x: {"name": name, "source": f"./plugins/{name}", "description": "x",  # noqa: E731
+                                    "rights": {"page": True}, **x}
+        names_ = ("alpha", "soon", "far", "zeta", "owl")
+        files = {f"plugins/{n}/hub-plugin.json": {"name": n, "web": "main.js", "version": "1.0.0"} for n in names_}
+        files.update({f"plugins/{n}/main.js": "export default function register() {}\n" for n in names_})
+        shop = Catalog(self, {"name": "shop", "plugins": [
+            plugin("alpha", added="2026-10-01"), plugin("soon", added=day(1)), plugin("far", added=day(3)),
+            plugin("zeta", added="2099-12-31"), plugin("owl", hubs=4)]}, files)
+        marketplaces.add(self.state, cfg, shop.bare)
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        names = "[...document.querySelectorAll('.plugin-entry h4')].map((x) => x.textContent).join()"
+        with mock.patch.object(market.Market, "search", return_value=[]), \
+                mock.patch.object(market.Market, "updates", return_value={}):
+            got = self.page({"local": {"hub.settingsTab": "plugins", "hub.pluginSort": "newest"}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/settings"}, {"wait": "zeta"},
+                            {"eval": names},
+                            {"eval": "[...document.querySelectorAll('.plugin-meta')].filter((m) => m.firstChild?.className === 'plugin-added').length"},
+                            {"errors": 1500})
+        self.assertEqual(got[3]["eval"], "soon,alpha,owl,far,zeta")   # a day ahead stays; later ones go with the undated
+        self.assertEqual(got[4]["eval"], 2)                            # and show no "added" day
+        self.assertEqual(got[-1]["errors"], [])
+
+    def test_catalog_without_days_offers_no_newest_first_and_sorts_by_popularity(self):
+        from unittest import mock
+        from modules.market import market
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        card = lambda name, hubs: {"name": name, "repo": f"bob/hub-plugin-{name}", "description": "x",  # noqa: E731
+                                   "kinds": ["page"], "missing": [], "hubs": hubs}
+        found = [{**card("alpha", 0), "added": "2026-10-01"}, card("owl", 4), card("fox", 1)]
+        names = "[...document.querySelectorAll('.plugin-entry h4')].map((x) => x.textContent).join()"
+        with mock.patch.object(market.Market, "search", return_value=found):
+            got = self.page({"local": {"hub.settingsTab": "plugins", "hub.pluginSort": "newest"}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/settings"}, {"wait": "owl"},
+                            {"eval": names},
+                            {"eval": "[...document.querySelector('.plugin-order').options].map((o) => o.value).join()"},
+                            {"eval": "document.querySelector('.plugin-order').value"})
+        self.assertEqual(got[3]["eval"], "owl,fox,alpha")
+        self.assertEqual(got[4]["eval"], "popular,name")
+        self.assertEqual(got[5]["eval"], "popular")
 
     def test_every_select_draws_its_own_arrow_with_room_on_the_right(self):
         # owner report: the "Most popular first" arrow in the catalog is pressed against the right edge and sits crooked,
@@ -20962,6 +21205,149 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(got[-4]["eval"])
         self.assertEqual(got[-2]["eval"], "probe-head")         # the first Tab in the header goes to the plugin's node
         self.assertEqual(got[-1]["eval"], ["slot slot-session-header-start", "none"])
+
+    def header_under_the_mouse(self, hover):
+        """The session header while events keep arriving and the mouse rests on `hover` (a selector in the header): a plugin
+        button in the header carries a hover fill with a transition. The page records whether the button is taken out of
+        the document and whether the hovered node keeps its fill in every frame past the transition; a header put in anew
+        restarts both. -> the record."""
+        from unittest import mock
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        path = os.path.join(self.state, "plug-head-steady")
+        os.makedirs(path)
+        with open(os.path.join(path, "hub-plugin.json"), "w") as f:
+            json.dump({"name": "headsteady", "description": "probe", "why": "w", "web": "main.js", "hub": "^1.35"}, f)
+        with open(os.path.join(path, "main.js"), "w") as f:
+            f.write("export default function register(hub) {\n"
+                    "  hub.addStyle('probe.css');\n"
+                    "  hub.addSlot('session.header', { id: 'm', render(root, snap, ctx) {\n"
+                    "    if (!root.firstChild) { const b = document.createElement('button'); b.type = 'button'; b.id = 'probe-btn';\n"
+                    "      b.className = 'btn'; b.textContent = 'Probe'; root.append(b); } } });\n"
+                    "  window.__ready = true;\n}\n")
+        with open(os.path.join(path, "probe.css"), "w") as f:   # a hover fill that takes 400 ms to come
+            f.write("#probe-btn, .head .menu-btn, .head .fs-lupa, .head .seg button { background-color: rgb(240, 240, 240); transition: background-color 400ms linear; }\n"
+                    "#probe-btn:hover, .head .menu-btn:hover, .head .fs-lupa:hover, .head .seg button:hover { background-color: rgb(255, 0, 0); }\n")
+        cfg = os.path.join(self.state, "hub.json")
+        with open(cfg, "w") as f:
+            json.dump({"extensions": {"headsteady": {"path": path, "web": "main.js"}}}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        record = (
+            "(() => { const q = (s) => document.querySelector(s), probe = q('%s'); "
+            "const r = window.__rec = {frames: 0, builds: 0, gone: 0, late: 0, dips: 0}, target = probe, t0 = performance.now(); "
+            # a snapshot shows as a change in the feed (every event carries a new text); a node moved out of its place is a
+            # removal record, isConnected at a frame would not see it (the node is back by then)
+            "new MutationObserver((ms) => { for (const m of ms) { "
+            "if ((m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest('.feed')) r.builds++; "
+            "for (const n of m.removedNodes) if (n.nodeType === 1 && (n === probe || n.contains(probe))) r.gone++; } })"
+            ".observe(q('main'), {childList: true, subtree: true, characterData: true}); "
+            # the fill takes 400 ms to come: a frame after that with the node not filled is a restart of :hover
+            "const tick = () => { r.frames++; if (performance.now() - t0 > 700) { r.late++; "
+            "if (getComputedStyle(target).backgroundColor !== 'rgb(255, 0, 0)') r.dips++; } "
+            "if (!window.__done) requestAnimationFrame(tick); }; requestAnimationFrame(tick); return 1; })()") % hover
+        stop = threading.Event()
+
+        def snapshots():   # the session keeps talking: a snapshot, a header, a few times a second
+            n = 0
+            while not stop.wait(0.15):
+                n += 1
+                self.ev("session.said", "a", text=f"word {n}")
+        threading.Thread(target=snapshots, daemon=True).start()
+        try:
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                            {"until": "window.__ready === true && !!document.querySelector('#probe-btn') && !!document.querySelector('%s')" % hover, "ms": 8000},
+                            {"hover": hover},
+                            {"eval": record},
+                            {"until": "window.__rec.builds >= 8 && window.__rec.late >= 30", "ms": 20000},   # 8 snapshots came, 30 frames past the fill
+                            {"eval": "window.__done = true, window.__rec"})
+        finally:
+            stop.set()
+        self.assertTrue(got[1]["until"], got)
+        self.assertTrue(got[4]["until"], got)
+        return got[-1]["eval"]
+
+    def test_header_plugin_button_under_the_mouse_is_not_taken_out_and_put_back_by_snapshots(self):
+        # the header is built on every snapshot; a plugin's node taken out of it and put in the new one restarts the
+        # button's :hover and its transition (the fill blinked while the mouse rested on it)
+        rec = self.header_under_the_mouse("#probe-btn")
+        self.assertEqual(rec["gone"], 0, rec)
+        self.assertEqual(rec["dips"], 0, rec)
+
+    def test_header_more_button_under_the_mouse_is_not_taken_out_and_put_back_by_snapshots(self):
+        # the same for the core's own buttons: a node of the header whose markup did not change stays where it is
+        rec = self.header_under_the_mouse(".head .menu-btn")
+        self.assertEqual(rec["gone"], 0, rec)
+        self.assertEqual(rec["dips"], 0, rec)
+
+    def test_header_search_button_under_the_mouse_is_not_taken_out_and_put_back_by_snapshots(self):
+        rec = self.header_under_the_mouse(".head .fs-lupa")
+        self.assertEqual(rec["gone"], 0, rec)
+        self.assertEqual(rec["dips"], 0, rec)
+
+    def test_header_keeps_its_unchanged_nodes_and_updates_the_changed_ones(self):
+        # the session's state is in the header's pill and the stop button comes and goes with it: those are redrawn, the
+        # "More" button, which did not change, is the same node all the time
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        stop = threading.Event()
+
+        def turns():   # a turn begins and ends over and over
+            while not stop.is_set():
+                e = self.j.append("message.received", None, {"to": "a", "text": "go", "channel": "web", "owner": True})
+                self.ev("turn.started", "a", marker=f"m{e['seq']}")
+                if stop.wait(0.4):
+                    break
+                self.ev("turn.result", "a", text="done")
+                stop.wait(0.4)
+        watch = ("(() => { const q = (s) => document.querySelector(s); window.__more = q('.head .menu-btn'); window.__seen = {}; "
+                 "const note = () => { const p = q('.head .pill'); if (p) window.__seen[p.dataset.s] = 1; }; "
+                 "new MutationObserver(note).observe(q('main'), {childList: true, subtree: true, attributes: true}); note(); return 1; })()")
+        threading.Thread(target=turns, daemon=True).start()
+        try:
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                            {"until": "!!document.querySelector('.head .pill') && !!document.querySelector('.head .menu-btn')", "ms": 8000},
+                            {"eval": watch},
+                            {"until": "window.__seen.busy === 1 && window.__seen.idle === 1", "ms": 15000},
+                            {"eval": "[window.__more === document.querySelector('.head .menu-btn'), window.__more.isConnected, Object.keys(window.__seen)]"})
+        finally:
+            stop.set()
+        self.assertTrue(got[3]["until"], got)
+        self.assertEqual(got[-1]["eval"][:2], [True, True], got)   # the header was redrawn for the new state, the button is the same node
+
+    def test_header_more_button_kept_across_snapshots_still_opens_and_closes_its_menu(self):
+        # a node kept from an earlier snapshot does what a new one would; the open menu is redrawn and stays open
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        stop = threading.Event()
+
+        def snapshots():
+            n = 0
+            while not stop.wait(0.15):
+                n += 1
+                self.ev("session.said", "a", text=f"word {n}")
+        count = ("(() => { window.__n = 0; new MutationObserver((ms) => { for (const m of ms) if ((m.target.nodeType === 1 ? m.target : "
+                 "m.target.parentElement)?.closest('.feed')) window.__n++; }).observe(document.querySelector('main'), "
+                 "{childList: true, subtree: true, characterData: true}); return 1; })()")
+        click = "(document.querySelector('.head .menu-btn').click(), 1)"
+        threading.Thread(target=snapshots, daemon=True).start()
+        try:
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                            {"until": "!!document.querySelector('.head .menu-btn')", "ms": 8000},
+                            {"eval": count},
+                            {"until": "window.__n >= 6", "ms": 8000},   # snapshots keep the button for a while before it is pressed
+                            {"eval": click},
+                            {"until": "!!document.querySelector('.head .menu')", "ms": 8000},
+                            {"eval": "window.__n = 0"},
+                            {"until": "window.__n >= 6", "ms": 8000},   # six more snapshots with the menu open
+                            {"eval": "!!document.querySelector('.head .menu')"},
+                            {"eval": click},
+                            {"until": "!document.querySelector('.head .menu')", "ms": 8000})
+        finally:
+            stop.set()
+        self.assertTrue(got[3]["until"] and got[5]["until"] and got[7]["until"] and got[10]["until"], got)
+        self.assertIs(got[8]["eval"], True, got)
 
     def test_flow_tip_of_a_dot_with_no_messages_shows_no_zero_counts(self):
         # "sent 0 · received 0" under a name says nothing: the counts line is there only when there is a number

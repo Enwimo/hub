@@ -1705,7 +1705,7 @@ refresh themselves once a day (`hub marketplace update`), and only the owner ins
  "rights": {"page": true, "process": "python3 main.py"}}
 ```
 
-`source` is `"./path"` (a folder in the catalog repo), `{"github": "owner/repo", "sha", "subdir"?}` or `{"git": "<address>", "sha", "subdir"?}`; `type: "module"` is a core module (its `rights` is `{"capabilities": [...], "env": [...]}`). `rights` states the rights in the catalog's words, for the list: the hub checks them against the manifest at the
+`source` is `"./path"` (a folder in the catalog repo), `{"github": "owner/repo", "sha", "subdir"?}` or `{"git": "<address>", "sha", "subdir"?}`; `type: "module"` is a core module (its `rights` is `{"capabilities": [...], "env": [...]}`). `added` (`"YYYY-MM-DD"`, optional) is the day the entry came into the catalog: "Newest first" in Settings → Plugins sorts by it, entries without it go last. `rights` states the rights in the catalog's words, for the list: the hub checks them against the manifest at the
 commit, and code that asks for more than promised is not installed. To check your catalog before publishing, use
 `hub marketplace validate <folder>`.
 
@@ -1869,6 +1869,14 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   file's size, `cap` its cap in KB (`agents.profile_max_kb`, `agents.profile_max_kb_for`) or `null` with no cap; an agent
   without a file yet has `kb: 0` and no items. Not an agent (no such session, an executor, a removed one): 404 `{error,
   agent}` — a hub without this API answers an unknown GET with 404 `{error}` and no `agent`.
+  The answer also has `base` (API 1.44), what the agent was taught from the start (an older core leaves it out): `{package,
+  skills, principles, evals}`. `package` is `{name, version}` of the specialist package the agent was installed from
+  (the specialists plugin's `<state>/specialists/state.json` and `packages/<package>/`; the core only reads them), `null`
+  for an agent without one. `skills` is `[{name, description}]`: the package's own skills, then the ones the host loaded
+  for the agent (`plugin:skill`, the description is cut at 300 characters); `principles` is the package's CLAUDE.md
+  without the agent's own `specialists:local` block, an item as above, `src` only; `evals` is `[{name, cases}]`, one per
+  file of the package's `evals/` (`cases`, the numbered cases in it, or `null`). Names, a version, descriptions and
+  numbers only: no path and no field of the plugin's record. Nothing is written.
 - Actions (POST, JSON): `/api/send` `{session, text, attachments, quote, card}` is a message (with `quote` it is a reply to a
   line; with `card: "qN"` it is an answer to that session question card: another session's, a closed or a stale `qN` still has
   its words delivered to the session, but they do not become an answer to another card or form; without `card` the words
@@ -2119,7 +2127,9 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   once, `owner` means only on the owner's word; `until` is when the window resets, and `queued` is how many are waiting in the queue.
   Since 1.30, alongside it there is `gate`, the budget gate (hub.json `budget.owner_gate`, `true` by default): `false` means the
   owner's words do not wait at the limit: in `economy` the queue is not held (only `--work normal` on a cheap pair), and in
-  `owner` they wait for the window to reset.
+  `owner` they wait for the window to reset. With hub.json `budget.until_limit: true` (`false` by default) `economy` never
+  comes, `owner` comes only when no account is free (a real limit rejection, whatever the pool's switch threshold), `gate`
+  is `false`, and the hub session gets no lines about the mode.
 - Tasks in the snapshot (`delegations`, API 1.30): a handed-in task of a deleted executor goes to the archive after two days,
   `state: "archived"` (the fact `core.archived`); for such an entry `context` and `reply` are only the beginnings of the texts
   (`trimmed`), and the full answer is in the journal and in the task's record. Since 1.31 the snapshot carries only open
@@ -2343,11 +2353,11 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   chunk; at most 16 are open, the oldest go first) is 404; a wrong `offset` (not ASCII digits, or none with `id`) is
   400; a chunk that would take the recording past 20 MB is 413 and ends the session; a refusal before the body is read
   closes the connection. Session files are readable by the owner only (0600).
-- Plugin catalogs (API 1.30, the marketplaces spec): `GET /api/marketplaces` → `{catalogs: [{name, source, official, commit, updated, entries, skipped, problem, error, description}], entries: [{name, catalog, type: "plugin" | "module", pinned, version?, description?, category?, author?, tags?, hubs?, rights?, revoked?, icon, repo?, installed?, newer?, wider?}], official}`: `catalogs` are the connected catalogs (`problem` is why it cannot be read, `skipped` is how many entries the
+- Plugin catalogs (API 1.30, the marketplaces spec): `GET /api/marketplaces` → `{catalogs: [{name, source, official, commit, updated, entries, skipped, problem, error, description}], entries: [{name, catalog, type: "plugin" | "module", pinned, version?, description?, category?, author?, tags?, hubs?, added?, rights?, revoked?, icon, repo?, installed?, newer?, wider?}], official}`: `catalogs` are the connected catalogs (`problem` is why it cannot be read, `skipped` is how many entries the
   check discarded), and `entries` are the entries of the readable ones; `installed` is the key of the installed plugin or
   module, `newer: true` means the catalog has a newer version, `wider` is what the new version asks for beyond what was
   approved, in the catalog's words (`null` means the catalog did not name the rights, and the install will ask); `rights` is
-  the catalog's words, not a permission. `GET /api/marketplaces/icon?catalog=<name>&entry=<entry>` is the entry's icon from the
+  the catalog's words, not a permission; `added` (API 1.44) is the day the entry came into its catalog. `GET /api/marketplaces/icon?catalog=<name>&entry=<entry>` is the entry's icon from the
   catalog clone (the page does not go to foreign servers; up to 256 KB). To install: `POST /api/plugins/install` `{entry: "<entry>@<catalog>", preview?: true, accept?: true, at?}`: exactly the entry at the catalog's commit. `preview: true`
   installs nothing: 200 `{ok, at, preview}` gives the rights the plugin will ask for according to its manifest at this commit
   (`at` is the catalog's commit; send the same one with the install: if the catalog was updated in the meantime, it is

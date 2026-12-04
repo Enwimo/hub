@@ -12,6 +12,7 @@ import { clearSessionQuery, extNavs, ordered, searchHeld, sessionQuery, slotNode
   from "./ext.js";
 import { claim, mergeInto, stand } from "./reconcile.js";
 import { starCard } from "./starcard.js";
+import { onWaits, waitsShown } from "./tabs.js";
 import { isOpen, setOpen, foldDefault } from "./fold.js";
 import { matcher, setKeyboards } from "./names.js";
 import { layout, explicitGroup, hasGroup, addGroup, resetLayout, renaming, renameField, keepingEditor, startRenaming,
@@ -691,10 +692,13 @@ function attentionPill() {
 // in the title and a red dot on the icon; the number goes to the app badge where the browser has one. It is a state, not
 // a "seen" mark: it stays on the active tab until the question is answered. The icon <link> is replaced (Chrome rereads a
 // new element, not a changed href) only when the count changes — a snapshot comes several times a minute. The hub name
-// comes from settings; the tab title matches the hub row
+// comes from settings; the tab title matches the hub row. A background tab without its own stream shows the count told
+// by the tab that streams (tabs.js), so the title stays live in every tab
 let tabWaits = null;   // null: the first snapshot syncs the app badge even at 0 (a reload keeps the OS badge)
+onWaits(() => tabSignal());
 function tabSignal() {
-  const items = waitingItems(), n = items.length, name = hubLabel();
+  if (!S.snap) return;
+  const items = waitingItems(), n = waitsShown(items.length), name = hubLabel();
   try { notifyWaiting(items); } catch { /* the notifications never stop the title and the badge */ }
   const title = n ? `(${n}) ${name}` : name;
   if (document.title !== title) document.title = title;
