@@ -1273,6 +1273,28 @@ class Release(unittest.TestCase):
             self.release(platforms=("mac-x64",), parts=self.parts)
         self.assertFalse(os.path.exists(os.path.join(self.cache, "elsewhere")))
 
+    def test_the_install_screen_reads_gits_download_from_the_installers_lines(self):
+        """install.py's Course: envfetch's own lines of git as the desktop app's steps (its bytes from the size it
+        names and the share it says), nothing of another part, and a failure of no network said as such."""
+        spec = importlib.util.spec_from_file_location("hub_install_course", os.path.join(PKG, "install.py"))
+        inst = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(inst)
+        path = os.path.join(self.src, "course.jsonl")
+        c = inst.Course({"HUB_INSTALL_PROGRESS": path})
+        for line in ("git 2.56.0: downloading 65 MB from https://example.test/dugite.tar.gz", "git: 30%", "git: 100%",
+                     "git: download 1 of 3 did not work out: x", "cryptography: 50%", "git: in place"):
+            c(line)
+        c.failed("the environment is not ready (OSError): <urlopen error [Errno -2] Name or service not known>")
+        c.failed("the environment is not ready (OSError): not the pinned 9 bytes")
+        with open(path) as f:
+            got = [json.loads(x) for x in f]
+        self.assertEqual(got[:4], [{"step": "git", "done": 0, "total": 65000000},
+                                   {"step": "git", "done": 19500000, "total": 65000000},
+                                   {"step": "git", "done": 65000000, "total": 65000000}, {"step": "git", "ok": True}])
+        self.assertIs(got[4]["offline"], True)
+        self.assertNotIn("offline", got[5])
+        inst.Course({})("git: 30%")   # no file named: nothing written, nothing raised
+
     def test_a_mac_s_git_comes_from_its_builder_at_install(self):
         # owner 2026-12-04 («why carry its code and grow the package?»): a Mac's git (dugite-native) is no part of the
         # archive either; install.py prepare downloads it from its release, and the shell's map names it already
@@ -1294,9 +1316,13 @@ class Release(unittest.TestCase):
         inst = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(inst)
         fake = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", "")   # noqa: E731
+        course = os.path.join(self.src, "course.jsonl")   # the desktop app's install screen (HUB_INSTALL_PROGRESS)
         with mock.patch.object(inst, "WINDOWS", False), contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertIsNone(inst.prepare(top, run=fake))
+            self.assertIsNone(inst.prepare(top, run=fake, course=inst.Course({"HUB_INSTALL_PROGRESS": course})))
         self.assertIn("git: in place", err.getvalue())
+        with open(course) as f:
+            lines = [json.loads(x) for x in f]
+        self.assertEqual((lines[0]["step"], lines[0]["done"], lines[-1]), ("git", 0, {"step": "git", "ok": True}))
         self.assertTrue(os.access(os.path.join(top, "runtime", "git", "bin", "git"), os.X_OK))
         self.assertEqual(os.readlink(os.path.join(top, "runtime", "git", "libexec", "git-core", "git-upload-pack")),
                          "../../bin/git")                                        # dugite's own links stay

@@ -128,8 +128,8 @@ test("no hub on the machine: the install screen runs the line's script, shows it
     retry: document.getElementById("error").hidden,
     prefs: typeof window.require,
   }));
-  assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["code", "now"], ["service", "wait"], ["start", "wait"],
-    ["git", "wait"], ["claude", "wait"], ["chrome", "wait"]]);
+  assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["git", "done"], ["code", "now"], ["service", "wait"],
+    ["start", "wait"], ["claude", "wait"], ["chrome", "wait"]]);
   assert.equal(seen.title, "Setting up the hub");
   assert.ok(seen.bar >= 20 && seen.bar < 40, String(seen.bar));   // the hub's own downloads are most of what is left
   assert.equal(seen.retry, true);   // nothing to press while it runs
@@ -182,8 +182,8 @@ test("after the first start: Claude Code and Chrome download on the same screen,
     bar: Number(document.getElementById("bar").getAttribute("aria-valuenow")),
     note: document.getElementById("note").textContent,
   }));
-  assert.deepEqual(seen.steps.slice(4), [["start", "done", "The hub's first start", "done"],
-    ["git", "done", "git: the Mac's own, or downloading it", "done"],
+  assert.deepEqual(seen.steps.slice(2, 3), [["git", "done", "Downloading git from GitHub", "done"]]);
+  assert.deepEqual(seen.steps.slice(5), [["start", "done", "The hub's first start", "done"],
     ["claude", "now", "Downloading Claude Code from Anthropic", "100 of 400 MB"],
     ["chrome", "now", "Downloading Chrome for the agents from Google", "50 of 200 MB"]]);
   assert.match(seen.left, /^(About \d+ min left|Less than a minute left)$/);
@@ -216,10 +216,31 @@ test("no network for the downloads: the hub is installed, the words say so, Try 
   assert.equal(seen.title, "No network");
   assert.equal(seen.open, "Open the hub");   // the hub is installed: it opens all the same
   assert.equal(seen.words, "Claude Code, Chrome did not download: there is no network.");
-  assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["code", "done"], ["service", "done"], ["start", "done"],
-    ["git", "done"], ["claude", "fail"], ["chrome", "fail"]]);
+  assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["git", "done"], ["code", "done"], ["service", "done"],
+    ["start", "done"], ["claude", "fail"], ["chrome", "fail"]]);
   assert.equal(seen.action, "Try again");
   await shot(screen, "setup-offline");
+  await screen.click("#retry");
+  const page = await windowAt(hub.webUrl);
+  await page.waitForSelector("#h");
+  assert.equal(runs(hub).length, 2);
+});
+
+test("no network for git, before anything of the hub: the app's own words, Try again, nothing to open", { skip: needsStand() }, async () => {
+  hub = await mainHub();
+  await hub.start(hub.ports, { bare: true });
+  const once = path.join(hub.home, "git-offline-once");
+  fs.writeFileSync(once, "");
+  app = await launch(hub, { ...ports(hub), STUB_GIT_OFFLINE_ONCE: once });
+  const screen = await windowAt("hubapp://setup/");
+  await screen.waitForSelector("#error:not([hidden])", { timeout: 30000 });
+  const seen = await screen.evaluate(() => ({
+    title: document.getElementById("title").textContent, words: document.getElementById("words").textContent,
+    git: document.querySelector('li[data-step="git"]').className, open: document.getElementById("open").hidden,
+  }));
+  assert.deepEqual(seen, { title: "No network", git: "fail", open: true,
+    words: "git did not download: there is no network. Nothing of the hub is installed yet; press \"Try again\" once the network is back." });
+  await shot(screen, "setup-git-offline");
   await screen.click("#retry");
   const page = await windowAt(hub.webUrl);
   await page.waitForSelector("#h");

@@ -5,7 +5,8 @@ course for the app (HUB_INSTALL_PROGRESS), then the hub's state folder with the 
 Its switches, files the e2e makes: STUB_HOLD — it waits while that file is there (the screen can be looked at);
 STUB_FAIL_ONCE — it fails once, with words, and removes the file; STUB_FETCH_HOLD — it waits in the middle of the
 downloads while that file is there; STUB_OFFLINE_ONCE — the downloads fail once for the network (exit 6, the hub
-installed), and it removes the file.
+installed), and it removes the file; STUB_GIT_OFFLINE_ONCE — git (the environment's install.py) finds no network
+once: exit 1, nothing of the hub installed.
 
     python3 installstand.py     prints {"url", "key", "seeds"} on one line, serves until its stdin closes
                                 (seeds: a folder of an app's Resources/seed for every build, <seeds>/<build>)
@@ -40,6 +41,16 @@ argv = sys.argv[1:]
 with open(os.environ["STUB_OUT"], "a") as f:
     f.write(json.dumps({"argv": argv, "app": os.environ.get("HUB_INSTALL_APP"), "state": os.environ.get("HUB_STATE_DIR"),
                         "seed": os.environ.get("HUB_INSTALL_SEED")}) + "\n")
+# the environment's own install.py: git from its builder's release (tools/package/install.py Course)
+say(step="git", done=0, total=65000000)
+git_off = os.environ.get("STUB_GIT_OFFLINE_ONCE")
+if git_off and os.path.exists(git_off):
+    os.remove(git_off)
+    say(fail="the environment is not ready (OSError): <urlopen error [Errno 8] nodename nor servname provided>",
+        log=os.environ.get("HUB_INSTALL_LOG") or "", offline=True)
+    sys.exit(1)
+say(step="git", done=65000000, total=65000000)
+say(step="git", ok=True)
 say(step="code")
 hold = os.environ.get("STUB_HOLD")
 end = time.time() + 60
@@ -71,9 +82,7 @@ say(step="service", ok=True)
 say(step="start")
 time.sleep(0.2)
 say(step="start", ok=True)
-# the hub's first downloads (setup.py fetch_programs): git (the system's here), Claude Code and Chrome side by side
-say(step="git")
-say(step="git", ok=True)
+# the hub's first downloads (setup.py fetch_programs): Claude Code and Chrome side by side
 say(step="claude")
 say(step="chrome")
 say(step="claude", done=0, total=400000000)

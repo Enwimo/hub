@@ -965,7 +965,7 @@ class BuiltFirstRun(unittest.TestCase):
                            cwd=m.DESKTOP, env={**os.environ, "HUB_DESKTOP_E2E_EXE": os.path.join(app, "Hub")},
                            capture_output=True, text=True, timeout=900)
         self.assertEqual(r.returncode, 0, r.stdout[-6000:] + r.stderr[-2000:])
-        self.assertIn("# pass 6", r.stdout)   # with the hub's first downloads and their failure for the network
+        self.assertIn("# pass 8", r.stdout)   # with git and the hub's first downloads, and their failures for the network
 
 
 if __name__ == "__main__":

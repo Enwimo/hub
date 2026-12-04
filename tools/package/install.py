@@ -21,6 +21,7 @@ What is the environment's, done here once (each step is harmless again):
 The arguments go on to setup.py as they are; its exit code is this one's. The stdlib only; nothing of the hub."""
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -34,6 +35,50 @@ SEALED = ".agents-hub-sealed"   # in the environment's folder: the steps above a
 
 def say(text):
     print(f"Hub by Icons8 install: {text}", file=sys.stderr, flush=True)
+
+
+class Course:
+    """The desktop app's install screen (install.sh --from-app hands it HUB_INSTALL_PROGRESS, setup.py writes there
+    too): envfetch's lines of a part the screen has a step of its own for (git) as JSON lines — {"step"} with its size,
+    {"step","done","total"}, {"step","ok"}; a failure of the environment as {"fail","log"[,"offline"]}. No file named:
+    nothing written."""
+    STEPS = ("git",)
+    START = re.compile(r"^(\w+)(?: [^:]*)?: downloading (\d+) MB from ")
+    SHARE = re.compile(r"^(\w+): (\d+)%$")
+    DONE = re.compile(r"^(\w+): in place$")
+    # what a download that found no network says (urllib, the socket): the screen says "no network", not the words
+    OFFLINE = ("urlopen error", "timed out", "Network is unreachable", "Name or service not known",
+               "nodename nor servname", "No route to host", "Temporary failure in name resolution")
+
+    def __init__(self, environ=None):
+        self.path = (os.environ if environ is None else environ).get("HUB_INSTALL_PROGRESS") or ""
+        self.total = {}
+
+    def write(self, **o):
+        if not self.path:
+            return
+        try:
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(o) + "\n")
+        except OSError:
+            pass   # the screen's course only: the install goes on
+
+    def __call__(self, text):
+        m = self.START.match(text) or self.SHARE.match(text) or self.DONE.match(text)
+        if not m or m.group(1) not in self.STEPS:
+            return
+        step = m.group(1)
+        if m.re is self.START:
+            self.total[step] = int(m.group(2)) * 1000000
+            self.write(step=step, done=0, total=self.total[step])
+        elif m.re is self.SHARE and self.total.get(step):
+            self.write(step=step, done=self.total[step] * min(100, int(m.group(2))) // 100, total=self.total[step])
+        elif m.re is self.DONE:
+            self.write(step=step, ok=True)
+
+    def failed(self, why):
+        self.write(fail=why, log=os.environ.get("HUB_INSTALL_LOG") or "",
+                   **({"offline": True} if any(s in why for s in self.OFFLINE) else {}))
 
 
 def log(text):
@@ -155,11 +200,13 @@ def _envfetch(env):
     return mod
 
 
-def prepare(env, run=subprocess.run):
-    """The environment's own steps, once (SEALED marks them done). -> None, or why it is not ready."""
+def prepare(env, run=subprocess.run, course=None):
+    """The environment's own steps, once (SEALED marks them done). course — the app's screen (Course). -> None, or
+    why it is not ready."""
     if os.path.exists(os.path.join(env, SEALED)):
         return None
-    tell = lambda text: (say(text), log(text))   # noqa: E731
+    course = course or (lambda text: None)
+    tell = lambda text: (say(text), log(text), course(text))   # noqa: E731
     try:
         if WINDOWS and os.path.isfile(os.path.join(env, "app.py")):
             sys.path.insert(0, env)
@@ -201,13 +248,15 @@ def main(argv, run=subprocess.run):
             f"{value(argv, '--contract')!r}: run the install line again (it brings a matching script)")
         return 64
     env = os.path.abspath(value(argv, "--env") or HERE)
+    course = Course()
     try:
-        why = prepare(env, run)
+        why = prepare(env, run, course)
     except OSError as e:
         why = f"{type(e).__name__}: {e}"
     if why:
         say(why)
         log(why)
+        course.failed(why)
         return 1
     code = code_to_run(state_dir(argv))
     setup = os.path.join(code, SETUP)

@@ -14,20 +14,21 @@ import { personsEnv } from "./hubcmd.mjs";
 export const BASH = "/bin/bash";
 export const LINK = "desktop.json";
 // the steps the app's screen shows, in order: the machine and the release, the environment (its download and unpack),
-// the hub's code, its service, its first start; then git (the system's, or downloaded), Claude Code and Chrome for the
-// agents, which the app never carries (their licenses give no right to hand them out): the hub's first start downloads
-// them from their makers, side by side, and setup.py says their bytes (deploy/oneline/README.md). The sign-in comes
-// after, on the hub's own page
-export const STEPS = Object.freeze(["check", "env", "code", "service", "start", "git", "claude", "chrome"]);
-// the steps with bytes to download; the last three go at once — one of them starting says nothing of another's end
+// git (the app carries none: the environment's install.py downloads it from its builder's release before anything of
+// the hub — tools/package/envfetch.py), the hub's code, its service, its first start; then Claude Code and Chrome for
+// the agents, which the app never carries either (their licenses give no right to hand them out): the hub's first start
+// downloads them from their makers, side by side, and setup.py says their bytes (deploy/oneline/README.md). The sign-in
+// comes after, on the hub's own page
+export const STEPS = Object.freeze(["check", "env", "git", "code", "service", "start", "claude", "chrome"]);
+// the steps with bytes to download; the last two go at once — one of them starting says nothing of the other's end
 const DOWNLOADS = Object.freeze(["env", "git", "claude", "chrome"]);
-const PARALLEL = Object.freeze(["git", "claude", "chrome"]);
+const PARALLEL = Object.freeze(["claude", "chrome"]);
 // what the steps after the environment take, roughly, for the time left: the code, the service and the first start;
-// and the bytes the hub downloads after it — Claude Code ≈ 384 MB and Chrome for Testing ≈ 193 MB (December 2026) —
-// at the environment's speed, while that is the only speed there is
+// and the bytes downloaded after it — git ≈ 65 MB, Claude Code ≈ 384 MB and Chrome for Testing ≈ 193 MB (December
+// 2026) — at the environment's speed, while that is the only speed there is
 const AFTER_ENV_S = 60;
-const AFTER_ENV_BYTES = 580e6;
-// setup.py's exit: the hub installed and up, git, Claude Code or Chrome did not come (the words say why; the hub tries
+const AFTER_ENV_BYTES = 645e6;
+// setup.py's exit: the hub installed and up, Claude Code or Chrome did not come (the words say why; the hub tries
 // again by itself) — "Open the hub" beside "Try again"
 export const FETCH_FAILED = 6;
 const STDERR_TAIL = 4000;
@@ -164,11 +165,7 @@ export class Course {
     if (!o) return;
     if (o.fail !== undefined) {
       this.error = { words: o.fail, log: o.log, offline: o.offline === true };
-      // the steps that run (both downloads may); a refusal before any step said it began (setup.py's checks) — the
-      // first one not done
-      const now = STEPS.filter((s) => this.states[s] === "now");
-      const first = STEPS.find((s) => this.states[s] !== "done");
-      for (const s of now.length ? now : first ? [first] : []) this.states[s] = "fail";
+      this.blame();
       return;
     }
     if (o.say !== undefined) {
@@ -205,11 +202,15 @@ export class Course {
       const last = String(stderr).trim().split("\n").filter(Boolean).at(-1) || "";
       this.error = { words: last.replace(/^Hub by Icons8 install: /, "") || this.said || "", log: "" };
     }
-    if (!STEPS.some((s) => this.states[s] === "fail")) {
-      const now = STEPS.filter((s) => this.states[s] === "now");
-      const first = STEPS.find((s) => this.states[s] !== "done");
-      for (const s of now.length ? now : first ? [first] : []) this.states[s] = "fail";
-    }
+    if (!STEPS.some((s) => this.states[s] === "fail")) this.blame();
+  }
+
+  // which steps a failure is of: those that run (both downloads may); a refusal before any step said it began
+  // (setup.py's checks) — the first one not done, never git that said nothing (an environment ready before: no download)
+  blame() {
+    const now = STEPS.filter((s) => this.states[s] === "now");
+    const first = STEPS.find((s) => this.states[s] !== "done" && !(s === "git" && this.states[s] === "wait"));
+    for (const s of now.length ? now : first ? [first] : []) this.states[s] = "fail";
   }
 
   // seconds left, or null when it cannot be told: the rest of the downloads under way at their speed — while the
@@ -239,8 +240,8 @@ export class Course {
 }
 
 // the share of the whole install done, 0..1, for the bar: the downloads are most of the time — the environment (none
-// from the .dmg, which carries it), git (none where the system has it), Claude Code (≈ 384 MB) and Chrome (≈ 193 MB)
-const WEIGHTS = { check: 0.02, env: 0.25, code: 0.05, service: 0.03, start: 0.07, git: 0.08, claude: 0.33, chrome: 0.17 };
+// from the .dmg, which carries it), git (≈ 65 MB), Claude Code (≈ 384 MB) and Chrome (≈ 193 MB)
+const WEIGHTS = { check: 0.02, env: 0.25, git: 0.08, code: 0.05, service: 0.03, start: 0.07, claude: 0.33, chrome: 0.17 };
 export function share(view) {
   let sum = 0;
   for (const { id, state } of view.steps) {
@@ -288,7 +289,10 @@ export function render(view, tr, mode = "install") {
     left,
     speed: view.speed > 0 && view.steps.some((s) => DOWNLOADS.includes(s.id) && s.state === "now")
       ? tr("app.setup.speed", { n: (view.speed / MB).toFixed(1) }) : "",
-    error: failed ? (view.error?.words || tr("app.setup.failed_hint")) : "",
+    // no network before the hub was installed (git: the environment's installer speaks no language of the person's) —
+    // the app's own words; after it, setup.py's words, in the person's language
+    error: !failed ? "" : view.error?.offline && !view.installed ? tr("app.setup.offline_before")
+      : (view.error?.words || tr("app.setup.failed_hint")),
     log: failed && view.error?.log ? view.error.log : "",
     note: tr("app.setup.note"),
   };

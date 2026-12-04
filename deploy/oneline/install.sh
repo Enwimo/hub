@@ -26,7 +26,7 @@
 #                             browser (the app shows the page); the app's path goes to setup.py (HUB_INSTALL_APP: the
 #                             service carries the app's name in "Login Items", <state>/desktop.json); the course goes as
 #                             JSON lines to fd 3 when it is open: {"step"}, {"step","done","total"}, {"step","ok"},
-#                             {"say"}, {"fail","log"} - steps check, env, code, service, start, then git, claude, chrome
+#                             {"say"}, {"fail","log"} - steps check, env, git, code, service, start, claude, chrome
 #                             (the hub's first downloads; one that did not come: exit 6, the hub is installed)
 #   --associate               with --from-app: a hub that stands only gets the app's identifier in its agent's file
 #                             (deploy/mac/app.py associate) - no download, no launchctl, nothing else

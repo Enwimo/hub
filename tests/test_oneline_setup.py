@@ -229,7 +229,7 @@ class Base(unittest.TestCase):
         # the app's install follows the hub's first downloads (fetch_programs): never a real job.py from a test — both
         # in place unless a test says otherwise (Fetch)
         done = mock.patch("modules.setup.setup.Setup", FakeSetup(claude=[{"state": "ok", "own": True}],
-                                                                 chrome=[{"state": "ok"}], git=[{"state": "ok"}]))
+                                                                 chrome=[{"state": "ok"}]))
         done.start()
         self.addCleanup(done.stop)
         root = mock.patch.object(self.setup, "ROOT", os.path.join(self.env, "code-seed"))   # as the seed's setup.py runs
@@ -1128,12 +1128,9 @@ class FakeSetup:
     """modules.setup.setup.Setup of a hub as fetch_programs reads it: every look at an item takes the next of its
     script (the last one stays); run — the steps it was asked to start."""
 
-    def __init__(self, claude, chrome, app=True, cfg=None, git=None):
-        """git None: a code with no git step of its own (no item_git at all)."""
-        self.script = {"claude": list(claude), "chrome": list(chrome), "git": list(git or [])}
+    def __init__(self, claude, chrome, app=True, cfg=None):
+        self.script = {"claude": list(claude), "chrome": list(chrome)}
         self.app, self.config, self.runs = app, cfg or {}, []
-        if git is not None:
-            self.item_git = lambda: {"id": "git", **self._next("git")}
 
     def __call__(self, state, config, repo=None, **kw):
         self.repo = repo
@@ -1197,15 +1194,11 @@ class Fetch(Base):
                     {"state": "ok", "own": True}],
             chrome=[{"state": "todo", "available": True, "job": None},
                     {"state": "running", "available": True, "job": self.job("running", progress=[50, 200])},
-                    {"state": "ok"}],
-            git=[{"state": "todo", "available": True, "job": None},
-                 {"state": "running", "available": True, "job": self.job("running", progress=[7, 70])},
-                 {"state": "ok"}])
+                    {"state": "ok"}])
         code, lines = self.run_with(fake)
         self.assertEqual(code, 0, self.out)
-        self.assertEqual(sorted(fake.runs), ["chrome", "claude", "git"])   # none under way at the first look: begun here
-        self.assertEqual([x for x in lines if x.get("step") == "git"],
-                         [{"step": "git"}, {"step": "git", "done": 7, "total": 70}, {"step": "git", "ok": True}])
+        self.assertEqual(sorted(fake.runs), ["chrome", "claude"])   # neither under way at the first look: begun here
+        self.assertFalse([x for x in lines if x.get("step") == "git"])   # git is the environment's install.py's
         steps = [x for x in lines if x.get("step") in ("claude", "chrome")]
         self.assertEqual([x for x in steps if x["step"] == "claude"],
                          [{"step": "claude"}, {"step": "claude", "done": 100, "total": 1000},
@@ -1274,13 +1267,6 @@ class Fetch(Base):
                 self.assertEqual((code, fake.runs), (0, []))
                 self.assertIn({"step": "claude", "ok": True}, lines)
                 self.assertIn({"step": "chrome", "ok": True}, lines)
-                # a code with no git step of its own (before the hub downloads git): said done, nothing waited for
-                self.assertIn({"step": "git", "ok": True}, lines)
-                self.assertNotIn({"step": "git"}, lines)
-        # the system's git, or one the hub cannot download here: nothing begun
-        fake = FakeSetup(claude=[{"state": "ok", "own": True}], chrome=[{"state": "ok"}], git=[{"state": "ok"}])
-        self.assertEqual(self.run_with(fake)[0], 0)
-        self.assertEqual(fake.runs, [])
 
     def test_a_job_that_never_begins_is_a_failure_not_a_wait_for_ever(self):
         fake = FakeSetup(claude=[{"state": "todo", "pending": True, "job": None}], chrome=[{"state": "ok"}])
@@ -1290,14 +1276,13 @@ class Fetch(Base):
         self.assertEqual(fake.env["HUB_STATE_DIR"], self.state)   # the probes asked this hub's folder
 
     def test_a_step_the_hub_s_code_refuses_is_said_at_once(self):
-        fake = FakeSetup(claude=[{"state": "ok", "own": True}], chrome=[{"state": "ok"}],
-                         git=[{"state": "todo", "available": True, "job": None}])
-        fake.refuse = ("git",)
+        fake = FakeSetup(claude=[{"state": "ok", "own": True}], chrome=[{"state": "todo", "available": True, "job": None}])
+        fake.refuse = ("chrome",)
         code, lines = self.run_with(fake)
         self.assertEqual(code, 6, self.out)
         fail = [x for x in lines if "fail" in x][0]["fail"]
         # its refusal, not "the download did not begin", and no promise that the hub tries again (it will not)
-        self.assertEqual(fail, i18n.tr("en", "cli.oneline.fetch_refused", what="git", why="git: step"))
+        self.assertEqual(fail, i18n.tr("en", "cli.oneline.fetch_refused", what="Chrome", why="chrome: step"))
 
     def test_a_download_is_followed_as_long_as_its_job_lives(self):
         """No time limit of its own: a slow download is followed to its end (a long run of looks under way), and a job
@@ -1808,8 +1793,8 @@ class Mac(Base):
         steps = [(x["step"], bool(x.get("ok"))) for x in lines if "step" in x]
         # then the hub's first downloads (Fetch): both already in place here
         self.assertEqual(steps, [("code", False), ("code", True), ("service", False), ("service", True),
-                                 ("start", False), ("start", True), ("git", False), ("claude", False),
-                                 ("chrome", False), ("git", True), ("claude", True), ("chrome", True)])
+                                 ("start", False), ("start", True), ("claude", False), ("chrome", False),
+                                 ("claude", True), ("chrome", True)])
         first = self.agent()
         self.run_.calls.clear()
         self.running = True   # the hub the first run started answers

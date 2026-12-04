@@ -33,12 +33,13 @@ What decides is in plain modules with their own tests (`menus`, `contextmenu`, `
   (`hubapp://setup`, its own preload) runs the line's `install.sh` of this release — `Contents/Resources/install/` in a
   built app, `deploy/oneline/install.sh` in a checkout — with `/bin/bash … --from-app <the app>`, reading its course from
   fd 3: the steps, the bar with the megabytes and the time left; a failure in words with "Try again" and the install
-  log. After the hub's first start the same screen shows git (the Mac's own, or downloaded), Claude Code and Chrome for
-  the agents downloading from their makers (the app never carries them, nor ffmpeg — the owner's decision on their
-  licenses), each with its megabytes; no network — "No network", the hub already installed, and "Try again" starts the
-  downloads. Nothing
-  is asked. Done — the hub's window takes its place; the sign-in is on the page's own setup bar. Started at login it
-  installs nothing; right after the last hub was removed it waits for a press.
+  log. The app carries none of git, Claude Code, Chrome or ffmpeg (the owner's decision on their licenses): right after
+  the environment the screen shows git downloading (the environment's installer, from GitHub), after the hub's first
+  start Claude Code and Chrome for the agents (from Anthropic and Google), each with its megabytes. No network for git:
+  "No network", nothing of the hub installed yet, "Try again". No network for the other two: the hub is installed —
+  "Try again" starts the downloads, "Open the hub" takes its window and its page goes on with them. Nothing is asked.
+  Done — the hub's window takes its place; the sign-in is on the page's own setup bar. Started at login it installs
+  nothing; right after the last hub was removed it waits for a press.
 - **A check build** (`desktop.py --only-hub <name>`, tried on a person's own Mac) sees only its hubs and installs only
   its own one instance on the same screen (`install.sh … --instance <name>`): never a main hub, never another hub's
   folder or command.
