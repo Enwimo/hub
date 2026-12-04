@@ -14,11 +14,19 @@ import { personsEnv } from "./hubcmd.mjs";
 export const BASH = "/bin/bash";
 export const LINK = "desktop.json";
 // the steps the app's screen shows, in order: the machine and the release, the environment (its download and unpack),
-// the hub's code, its service, its first start. Claude Code, Chrome for the agents and the sign-in come after, on the
-// hub's own page (its setup bar), and are not repeated here
-export const STEPS = Object.freeze(["check", "env", "code", "service", "start"]);
-// what the steps after the environment take, roughly, for the time left: the code, the service and the first start
+// the hub's code, its service, its first start; then Claude Code and Chrome for the agents, which the app never
+// carries (their licenses give no right to hand them out): the hub's first start downloads them from Anthropic and
+// Google, side by side, and setup.py says their bytes (deploy/oneline/README.md). The sign-in comes after, on the hub's
+// own page
+export const STEPS = Object.freeze(["check", "env", "code", "service", "start", "claude", "chrome"]);
+// the steps with bytes to download; the last two go at once — one of them starting says nothing of the other's end
+const DOWNLOADS = Object.freeze(["env", "claude", "chrome"]);
+const PARALLEL = Object.freeze(["claude", "chrome"]);
+// what the steps after the environment take, roughly, for the time left: the code, the service and the first start;
+// and the bytes the hub downloads after it — Claude Code ≈ 384 MB and Chrome for Testing ≈ 193 MB (December 2026) —
+// at the environment's speed, while that is the only speed there is
 const AFTER_ENV_S = 60;
+const AFTER_ENV_BYTES = 580e6;
 const STDERR_TAIL = 4000;
 const ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
@@ -29,7 +37,7 @@ export function installerPath({ packaged, resources, root, env = process.env }) 
   return packaged ? path.join(resources, "install", "install.sh") : path.join(root, "..", "deploy", "oneline", "install.sh");
 }
 
-// the app's own copy of its release (Resources/seed: the environment, Claude Code, Chrome — tools/package/desktop.py)
+// the app's own copy of its release (Resources/seed: the environment only — tools/package/desktop.py)
 // for `install.sh --seed`, or null: a lean build (the update's zip has no seed folder at all), a checkout. A folder
 // that is there is the only source: a damaged one is refused by the script ("download the app again"), never replaced by
 // a download. A new hub only: a repair runs the hub's own code, whose release may be newer than the app's (its
@@ -114,7 +122,9 @@ export function parseLine(line) {
     return null;
   }
   if (!o || typeof o !== "object" || Array.isArray(o)) return null;
-  if (typeof o.fail === "string") return { fail: o.fail.slice(0, 2000), log: typeof o.log === "string" ? o.log : "" };
+  if (typeof o.fail === "string") {
+    return { fail: o.fail.slice(0, 2000), log: typeof o.log === "string" ? o.log : "", ...(o.offline === true ? { offline: true } : {}) };
+  }
   if (typeof o.say === "string") return { say: o.say.slice(0, 2000) };
   if (!STEPS.includes(o.step)) return null;
   const out = { step: o.step };
@@ -123,8 +133,8 @@ export function parseLine(line) {
   return out;
 }
 
-// the course of one run, as the screen shows it: each step waits, runs, is done or failed; the bytes of the environment,
-// the speed and the time left; the failure in words with the install log
+// the course of one run, as the screen shows it: each step waits, runs, is done or failed; the bytes of each download,
+// the speed and the time left; the failure in words with the install log (offline: the network was not there)
 export class Course {
   constructor({ now = () => Date.now() } = {}) {
     this.now = now;
@@ -133,41 +143,49 @@ export class Course {
 
   reset() {
     this.states = Object.fromEntries(STEPS.map((s) => [s, "wait"]));
-    this.bytes = { done: 0, total: 0 };
-    this.first = null;      // [time, bytes] of the first size of the download
-    this.speed = 0;         // bytes a second
+    this.bytes = Object.fromEntries(DOWNLOADS.map((s) => [s, { done: 0, total: 0 }]));
+    this.first = {};        // step → [time, bytes] of its first size
+    this.speeds = {};       // step → bytes a second
     this.said = "";
-    this.error = null;      // {words, log}
+    this.error = null;      // {words, log, offline}
     this.status = "running";   // running, done, failed
+  }
+
+  // the bytes a second of the downloads under way now, together
+  get speed() {
+    return DOWNLOADS.reduce((sum, s) => sum + (this.states[s] === "now" ? this.speeds[s] || 0 : 0), 0);
   }
 
   feed(o) {
     if (!o) return;
     if (o.fail !== undefined) {
-      this.error = { words: o.fail, log: o.log };
-      // the step that runs; a refusal before any step said it began (setup.py's checks) — the first one not done
-      const now = STEPS.find((s) => this.states[s] === "now") || STEPS.find((s) => this.states[s] !== "done");
-      if (now) this.states[now] = "fail";
+      this.error = { words: o.fail, log: o.log, offline: o.offline === true };
+      // the steps that run (both downloads may); a refusal before any step said it began (setup.py's checks) — the
+      // first one not done
+      const now = STEPS.filter((s) => this.states[s] === "now");
+      const first = STEPS.find((s) => this.states[s] !== "done");
+      for (const s of now.length ? now : first ? [first] : []) this.states[s] = "fail";
       return;
     }
     if (o.say !== undefined) {
       this.said = o.say;
       return;
     }
-    const i = STEPS.indexOf(o.step);
-    for (const s of STEPS.slice(0, i)) if (this.states[s] !== "done") this.states[s] = "done";   // a step said nothing of its end
+    // a step said nothing of its end: done once a later one starts — never one of the downloads that go side by side
+    const i = PARALLEL.includes(o.step) ? STEPS.indexOf(PARALLEL[0]) : STEPS.indexOf(o.step);
+    for (const s of STEPS.slice(0, i)) if (this.states[s] !== "done") this.states[s] = "done";
     this.states[o.step] = o.ok ? "done" : "now";
-    if (o.step === "env") {
-      if (o.total) this.bytes.total = o.total;
-      if (o.done !== undefined) {
-        const t = this.now();
-        if (!this.first) this.first = [t, o.done];
-        const [t0, b0] = this.first;
-        if (t - t0 >= 1000 && o.done > b0) this.speed = ((o.done - b0) * 1000) / (t - t0);
-        this.bytes.done = o.done;
-      }
-      if (o.ok) this.bytes.done = this.bytes.total;
+    const b = this.bytes[o.step];
+    if (!b) return;
+    if (o.total) b.total = o.total;
+    if (o.done !== undefined) {
+      const t = this.now();
+      if (!this.first[o.step]) this.first[o.step] = [t, o.done];
+      const [t0, b0] = this.first[o.step];
+      if (t - t0 >= 1000 && o.done > b0) this.speeds[o.step] = ((o.done - b0) * 1000) / (t - t0);
+      b.done = o.done;
     }
+    if (o.ok) b.done = b.total;
   }
 
   // the end of the script: its exit code and the end of its stderr (the words of a setup.py older than the app)
@@ -183,24 +201,30 @@ export class Course {
       this.error = { words: last.replace(/^Hub by Icons8 install: /, "") || this.said || "", log: "" };
     }
     if (!STEPS.some((s) => this.states[s] === "fail")) {
-      const now = STEPS.find((s) => this.states[s] === "now") || STEPS.find((s) => this.states[s] !== "done");
-      if (now) this.states[now] = "fail";
+      const now = STEPS.filter((s) => this.states[s] === "now");
+      const first = STEPS.find((s) => this.states[s] !== "done");
+      for (const s of now.length ? now : first ? [first] : []) this.states[s] = "fail";
     }
   }
 
-  // seconds left, or null when it cannot be told: the download's rest at its speed and the steps after it
+  // seconds left, or null when it cannot be told: the rest of the downloads under way at their speed — while the
+  // environment downloads, the steps after it and the hub's own downloads at that same speed
   left() {
     if (this.status !== "running") return null;
-    const envNow = this.states.env === "now";
-    if (envNow && this.speed > 0 && this.bytes.total) return Math.round((this.bytes.total - this.bytes.done) / this.speed + AFTER_ENV_S);
-    return null;
+    const speed = this.speed;
+    if (speed <= 0) return null;
+    const now = DOWNLOADS.filter((s) => this.states[s] === "now" && this.bytes[s].total);
+    if (!now.length) return null;
+    const rest = now.reduce((sum, s) => sum + Math.max(0, this.bytes[s].total - this.bytes[s].done), 0);
+    const after = this.states.env === "now" ? AFTER_ENV_S + AFTER_ENV_BYTES / speed : 0;
+    return Math.round(rest / speed + after);
   }
 
   view() {
     return {
       status: this.status,
       steps: STEPS.map((id) => ({ id, state: this.states[id] })),
-      bytes: { ...this.bytes },
+      bytes: Object.fromEntries(DOWNLOADS.map((s) => [s, { ...this.bytes[s] }])),
       speed: Math.round(this.speed),
       left: this.left(),
       error: this.error,
@@ -208,13 +232,15 @@ export class Course {
   }
 }
 
-// the share of the whole install done, 0..1, for the bar: the environment is most of the time
-const WEIGHTS = { check: 0.03, env: 0.67, code: 0.1, service: 0.05, start: 0.15 };
+// the share of the whole install done, 0..1, for the bar: the downloads are most of the time — the environment (none
+// from the .dmg, which carries it), Claude Code (≈ 384 MB) and Chrome (≈ 193 MB)
+const WEIGHTS = { check: 0.02, env: 0.3, code: 0.05, service: 0.03, start: 0.08, claude: 0.35, chrome: 0.17 };
 export function share(view) {
   let sum = 0;
   for (const { id, state } of view.steps) {
+    const b = view.bytes?.[id];
     if (state === "done") sum += WEIGHTS[id];
-    else if (state === "now" && id === "env" && view.bytes.total) sum += WEIGHTS.env * Math.min(1, view.bytes.done / view.bytes.total);
+    else if (state === "now" && b?.total) sum += WEIGHTS[id] * Math.min(1, b.done / b.total);
   }
   return Math.min(1, sum);
 }
@@ -222,7 +248,8 @@ export function share(view) {
 const MB = 1000000;
 // the keys spelled out: the catalogs' check finds every text the app asks for by its full key
 const STEP_TEXT = Object.freeze({ check: "app.setup.step_check", env: "app.setup.step_env", code: "app.setup.step_code",
-  service: "app.setup.step_service", start: "app.setup.step_start" });
+  service: "app.setup.step_service", start: "app.setup.step_start", claude: "app.setup.step_claude",
+  chrome: "app.setup.step_chrome" });
 const TITLE = Object.freeze({ install: "app.setup.title_install", repair: "app.setup.title_repair" });
 const SUB = Object.freeze({ install: "app.setup.sub_install", repair: "app.setup.sub_repair" });
 
@@ -232,9 +259,10 @@ export function render(view, tr, mode = "install") {
   if (!Object.hasOwn(TITLE, mode)) mode = "install";
   const steps = view.steps.map(({ id, state }) => {
     let detail = "";
+    const b = view.bytes?.[id];
     if (state === "done") detail = tr("app.setup.done");
-    else if (id === "env" && state === "now" && view.bytes.total) {
-      detail = tr("app.setup.mb_of", { done: Math.floor(view.bytes.done / MB), total: Math.max(1, Math.round(view.bytes.total / MB)) });
+    else if (state === "now" && b?.total) {
+      detail = tr("app.setup.mb_of", { done: Math.floor(b.done / MB), total: Math.max(1, Math.round(b.total / MB)) });
     }
     return { id, state, label: tr(STEP_TEXT[id]), detail };
   });
@@ -244,14 +272,14 @@ export function render(view, tr, mode = "install") {
   const idle = view.status === "idle";   // no hub, and the app waits for a press to install one (a hub was just removed)
   return {
     status: view.status,
-    title: failed ? tr("app.setup.failed") : idle ? tr("app.setup.title_none")
+    title: failed ? tr(view.error?.offline ? "app.setup.offline" : "app.setup.failed") : idle ? tr("app.setup.title_none")
       : view.status === "done" ? tr("app.setup.finished") : tr(TITLE[mode]),
     sub: failed ? "" : idle ? tr("app.setup.sub_none") : tr(SUB[mode]),
     action: failed ? tr("app.setup.retry") : idle ? tr("app.setup.install") : "",
     steps,
     share: share(view),
     left,
-    speed: view.speed > 0 && view.steps.find((s) => s.id === "env")?.state === "now"
+    speed: view.speed > 0 && view.steps.some((s) => DOWNLOADS.includes(s.id) && s.state === "now")
       ? tr("app.setup.speed", { n: (view.speed / MB).toFixed(1) }) : "",
     error: failed ? (view.error?.words || tr("app.setup.failed_hint")) : "",
     log: failed && view.error?.log ? view.error.log : "",

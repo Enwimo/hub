@@ -96,30 +96,76 @@ test("the course: steps run in order, the bytes, the speed and the time left, th
   now = 10000;
   c.feed({ step: "env", done: 100e6, total: 200e6 });
   let v = c.view();
-  assert.deepEqual(v.steps.map((s) => s.state), ["done", "now", "wait", "wait", "wait"]);
+  assert.deepEqual(v.steps.map((s) => s.state), ["done", "now", "wait", "wait", "wait", "wait", "wait"]);
   assert.equal(v.speed, 10e6);
-  assert.equal(v.left, 10 + 60);   // the rest of the download, then the steps after it
-  assert.ok(install.share(v) > 0.3 && install.share(v) < 0.5);
+  // the rest of the download, the steps after it, then Claude Code and Chrome at the same speed
+  assert.equal(v.left, 10 + 60 + 58);
+  assert.ok(install.share(v) > 0.15 && install.share(v) < 0.2);
   let words = install.render(v, tr);
   assert.equal(words.steps[1].detail, '<app.setup.mb_of {"done":100,"total":200}>');
-  assert.equal(words.left, '<app.setup.left_min {"n":1}>');
+  assert.equal(words.left, '<app.setup.left_min {"n":2}>');
   assert.equal(words.speed, '<app.setup.speed {"n":"10.0"}>');
   assert.equal(words.action, "");
   // setup.py's steps; a step that said nothing of its end is done once the next one starts
   c.feed({ step: "code" });
   c.feed({ step: "service" });
-  assert.deepEqual(c.view().steps.map((s) => s.state), ["done", "done", "done", "now", "wait"]);
+  assert.deepEqual(c.view().steps.map((s) => s.state), ["done", "done", "done", "now", "wait", "wait", "wait"]);
   c.feed({ fail: "launchctl bootstrap: 5", log: "/home/x/.local/share/agents-hub/install.log" });
   c.end(1, "");
   v = c.view();
   assert.equal(v.status, "failed");
-  assert.deepEqual(v.steps.map((s) => s.state), ["done", "done", "done", "fail", "wait"]);
+  assert.deepEqual(v.steps.map((s) => s.state), ["done", "done", "done", "fail", "wait", "wait", "wait"]);
   words = install.render(v, tr);
   assert.equal(words.title, "<app.setup.failed>");
   assert.equal(words.error, "launchctl bootstrap: 5");
   assert.equal(words.log, "/home/x/.local/share/agents-hub/install.log");
   assert.equal(words.action, "<app.setup.retry>");
   assert.equal(words.left, "");
+});
+
+test("the hub's first downloads: Claude Code and Chrome side by side, each with its bytes; no network — the words and «Try again»", () => {
+  let now = 0;
+  const c = new install.Course({ now: () => now });
+  for (const step of ["check", "env", "code", "service", "start"]) c.feed({ step, ok: true });   // from the .dmg: no env bytes
+  c.feed({ step: "claude" });
+  c.feed({ step: "chrome" });   // the second download says nothing of the first one's end
+  assert.deepEqual(c.view().steps.map((s) => s.state), ["done", "done", "done", "done", "done", "now", "now"]);
+  assert.equal(c.view().left, null);   // no speed yet
+  c.feed({ step: "claude", done: 0, total: 400e6 });
+  c.feed({ step: "chrome", done: 0, total: 200e6 });
+  now = 10000;
+  c.feed({ step: "claude", done: 100e6, total: 400e6 });
+  c.feed({ step: "chrome", done: 50e6, total: 200e6 });
+  let v = c.view();
+  assert.equal(v.speed, 15e6);                     // both under way, together
+  assert.equal(v.left, Math.round(450e6 / 15e6));   // the rest of both at that speed
+  let words = install.render(v, tr);
+  assert.equal(words.steps[5].label, "<app.setup.step_claude>");
+  assert.equal(words.steps[5].detail, '<app.setup.mb_of {"done":100,"total":400}>');
+  assert.equal(words.steps[6].detail, '<app.setup.mb_of {"done":50,"total":200}>');
+  assert.equal(words.speed, '<app.setup.speed {"n":"15.0"}>');
+  assert.ok(install.share(v) > 0.6 && install.share(v) < 0.7);
+  c.feed({ step: "chrome", ok: true });
+  assert.deepEqual(c.view().steps.slice(5).map((s) => s.state), ["now", "done"]);
+  assert.equal(c.view().speed, 10e6);              // what still goes on
+  // the network went: setup.py's words, the hub installed — the step under way failed, the title says why
+  c.feed({ fail: "Claude Code did not download: there is no network.", log: "/home/x/install.log", offline: true });
+  c.end(6, "");
+  v = c.view();
+  assert.deepEqual(v.steps.map((s) => s.state), ["done", "done", "done", "done", "done", "fail", "done"]);
+  words = install.render(v, tr);
+  assert.deepEqual([words.title, words.error, words.action], ["<app.setup.offline>",
+    "Claude Code did not download: there is no network.", "<app.setup.retry>"]);
+  assert.equal(install.parseLine('{"fail":"x","log":"","offline":true}').offline, true);
+  assert.equal(install.parseLine('{"fail":"x","log":"","offline":"yes"}').offline, undefined);
+  // both under way when the words came: both failed; another reason — the usual title
+  const two = new install.Course();
+  two.feed({ step: "claude" });
+  two.feed({ step: "chrome" });
+  two.feed({ fail: "no room", log: "" });
+  two.end(6, "");
+  assert.deepEqual(two.view().steps.slice(5).map((s) => s.state), ["fail", "fail"]);
+  assert.equal(install.render(two.view(), tr).title, "<app.setup.failed>");
 });
 
 test("the end of the script: success marks all done, a failure with no words of its own takes the script's last line", () => {
@@ -138,7 +184,7 @@ test("the end of the script: success marks all done, a failure with no words of 
   early.feed({ step: "env", ok: true });
   early.feed({ fail: "another program answers on the port", log: "" });
   early.end(1, "");
-  assert.deepEqual(early.view().steps.map((s) => s.state), ["done", "done", "fail", "wait", "wait"]);
+  assert.deepEqual(early.view().steps.map((s) => s.state), ["done", "done", "fail", "wait", "wait", "wait", "wait"]);
   const idle = new install.Course();
   idle.status = "idle";
   const w = install.render(idle.view(), tr, "install");

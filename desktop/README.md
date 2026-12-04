@@ -33,8 +33,11 @@ What decides is in plain modules with their own tests (`menus`, `contextmenu`, `
   (`hubapp://setup`, its own preload) runs the line's `install.sh` of this release — `Contents/Resources/install/` in a
   built app, `deploy/oneline/install.sh` in a checkout — with `/bin/bash … --from-app <the app>`, reading its course from
   fd 3: the steps, the bar with the megabytes and the time left; a failure in words with "Try again" and the install
-  log. Nothing is asked. Done — the hub's window takes its place; the rest (Claude Code, Chrome, the sign-in) is on the
-  page's own setup bar. Started at login it installs nothing; right after the last hub was removed it waits for a press.
+  log. After the hub's first start the same screen shows Claude Code and Chrome for the agents downloading from
+  Anthropic and Google (the app never carries them, nor ffmpeg: their licenses give no right to hand them out), each
+  with its megabytes; no network — "No network", the hub already installed, and "Try again" starts the downloads. Nothing
+  is asked. Done — the hub's window takes its place; the sign-in is on the page's own setup bar. Started at login it
+  installs nothing; right after the last hub was removed it waits for a press.
 - **A check build** (`desktop.py --only-hub <name>`, tried on a person's own Mac) sees only its hubs and installs only
   its own one instance on the same screen (`install.sh … --instance <name>`): never a main hub, never another hub's
   folder or command.

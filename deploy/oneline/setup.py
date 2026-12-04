@@ -66,8 +66,11 @@ import platforms  # noqa: E402
 from core import appcode, i18n, instance, shortcut  # noqa: E402
 from core.uninstall import PATH_LINE, PATH_MARK  # noqa: E402 — the PATH line hub uninstall takes away by its text
 
-OK, FAILED, NOBODY, NOT_UP, MOVED_BACK, USAGE = 0, 1, 3, 4, 5, 64
+OK, FAILED, NOBODY, NOT_UP, MOVED_BACK, FETCH_FAILED, USAGE = 0, 1, 3, 4, 5, 6, 64
 PAGE_WAIT = 90        # s for the page to answer after the service started (a cold machine, the first start)
+# the app's screen follows the hub's first downloads (fetch_programs): a look this often; a step started here that has
+# not begun this long after — failed; downloads still under way this long — the hub goes on with them by itself
+FETCH_TICK, FETCH_START, FETCH_LIFE = 0.5, 60, 2 * 3600
 SETUP = os.path.join("deploy", "oneline", "setup.py")
 KEY = re.compile(r"[A-Za-z0-9_-]{16,200}\Z")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}\Z")
@@ -220,62 +223,91 @@ class Install:
 
     def seed(self):
         """The desktop app's seed (install.sh --seed: HUB_INSTALL_SEED, its absolute path), or None: the release is the
-        app's own and nothing is asked of the network — whatever its seed.json holds (an unreadable one only leaves Claude
-        Code and Chrome to the hub)."""
+        app's own and nothing is asked of the network. It holds the environment only: Claude Code and Chrome for the
+        agents the hub downloads from their makers at its first start (fetch_programs shows it on the app's screen)."""
         seed = self.environ.get("HUB_INSTALL_SEED") or ""
         return seed if os.path.isabs(seed) else None
 
-    def seeded(self):
-        """Claude Code and Chrome for the agents from the app's seed, where the hub takes them on its first start
-        (<state>/claude-code/<version>/, the Chrome download's .part in <state>/downloads) — each only when it is the
-        one this hub's layer names (CLAUDE_TESTED, the Chrome pin) and checks out (the signed manifest; the pin's
-        sha256 at the download's end). What does not is left: the hub downloads it itself, as without a seed."""
-        seed = self.seed()
-        if not seed:
-            return
-        from core import claudeinstall, ownclaude
-        from modules.setup import chrome
-        doc = _read(os.path.join(seed, "seed.json"))
-        code = os.path.realpath(self.code())
-        ver = ownclaude.release(code)
-        claude = doc.get("claude") if isinstance(doc.get("claude"), dict) else {}
-        if not ver or claude.get("version") != ver:
-            self.log(f"seed: Claude Code {claude.get('version')} is not the release's {ver}: left to the hub")
-        else:
-            try:
-                self.log(f"seed: {ownclaude.from_seed(self.state, ver, os.path.join(seed, 'claude'))}")
-            except (claudeinstall.Failed, OSError) as e:
-                self.log(f"seed: Claude Code {ver} not taken ({e}): left to the hub")
-        pin = chrome.pinned(os.path.join(code, "tools", "package", "versions.json"))
-        item = doc.get("chrome") if isinstance(doc.get("chrome"), dict) else {}
-        name = item.get("name") if isinstance(item.get("name"), str) else ""
-        if not pin or (item.get("sha256"), item.get("size")) != (pin["sha256"], pin["size"]) or \
-                not re.fullmatch(r"[A-Za-z0-9._+-]{1,128}", name) or name.startswith("."):
-            self.log(f"seed: Chrome {item.get('version')} is not the release's pin: left to the hub")
-            return
-        from core import runtime
-        if os.path.isdir(os.path.join(runtime.folder(self.state), "chrome", pin["version"])):
-            return   # unpacked before
-        downloads = os.path.join(self.state, "downloads")
-        zip_path = os.path.join(downloads, f"chrome-{pin['version']}.zip")
-        if os.path.isfile(zip_path) or (os.path.isfile(zip_path + ".part") and
-                                        os.path.getsize(zip_path + ".part") == pin["size"]):
-            return
-        src = os.path.join(seed, name)
-        try:   # the download's own end checks the sha256 and puts it in place: no request at all
-            if os.path.getsize(src) != pin["size"]:
-                raise OSError(f"{src} is not of the pin's size")
-            os.makedirs(downloads, exist_ok=True)
-            if shutil.disk_usage(downloads).free < pin["size"] * 3:   # the archive, its unpacked copy, a margin
-                raise OSError(f"not enough free space in {downloads}")
-            shutil.copyfile(src, zip_path + ".part")
-            if os.path.getsize(zip_path + ".part") != pin["size"]:
-                raise OSError(f"the copy of {src} is not whole")
-            self.log(f"seed: Chrome {pin['version']} at {zip_path}.part")
-        except OSError as e:
-            self.log(f"seed: Chrome {pin['version']} not taken ({e}): left to the hub")
-            with contextlib.suppress(OSError):
-                os.remove(zip_path + ".part")
+    def fetch_programs(self, tick=FETCH_TICK, life=FETCH_LIFE):
+        """The desktop app's screen (install.sh --from-app): the steps `claude` and `chrome` — Claude Code and Chrome for
+        the agents, which an app hub downloads from their makers at its first start (modules/setup/auto.py, each step
+        in its own job.py: the app carries neither) — followed to their end, their bytes on fd 3. A step not in place
+        and not under way is started here at once, as the page's «Retry» starts it (the job's lock keeps it one with
+        auto.py's): a run again is the screen's «Try again». A hub from git, or a code older than these steps — nothing
+        to follow. The network gone, or any other failure: the hub and its environment stay installed, the words say
+        what did not come and why; the hub takes it again by itself. -> OK or FETCH_FAILED."""
+        try:
+            from core import catalog
+            from modules.setup import auto, setup as hub_setup
+        except ImportError:
+            return OK
+        s = hub_setup.Setup(self.state, lambda: catalog.config_or_last(self.state), repo=os.path.realpath(self.code()))
+        if not s.app:
+            return OK
+        cfg = s.cfg()
+        steps = ("chrome",) if cfg.get("host") == "codex" else ("claude", "chrome")
+        if "claude" not in steps:
+            self.progress(step="claude", ok=True)   # a hub on Codex: no Claude Code to download
+        # began: the wall clock the jobs' files are written by; t0: this run's own clock for how long it waits
+        began, t0, shown, lang = time.time(), self.clock(), {}, self.environ.get("HUB_LANG") or None
+        started, watched = set(), set()   # steps begun here or seen under way; seen under way
+
+        def look(name):
+            """(state ok|run|wait|failed, the step's job)."""
+            it = s.item_claude() if name == "claude" else s.item_chrome(cfg)
+            j = it.get("job") or {}
+            if name == "claude" and it.get("state") == "ok" and not it.get("pending") or \
+                    name == "chrome" and (it.get("state") == "ok" or "sandbox" in it or not it.get("available")):
+                return "ok", j   # (Chrome the hub cannot download here — a Linux sandbox — is the page's band's)
+            if j.get("state") == "running":
+                started.add(name)   # under way in this run (auto.py's, or begun here): its end is this run's
+                watched.add(name)
+                return "run", j
+            if name not in started:   # not there, not under way (never begun, or failed before this run): begin it
+                started.add(name)
+                s.run(name, lang)
+                return "wait", j
+            # the end of the job this run saw under way, or of one begun after it (not a failure from before it)
+            if j.get("state") in ("failed", "done") and (name in watched or (j.get("started") or 0) >= began - 1):
+                return ("ok" if j["state"] == "done" else "failed"), j
+            return "wait", j
+
+        for name in steps:
+            self.progress(step=name)
+        left = list(steps)
+        failed = {}
+        while left:
+            for name in list(left):
+                state, j = look(name)
+                if state == "ok":
+                    self.progress(step=name, ok=True)
+                    left.remove(name)
+                elif state == "failed":
+                    failed[name] = j
+                    left.remove(name)
+                elif state == "run" and isinstance(j.get("progress"), list) and len(j["progress"]) == 2:
+                    done, total = j["progress"]
+                    if (done, total) != shown.get(name) and all(isinstance(v, int) and v >= 0 for v in (done, total)):
+                        shown[name] = (done, total)
+                        self.progress(step=name, done=done, total=total)
+                elif state == "wait" and self.clock() - t0 > FETCH_START:   # job.py did not begin at all
+                    failed[name] = {"why": "start", "text": t("cli.oneline.fetch_not_begun",
+                                                              log=os.path.join(self.state, "logs", "setup.log"))}
+                    left.remove(name)
+            if left and self.clock() - t0 > life:   # still under way: the hub goes on with it by itself
+                self.log(f"fetch: {', '.join(left)} still under way after {life} s — left to the hub")
+                return OK
+            if left:
+                self.sleep(tick)
+        if not failed:
+            return OK
+        names = ", ".join({"claude": "Claude Code", "chrome": "Chrome"}[n] for n in steps if n in failed)
+        offline = all(j.get("why") in auto.NETWORK for j in failed.values())
+        why = "; ".join(str(j.get("text") or j.get("why") or "")[:300] for j in failed.values() if j.get("text") or j.get("why"))
+        words = t("cli.oneline.fetch_offline", what=names) if offline else t("cli.oneline.fetch_failed", what=names, why=why)
+        self.log(f"fetch: {names} did not come: {why}")
+        self.progress(fail=words, log=self.environ.get("HUB_INSTALL_LOG") or "", offline=offline)
+        return FETCH_FAILED
 
     def desktop(self):
         """<state>/desktop.json for the app that runs the install, before the service is written: the agent carries the
@@ -1579,7 +1611,6 @@ class Install:
         self.progress(step="code")
         steps = (("env", self.choose_env), ("layer", lambda: self.place_layer(fresh)), ("pointer", self.point_env),
                  ("folders", self.folders),
-                 ("seed", self.seeded),
                  ("settings", lambda: self.settings(fresh)),
                  ("commands", self.commands),
                  ("desktop", self.desktop))
@@ -1633,6 +1664,15 @@ class Install:
         with contextlib.suppress(Exception):   # the environments no hub of the machine needs any more
             from core import envs
             envs.prune(self.state, say=self.log)
+        if self.app() and not moving:   # the app's screen: Claude Code and Chrome, as the hub's first start downloads them
+            self.step = "fetch"
+            try:
+                fetched = self.fetch_programs()
+            except Exception as e:  # noqa: BLE001 — the hub is installed: what it downloads it goes on with by itself
+                self.log(f"fetch: {type(e).__name__}: {e}")
+                fetched = OK
+            if fetched != OK:
+                return fetched
         url = self.open_page()
         command = instance.command_name(self.instance)
         if self.look:

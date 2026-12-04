@@ -128,9 +128,10 @@ test("no hub on the machine: the install screen runs the line's script, shows it
     retry: document.getElementById("error").hidden,
     prefs: typeof window.require,
   }));
-  assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["code", "now"], ["service", "wait"], ["start", "wait"]]);
+  assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["code", "now"], ["service", "wait"], ["start", "wait"],
+    ["claude", "wait"], ["chrome", "wait"]]);
   assert.equal(seen.title, "Setting up the hub");
-  assert.ok(seen.bar >= 60 && seen.bar < 100, String(seen.bar));
+  assert.ok(seen.bar >= 30 && seen.bar < 50, String(seen.bar));   // the hub's own downloads are most of what is left
   assert.equal(seen.retry, true);   // nothing to press while it runs
   assert.equal(seen.prefs, "undefined");
   const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith("hubapp://setup"))?.getContentSize());
@@ -162,8 +163,64 @@ test("the self-contained app installs a new hub from its own copy, with no deliv
   const page = await windowAt(hub.webUrl);
   await page.waitForSelector("#h");
   const [run] = runs(hub);
-  assert.equal(run.seed, seed);   // setup.py takes Claude Code and Chrome there
+  assert.equal(run.seed, seed);   // the environment only: Claude Code and Chrome the hub downloads from their makers
   assert.ok(fs.existsSync(path.join(seed, `agents-hub-v9.9.9-${build}.tar.gz`)), "the app's copy is gone");
+});
+
+test("after the first start: Claude Code and Chrome download on the same screen, each with its bytes, the speed and the time left", { skip: needsStand() }, async () => {
+  hub = await mainHub();
+  await hub.start(hub.ports, { bare: true });
+  const hold = path.join(hub.home, "fetch-hold");
+  fs.writeFileSync(hold, "");
+  app = await launch(hub, { ...ports(hub), STUB_FETCH_HOLD: hold });
+  const screen = await windowAt("hubapp://setup/");
+  await screen.waitForSelector('li[data-step="claude"].now .detail:text("100 of 400 MB")', { timeout: 30000 });
+  const seen = await screen.evaluate(() => ({
+    steps: [...document.querySelectorAll("li")].map((li) => [li.dataset.step, li.className, li.querySelector(".name").textContent,
+      li.querySelector(".detail").textContent]),
+    left: document.getElementById("left").textContent, speed: document.getElementById("speed").textContent,
+    bar: Number(document.getElementById("bar").getAttribute("aria-valuenow")),
+    note: document.getElementById("note").textContent,
+  }));
+  assert.deepEqual(seen.steps.slice(4), [["start", "done", "The hub's first start", "done"],
+    ["claude", "now", "Downloading Claude Code from Anthropic", "100 of 400 MB"],
+    ["chrome", "now", "Downloading Chrome for the agents from Google", "50 of 200 MB"]]);
+  assert.match(seen.left, /^(About \d+ min left|Less than a minute left)$/);
+  assert.match(seen.speed, /^\d+\.\d MB\/s$/);
+  assert.ok(seen.bar >= 60 && seen.bar < 75, String(seen.bar));
+  assert.equal(seen.note, "Then the hub's page opens, and you sign in to Claude or Codex.");
+  await shot(screen, "setup-downloads-light");
+  await screen.emulateMedia({ colorScheme: "dark" });
+  await shot(screen, "setup-downloads-dark");
+  await screen.emulateMedia({ colorScheme: "light" });
+  fs.unlinkSync(hold);
+  const page = await windowAt(hub.webUrl);   // both came: the hub's page takes the screen's place
+  await page.waitForSelector("#h");
+});
+
+test("no network for the downloads: the hub is installed, the words say so, Try again downloads them", { skip: needsStand() }, async () => {
+  hub = await mainHub();
+  await hub.start(hub.ports, { bare: true });
+  const once = path.join(hub.home, "offline-once");
+  fs.writeFileSync(once, "");
+  app = await launch(hub, { ...ports(hub), STUB_OFFLINE_ONCE: once });
+  const screen = await windowAt("hubapp://setup/");
+  await screen.waitForSelector("#error:not([hidden])", { timeout: 30000 });
+  const seen = await screen.evaluate(() => ({
+    title: document.getElementById("title").textContent, words: document.getElementById("words").textContent,
+    steps: [...document.querySelectorAll("li")].map((li) => [li.dataset.step, li.className]),
+    action: document.getElementById("retry").textContent,
+  }));
+  assert.equal(seen.title, "No network");
+  assert.equal(seen.words, "Claude Code, Chrome did not download: there is no network.");
+  assert.deepEqual(seen.steps, [["check", "done"], ["env", "done"], ["code", "done"], ["service", "done"], ["start", "done"],
+    ["claude", "fail"], ["chrome", "fail"]]);
+  assert.equal(seen.action, "Try again");
+  await shot(screen, "setup-offline");
+  await screen.click("#retry");
+  const page = await windowAt(hub.webUrl);
+  await page.waitForSelector("#h");
+  assert.equal(runs(hub).length, 2);
 });
 
 test("a check build made for its own instance installs that instance on the same screen, never a main hub", { skip: checkoutOnly("HUB_DESKTOP_ONLY") || needsStand() }, async () => {

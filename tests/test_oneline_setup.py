@@ -226,6 +226,12 @@ class Base(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.setup = load("hub_test_oneline_setup", SETUP)
+        # the app's install follows the hub's first downloads (fetch_programs): never a real job.py from a test — both
+        # in place unless a test says otherwise (Fetch)
+        done = mock.patch("modules.setup.setup.Setup", FakeSetup(claude=[{"state": "ok", "own": True}],
+                                                                 chrome=[{"state": "ok"}]))
+        done.start()
+        self.addCleanup(done.stop)
         root = mock.patch.object(self.setup, "ROOT", os.path.join(self.env, "code-seed"))   # as the seed's setup.py runs
         root.start()
         self.addCleanup(root.stop)
@@ -1078,87 +1084,33 @@ class FromGit(Base):
 
 class Seeded(Base):
     """The desktop app's install (install.sh --seed: HUB_INSTALL_SEED): the release is the app's own — no releases.json,
-    no hand-over; Claude Code from the seed by its signed manifest, and Chrome's download already whole, each only when it
-    is the one the layer names."""
+    no hand-over. The seed holds the environment only: Claude Code and Chrome for the agents are the hub's to download
+    from their makers (Fetch below) — a seed an earlier build left them in is never taken from."""
     CLAUDE = "2.1.300"
     CHROME = "154.0.1"
 
     def setUp(self):
         super().setUp()
         self.release("9.9.4")   # a newer release on the server: the seeded run does not ask for it
-        from modules.setup import chrome
-        seed_code = os.path.join(self.env, "code-seed")
-        for d, dirs, files in os.walk(seed_code):   # a layer is read-only: its release's pins written in, then made again
-            for n in dirs + files:
-                os.chmod(os.path.join(d, n), 0o755 if n in dirs else 0o644)
-        os.chmod(seed_code, 0o755)
-        self.zip = b"PK chrome of the seed"
-        write(os.path.join(seed_code, "core", "version.py"), f'RUNTIME_MIN = 1\nCLAUDE_TESTED = "{self.CLAUDE}"\n')
-        write(os.path.join(seed_code, "tools", "package", "versions.json"), json.dumps({"chrome": {
-            "version": f"{self.CHROME} (Chrome for Testing)", "files": {chrome.key(): {
-                "url": "https://chrome.example.test/c.zip", "sha256": hashlib.sha256(self.zip).hexdigest(),
-                "size": len(self.zip)}}}}))
-        os.chmod(os.path.join(seed_code, appcode.MANIFEST), 0o644)
-        appcode.make(seed_code, "9.9.1", self.flavor, "c0ffee991", mtime=1700000000)
         self.seed = os.path.join(self.tmp, "Hub.app", "Contents", "Resources", "seed")
-        self.binary = f"#!/bin/sh\necho '{self.CLAUDE} (Claude Code)'\n".encode()
-        write(os.path.join(self.seed, "claude", "claude"), self.binary.decode(), 0o644)
-        manifest = {"version": self.CLAUDE, "platforms": {platforms.current.claude_platform(): {
-            "binary": "claude", "checksum": hashlib.sha256(self.binary).hexdigest(), "size": len(self.binary)}}}
-        write(os.path.join(self.seed, "claude", "manifest.json"), json.dumps(manifest))
-        write(os.path.join(self.seed, "claude", "manifest.json.sig"), "sig")
-        write(os.path.join(self.seed, "claude", "key.asc"), "key")
-        with open(os.path.join(self.seed, "chrome-x.zip"), "wb") as f:
-            f.write(self.zip)
-        self.doc = {"claude": {"version": self.CLAUDE}, "chrome": {
-            "version": self.CHROME, "name": "chrome-x.zip", "size": len(self.zip),
-            "sha256": hashlib.sha256(self.zip).hexdigest()}}
-        write(os.path.join(self.seed, "seed.json"), json.dumps(self.doc))
-        from core import claudeinstall, pgpsig
-
-        def verify(key, sig, raw, fingerprint):   # the seed's key and signature reach the check, with the core's pin
-            if (key, sig, fingerprint) != (b"key", b"sig", claudeinstall.FINGERPRINT):
-                raise pgpsig.Invalid("not the signature of the pinned key")
-        p = mock.patch.object(pgpsig, "verify", verify)
-        p.start()
-        self.addCleanup(p.stop)
+        write(os.path.join(self.seed, "seed.json"), json.dumps({"v": 2, "environment": {}}))
 
     def placed(self):
         exe = os.path.join(self.state, "claude-code", self.CLAUDE, "claude")
         part = os.path.join(self.state, "downloads", f"chrome-{self.CHROME}.zip.part")
         return exe if os.path.isfile(exe) else None, part if os.path.isfile(part) else None
 
-    def test_claude_code_and_chrome_come_from_the_seed_and_nothing_from_the_server(self):
+    def test_the_seed_asks_the_server_nothing_and_puts_no_claude_code_or_chrome_in_place(self):
+        # what a build of an earlier day left in the seed: never taken — the hub downloads them from their makers
+        write(os.path.join(self.seed, "claude", "claude"), f"#!/bin/sh\necho '{self.CLAUDE} (Claude Code)'\n", 0o755)
+        write(os.path.join(self.seed, "chrome-x.zip"), "PK")
+        write(os.path.join(self.seed, "seed.json"), json.dumps({"claude": {"version": self.CLAUDE},
+                                                                "chrome": {"name": "chrome-x.zip", "size": 2}}))
         self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
         self.assertNotIn("/v1/releases.json", [p for p, _ in Server.asked])
         self.assertFalse([c for c in self.run_.calls if c[3:4] and "9.9.4" in c[3]])   # no hand-over
-        exe, part = self.placed()
-        with open(exe, "rb") as f:
-            self.assertEqual(f.read(), self.binary)
-        self.assertEqual(os.stat(exe).st_mode & 0o777, 0o755)
-        from core import fetch
-        dest = part[:-len(".part")]   # the hub's own download of Chrome ends at once: its sum checked, no request
-        self.assertEqual(fetch.download("http://127.0.0.1:1/c.zip", dest, hashlib.sha256(self.zip).hexdigest(),
-                                        len(self.zip), "Chrome", "again"), dest)
-        self.assertTrue(os.path.isfile(os.path.join(self.seed, "chrome-x.zip")))   # the app's copy stays
-
-    def test_what_does_not_check_out_is_left_to_the_hub_and_the_install_goes_on(self):
-        write(os.path.join(self.seed, "claude", "manifest.json.sig"), "another")
-        write(os.path.join(self.seed, "seed.json"), json.dumps({**self.doc, "chrome": {**self.doc["chrome"], "size": 1}}))
-        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
         self.assertEqual(self.placed(), (None, None))
-        self.assertFalse(os.path.exists(os.path.join(self.state, "claude-code")))   # nothing begun, nothing left behind
-
-    def test_a_chrome_archive_not_of_the_size_seed_json_names_is_not_copied(self):
-        with open(os.path.join(self.seed, "chrome-x.zip"), "wb") as f:
-            f.write(self.zip[:-1])
-        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
-        self.assertEqual(self.placed()[1], None)
-
-    def test_a_seed_of_another_release_s_claude_code_is_not_taken(self):
-        write(os.path.join(self.seed, "seed.json"), json.dumps({**self.doc, "claude": {"version": "2.1.299"}}))
-        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
-        self.assertEqual(self.placed()[0], None)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "claude-code")))
 
     def test_a_seed_whose_seed_json_is_unreadable_still_asks_the_server_nothing(self):
         write(os.path.join(self.seed, "seed.json"), "[")
@@ -1166,17 +1118,165 @@ class Seeded(Base):
         self.assertNotIn("/v1/releases.json", [p for p, _ in Server.asked])
         self.assertEqual(self.placed(), (None, None))   # left to the hub
 
-    def test_claude_code_is_not_copied_onto_a_disk_without_room_for_it(self):
-        from core import claudeinstall, ownclaude
-        with self.assertRaises(claudeinstall.Failed) as e:
-            ownclaude.from_seed(self.state, self.CLAUDE, os.path.join(self.seed, "claude"), free=lambda root: 10**6)
-        self.assertEqual(e.exception.why, "disk")
-        self.assertEqual(self.placed()[0], None)
-
     def test_without_a_seed_the_line_asks_the_server_as_ever(self):
         self.assertEqual(self.install(), 0, self.out)
         self.assertIn("/v1/releases.json", [p for p, _ in Server.asked])
         self.assertEqual(self.placed(), (None, None))
+
+
+class FakeSetup:
+    """modules.setup.setup.Setup of a hub as fetch_programs reads it: every look at an item takes the next of its
+    script (the last one stays); run — the steps it was asked to start."""
+
+    def __init__(self, claude, chrome, app=True, cfg=None):
+        self.script = {"claude": list(claude), "chrome": list(chrome)}
+        self.app, self.config, self.runs = app, cfg or {}, []
+
+    def __call__(self, state, config, repo=None, **kw):
+        self.repo = repo
+        return self
+
+    def cfg(self):
+        return self.config
+
+    def _next(self, name):
+        got = self.script[name]
+        return dict(got.pop(0) if len(got) > 1 else got[0])
+
+    def item_claude(self):
+        return {"id": "claude", **self._next("claude")}
+
+    def item_chrome(self, cfg):
+        return {"id": "chrome", **self._next("chrome")}
+
+    def run(self, step, lang=None, arg=None):
+        self.runs.append(step)
+        return 202, {"ok": True}
+
+
+class Fetch(Base):
+    """The desktop app's screen after the hub's first start (install.sh --from-app): the steps `claude` and `chrome` —
+    Claude Code and Chrome for the agents, which the app never carries and the hub downloads from their makers
+    (modules/setup/auto.py, job.py) — followed with their bytes to their end. The network gone: the hub stays installed,
+    code 6 and words that say so; a step that failed before this run (the screen's «Try again») is started again."""
+
+    def setUp(self):
+        super().setUp()
+        self.app = os.path.join(self.tmp, "Hub.app")
+        os.makedirs(self.app)
+        self.course = os.path.join(self.tmp, "course.jsonl")
+        self.now = __import__("time").time()
+
+    def job(self, state, why=None, ago=-5, progress=None, text=None):
+        """A step's job file as job.py writes it: started `ago` seconds before this test (negative: after it began)."""
+        j = {"state": state, "started": self.now - ago}
+        j.update({k: v for k, v in (("why", why), ("progress", progress), ("text", text)) if v is not None})
+        return j
+
+    def run_with(self, fake, app=True):
+        environ = {"HUB_INSTALL_PROGRESS": self.course, **({"HUB_INSTALL_APP": self.app} if app else {})}
+        with mock.patch("modules.setup.setup.Setup", fake):
+            code = self.install(environ=environ)
+        with open(self.course, encoding="utf-8") as f:
+            lines = [json.loads(x) for x in f if x.strip()]
+        return code, lines
+
+    def test_both_downloads_followed_to_their_end_with_their_bytes(self):
+        fake = FakeSetup(
+            claude=[{"state": "todo", "pending": True, "job": None},
+                    {"state": "running", "job": self.job("running", progress=[100, 1000])},
+                    {"state": "running", "job": self.job("running", progress=[100, 1000])},   # said once
+                    {"state": "running", "job": self.job("running", progress=[1000, 1000])},
+                    {"state": "ok", "own": True}],
+            chrome=[{"state": "todo", "available": True, "job": None},
+                    {"state": "running", "available": True, "job": self.job("running", progress=[50, 200])},
+                    {"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 0, self.out)
+        self.assertEqual(sorted(fake.runs), ["chrome", "claude"])   # neither under way at the first look: begun here
+        steps = [x for x in lines if x.get("step") in ("claude", "chrome")]
+        self.assertEqual([x for x in steps if x["step"] == "claude"],
+                         [{"step": "claude"}, {"step": "claude", "done": 100, "total": 1000},
+                          {"step": "claude", "done": 1000, "total": 1000}, {"step": "claude", "ok": True}])
+        self.assertEqual([x for x in steps if x["step"] == "chrome"],
+                         [{"step": "chrome"}, {"step": "chrome", "done": 50, "total": 200}, {"step": "chrome", "ok": True}])
+        start = lines.index({"step": "start", "ok": True})
+        self.assertLess(start, lines.index({"step": "claude"}))   # after the hub's first start: it downloads them
+        self.assertFalse([x for x in lines if "fail" in x])
+        self.assertEqual(fake.repo, os.path.realpath(os.path.join(self.state, "code")))   # the hub's own code says
+
+    def test_no_network_the_hub_stays_installed_and_the_words_say_so(self):
+        fake = FakeSetup(claude=[{"state": "todo", "pending": True, "job": None},
+                                 {"state": "failed", "pending": True, "job": self.job("failed", why="network")}],
+                         chrome=[{"state": "todo", "available": True, "job": None},
+                                 {"state": "failed", "available": True, "job": self.job("failed", why="broken")}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        self.assertIn({"step": "start", "ok": True}, lines)                  # the hub is up
+        self.assertTrue(os.path.isfile(os.path.join(self.home, ".config", "systemd", "user", "agents-hub.service")))
+        fail = [x for x in lines if "fail" in x]
+        self.assertEqual(len(fail), 1)
+        self.assertIs(fail[0]["offline"], True)
+        self.assertEqual(fail[0]["fail"], i18n.tr("en", "cli.oneline.fetch_offline", what="Claude Code, Chrome"))
+        self.assertIn("Claude Code, Chrome", fail[0]["fail"])
+
+    def test_a_failure_of_another_kind_names_its_reason(self):
+        # auto.py began it before this run looked (its job older than the run): its end is still this run's
+        fake = FakeSetup(claude=[{"state": "running", "job": self.job("running", progress=[1, 9], ago=30)},
+                                 {"state": "failed", "job": self.job("failed", why="disk", text="no room in /home/x",
+                                                                     ago=30)}],
+                         chrome=[{"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        self.assertEqual(fake.runs, [])                                       # under way already: not begun again
+        fail = [x for x in lines if "fail" in x][0]
+        self.assertIs(fail["offline"], False)
+        self.assertIn("no room in /home/x", fail["fail"])
+        self.assertIn("Claude Code", fail["fail"])
+        self.assertNotIn("Chrome", fail["fail"])
+        self.assertIn({"step": "chrome", "ok": True}, lines)
+
+    def test_a_failure_before_this_run_is_started_again_at_once(self):
+        """«Try again» on the screen is the run again: what failed before it begins now, not after auto.py's pause —
+        and that old failure is not this run's."""
+        old = self.job("failed", why="network", ago=600)
+        fake = FakeSetup(claude=[{"state": "failed", "pending": True, "job": old},
+                                 {"state": "failed", "pending": True, "job": old},      # job.py not begun yet
+                                 {"state": "running", "job": self.job("running", progress=[5, 10])},
+                                 {"state": "ok", "own": True}],
+                         chrome=[{"state": "failed", "available": True, "job": old},
+                                 {"state": "running", "available": True, "job": self.job("running")},
+                                 {"state": "running", "available": True, "job": self.job("done")}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 0, self.out)
+        self.assertEqual(sorted(fake.runs), ["chrome", "claude"])
+        self.assertIn({"step": "chrome", "ok": True}, lines)       # its job's end of this run, before the item says so
+
+    def test_what_the_hub_does_not_download_here_is_not_waited_for(self):
+        """Chrome the system does not let start (a Linux sandbox), a pin with no build here, a hub on Codex — the
+        page's band says those; Claude Code a hub on Codex needs none."""
+        for chrome in ({"state": "todo", "available": True, "sandbox": ""}, {"state": "todo", "available": False}):
+            with self.subTest(chrome=chrome):
+                fake = FakeSetup(claude=[{"state": "ok", "own": True}], chrome=[chrome], cfg={"host": "codex"})
+                code, lines = self.run_with(fake)
+                self.assertEqual((code, fake.runs), (0, []))
+                self.assertIn({"step": "claude", "ok": True}, lines)
+                self.assertIn({"step": "chrome", "ok": True}, lines)
+
+    def test_a_job_that_never_begins_is_a_failure_not_a_wait_for_ever(self):
+        fake = FakeSetup(claude=[{"state": "todo", "pending": True, "job": None}], chrome=[{"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        self.assertEqual(fake.runs, ["claude"])
+
+    def test_the_line_and_a_hub_from_git_follow_nothing(self):
+        fake = FakeSetup(claude=[{"state": "todo", "job": None}], chrome=[{"state": "todo", "available": True}])
+        for app, is_app in ((False, True), (True, False)):
+            with self.subTest(app=app, is_app=is_app):
+                fake.app, fake.runs = is_app, []
+                code, lines = self.run_with(fake, app=app)
+                self.assertEqual((code, fake.runs), (0, []))
+                self.assertFalse([x for x in lines if x.get("step") in ("claude", "chrome")])
 
 
 class Early(Base):
@@ -1661,8 +1761,10 @@ class Mac(Base):
         with open(course) as f:
             lines = [json.loads(line) for line in f]
         steps = [(x["step"], bool(x.get("ok"))) for x in lines if "step" in x]
+        # then the hub's first downloads (Fetch): both already in place here
         self.assertEqual(steps, [("code", False), ("code", True), ("service", False), ("service", True),
-                                 ("start", False), ("start", True)])
+                                 ("start", False), ("start", True), ("claude", False), ("chrome", False),
+                                 ("claude", True), ("chrome", True)])
         first = self.agent()
         self.run_.calls.clear()
         self.running = True   # the hub the first run started answers

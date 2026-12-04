@@ -26,13 +26,14 @@
 #                             browser (the app shows the page); the app's path goes to setup.py (HUB_INSTALL_APP: the
 #                             service carries the app's name in "Login Items", <state>/desktop.json); the course goes as
 #                             JSON lines to fd 3 when it is open: {"step"}, {"step","done","total"}, {"step","ok"},
-#                             {"say"}, {"fail","log"} - steps check, env, code, service, start
+#                             {"say"}, {"fail","log"} - steps check, env, code, service, start, then claude and chrome
+#                             (the hub's first downloads; one that did not come: exit 6, the hub is installed)
 #   --associate               with --from-app: a hub that stands only gets the app's identifier in its agent's file
 #                             (deploy/mac/app.py associate) - no download, no launchctl, nothing else
 #   --seed <folder>           with --from-app: the app's own copy of the release (Contents/Resources/seed, its
 #                             install.json) instead of releases.json and the download - the environment checked by its
 #                             size and sha256 there, unpacked from where it lies; the folder goes to setup.py
-#                             (HUB_INSTALL_SEED: Claude Code and Chrome for the agents from it, no network at all)
+#                             (HUB_INSTALL_SEED: no releases.json, no hand-over); it holds the environment only
 #   --dry-run                 the checks and releases.json only: what would be installed; nothing is changed
 # Environment: HUB_DELIVER_URL (another delivery server: https, or http on this machine only), HUB_DELIVER_KEY (the
 # build key when the server did not write one in), HUB_STATE_DIR (the hub's state folder), HTTPS_PROXY, SSL_CERT_FILE.

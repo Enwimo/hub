@@ -1,8 +1,11 @@
 """The install stand of the app's e2e (install.e2e.mjs): the delivery server (deliver/server.py) on a free port of
 127.0.0.1 with one release — a stand-in environment for every build, whose install.py plays setup.py: it writes the
 course for the app (HUB_INSTALL_PROGRESS), then the hub's state folder with the page's token of the e2e's stand-in hub
-(STUB_TOKEN), and records what it got (STUB_OUT). Its switches, files the e2e makes: STUB_HOLD — it waits while that file
-is there (the screen can be looked at); STUB_FAIL_ONCE — it fails once, with words, and removes the file.
+(STUB_TOKEN), then the hub's first downloads (Claude Code and Chrome, their bytes), and records what it got (STUB_OUT).
+Its switches, files the e2e makes: STUB_HOLD — it waits while that file is there (the screen can be looked at);
+STUB_FAIL_ONCE — it fails once, with words, and removes the file; STUB_FETCH_HOLD — it waits in the middle of the
+downloads while that file is there; STUB_OFFLINE_ONCE — the downloads fail once for the network (exit 6, the hub
+installed), and it removes the file.
 
     python3 installstand.py     prints {"url", "key", "seeds"} on one line, serves until its stdin closes
                                 (seeds: a folder of an app's Resources/seed for every build, <seeds>/<build>)
@@ -68,6 +71,27 @@ say(step="service", ok=True)
 say(step="start")
 time.sleep(0.2)
 say(step="start", ok=True)
+# the hub's first downloads (setup.py fetch_programs): Claude Code and Chrome side by side, with their bytes
+say(step="claude")
+say(step="chrome")
+say(step="claude", done=0, total=400000000)
+say(step="chrome", done=0, total=200000000)
+fetching = os.environ.get("STUB_FETCH_HOLD")
+time.sleep(1.2 if fetching else 0.1)
+say(step="claude", done=100000000, total=400000000)
+say(step="chrome", done=50000000, total=200000000)
+end = time.time() + 60
+while fetching and os.path.exists(fetching) and time.time() < end:
+    time.sleep(0.1)
+offline = os.environ.get("STUB_OFFLINE_ONCE")
+if offline and os.path.exists(offline):
+    os.remove(offline)
+    say(fail="Claude Code, Chrome did not download: there is no network.", log=os.environ.get("HUB_INSTALL_LOG") or "",
+        offline=True)
+    sys.exit(6)
+say(step="chrome", done=200000000, total=200000000)
+say(step="chrome", ok=True)
+say(step="claude", ok=True)
 '''
 
 

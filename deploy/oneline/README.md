@@ -262,7 +262,13 @@ The Mac app carries this script of its release (`Contents/Resources/install/inst
 `/bin/bash` when the machine has no hub, and again as the repair of a main hub whose service is gone (spec of the Mac
 app §6). `--from-app <the app's absolute path>` means `--yes --no-open` (the app asks nothing and shows the page in its
 own window); with fd 3 open, the course goes there as JSON lines — `{"step"}`, `{"step","done","total"}` (the bytes of
-the environment), `{"step","ok"}`, `{"say"}`, `{"fail","log"}`, the steps `check`, `env`, `code`, `service`, `start`.
+a download), `{"step","ok"}`, `{"say"}`, `{"fail","log"[,"offline"]}`, the steps `check`, `env`, `code`, `service`,
+`start`, then `claude` and `chrome`: Claude Code and Chrome for the agents, which the app never carries — an app hub's
+first start downloads them from Anthropic and Google (`modules/setup/auto.py`, each step a `job.py`), and setup.py
+follows those jobs to their end with their bytes; a step neither in place nor under way it starts itself at once, as
+the page's «Retry» does (a run again is the app's «Try again»). One that did not come — the network gone
+(`"offline": true`) or another reason in the words — ends the run with code 6: the hub and its environment are
+installed and up, and the hub takes it again by itself. A setup.py older than these steps says none of them.
 The environment's install.py starts setup.py with the descriptors above 2 closed, so setup.py writes its part into a file
 (`HUB_INSTALL_PROGRESS`) that the script passes on to fd 3 while it runs. The app's path reaches setup.py as
 `HUB_INSTALL_APP`, not an argument: a setup.py older than the app ignores it and installs as the line does. setup.py
@@ -281,13 +287,11 @@ this install (no `<state>/bin/python3` and `<state>/code`) and a machine other t
 of a `releases.json` entry plus `platform` and `flavor` — takes the place of `releases.json`; the environment's archive
 is checked by its size and sha256 where it lies and unpacked from there (it stays in the app); another platform or
 build, or a damaged copy, is refused in one line ("download the app again"). The folder reaches setup.py as
-`HUB_INSTALL_SEED`: no hand-over to a newer release and no `releases.json` (the hub's own update asks once it is up),
-and the `seed` step puts Claude Code (`seed/claude`: the binary, `manifest.json`, its signature and `key.asc` — the
-manifest checked by the fingerprint pinned in `core/claudeinstall.py`, the binary by its sum there:
-`core/ownclaude.from_seed`) into `<state>/claude-code/<version>/`, and Chrome's archive into the download's
-`<state>/downloads/chrome-<version>.zip.part` (its sum checked when the hub's own download ends) — each only when it
-is the one the layer names (`CLAUDE_TESTED`, the Chrome pin of `tools/package/versions.json`); what is not is left to
-the hub, as without a seed. The app passes `--seed` for a new hub only, never for a repair.
+`HUB_INSTALL_SEED`: no hand-over to a newer release and no `releases.json` (the hub's own update asks once it is up).
+The seed holds the environment only — never Claude Code, Chrome or ffmpeg (their licenses give no right to hand them
+out; `desktop.py` refuses a seed with one of them): the hub and its environment install with no network, Claude Code
+and Chrome come with the steps `claude` and `chrome` above. The app passes `--seed` for a new hub only, never for a
+repair.
 
 `HUB_INSTALL="--channel main --move"` gives the same words (either spelling on Windows); the command line wins: its
 `--channel`, `--instance` and its `--move` or `--stay` over those of `HUB_INSTALL` (`--yes` and `--no-open` add up).
@@ -295,4 +299,5 @@ the hub, as without a seed. The app passes `--seed` for a new hub only, never fo
 gives the key to a script the server did not write one into (the team build's; the open build's script reads none).
 
 Exit codes: 0 done; 1 refused or failed; 3 a hub from git and nobody to ask (also a second one with no main hub); 4 installed, the page did not answer; 5 a
-move that did not come up, back on the clone; 64 a wrong flag or contract.
+move that did not come up, back on the clone; 6 (`--from-app`) installed and up, Claude Code or Chrome did not download
+(the words say why; the hub tries again by itself); 64 a wrong flag or contract.
