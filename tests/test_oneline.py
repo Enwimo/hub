@@ -972,6 +972,16 @@ class FromApp(Stand):
         self.assertNotIn("Bad file descriptor", r.stderr)
         self.assertEqual(self.got()["course"], None)
 
+    def test_the_line_never_makes_a_run_the_app_s_through_the_environment(self):
+        # an ordinary run of the line with setup.py's switches of the app in the caller's environment: setup.py would
+        # write desktop.json and the app's id into the service — the line's hub is never linked to the app
+        r = self.install(HUB_INSTALL_APP=self.app, HUB_INSTALL_PROGRESS=self.course,
+                         HUB_INSTALL_SEED=os.path.join(self.dir, "seed"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = self.got()
+        self.assertEqual((got["app"], got["course"], got["seed"]), (None, None, None))
+        self.assertNotIn("--no-open", got["argv"])
+
     def test_its_flags_are_checked(self):
         for args in (["--from-app", "Applications/Hub.app"], ["--from-app", os.path.join(self.dir, "none.app")],
                      ["--associate"], ["--from-app", self.app, "--move"], ["--dry-run", "--server"],

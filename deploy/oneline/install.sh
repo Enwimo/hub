@@ -1799,7 +1799,10 @@ main() {
   if [ -z "$SERVE" ] && [ -n "$SUSER$REMOVE$KEYS_FROM" ]; then
     refuse "--user, --keys-from and --remove go with --server"; return 64
   fi
-  # the desktop app's flags come on its command line only (a HUB_INSTALL of the person's never makes a run the app's)
+  # the desktop app's flags come on its command line only (a HUB_INSTALL of the person's never makes a run the app's);
+  # nor does setup.py's part of them from the environment of whoever ran the line: an ordinary hub never gets linked
+  # to the app, nor its service changed for it (owner 2026-12-05: the line's hubs are never moved to the app's install)
+  unset HUB_INSTALL_APP HUB_INSTALL_PROGRESS HUB_INSTALL_SEED
   if [ -n "$FROM_APP" ]; then
     if { : >&3; } 2>/dev/null; then
       PROG=1
