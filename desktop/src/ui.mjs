@@ -42,7 +42,7 @@ function head(title, lang, css) {
 
 // the settings of the app: the global shortcut, open at login, keep the hub ready
 export function settingsPage(tr, lang = "en") {
-  const sw = (id, label, hint, hidden = false) => `<div class="row"${hidden ? " hidden" : ""}><div class="txt"><label for="${id}">${esc(label)}</label><p>${esc(hint)}</p></div>
+  const sw = (id, label, hint) => `<div class="row"><div class="txt"><label for="${id}">${esc(label)}</label><p>${esc(hint)}</p></div>
 <input type="checkbox" role="switch" id="${id}"></div>`;
   return `${head(tr("app.settings.title"), lang, "settings.css")}<body>
 <main>
@@ -52,7 +52,6 @@ export function settingsPage(tr, lang = "en") {
 <button type="button" id="sc-clear" class="quiet" aria-describedby="sc-label">${esc(tr("app.settings.clear"))}</button></div></div>
 ${sw("login", tr("app.settings.login"), tr("app.settings.login_hint"))}
 ${sw("warm", tr("app.settings.warm"), tr("app.settings.warm_hint"))}
-${sw("reports", tr("app.settings.reports"), tr("app.settings.reports_hint"), true)}
 <p id="note" class="note" data-dev="${esc(tr("app.settings.login_dev"))}"></p>
 </main>
 <footer id="ver"></footer>

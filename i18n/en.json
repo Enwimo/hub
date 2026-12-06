@@ -151,8 +151,6 @@
  "app.settings.login_dev": "Open at login works in the installed app only.",
  "app.settings.login_hint": "The app starts in the menu bar with no window; the hub itself starts on its own.",
  "app.settings.recording": "Press the keys…",
- "app.settings.reports": "Send crash reports",
- "app.settings.reports_hint": "When the app crashes, its crash report goes to the team that makes it. Nothing is sent while it works, and the hub's page is never in it.",
  "app.settings.shortcut": "Global shortcut",
  "app.settings.shortcut_hint": "Shows or hides the main hub's window from any app.",
  "app.settings.shortcut_off": "Not set",

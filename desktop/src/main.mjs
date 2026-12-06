@@ -1,6 +1,6 @@
 // The hub's desktop app (desktop/README.md): a window over each hub's own page on 127.0.0.1. The hub lives without it —
 // its service, sessions and Telegram run with every window closed or the app gone; the app only shows.
-import { BrowserWindow, Notification, app, autoUpdater, crashReporter, dialog, nativeTheme, net, protocol, shell, webContents } from "electron";
+import { BrowserWindow, Notification, app, autoUpdater, dialog, nativeTheme, net, protocol, shell, webContents } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,6 @@ import { Store } from "./settings.mjs";
 import * as waiting from "./waiting.mjs";
 import * as hubwindow from "./hubwindow.mjs";
 import * as updates from "./update.mjs";
-import * as report from "./report.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // desktop/ (app.asar when built)
 const RETRY_MS = 2000;
@@ -56,13 +55,6 @@ if (process.env.HUB_DESKTOP_USER_DATA) {
   app.setPath("userData", process.env.HUB_DESKTOP_USER_DATA);
   app.setAppLogsPath(path.join(process.env.HUB_DESKTOP_USER_DATA, "logs"));
 }
-
-// crash reports of the team's build only (report.mjs; its DSN comes with the build), before anything can crash; the
-// person's setting says whether they leave ("Send crash reports", on by default as the installer's are)
-const reportConf = app.isPackaged ? report.settings(ROOT) : null;
-const reporter = report.start(reportConf, { release: app.getVersion(), crashReporter, fetch: (u, o) => net.fetch(u, o),
-  ready: app.whenReady(), log: (line) => log(line),
-  enabled: reportConf ? new Store(path.join(app.getPath("userData"), "app-settings.json")).get().crashReports : false });
 
 // every renderer in the OS sandbox, whatever a window asks (security checklist 4); before "ready"
 app.enableSandbox();
@@ -133,13 +125,18 @@ function changed(opts) {
   native?.changed(opts);
 }
 
-// The app's own update (update.mjs): only a built app that names its delivery server (or the open build's pages) asks;
-// a new release is told once, a release below the minimum (the server's or a hub's hello) asks once per run
+// The app's own update (update.mjs): only a built app that names its GitHub repository asks (a checkout's e2e names a
+// stand-in list through HUB_DESKTOP_UPDATE_SOURCE); a new release is told once, a hub's floor (hello) asks once per run
 let updater = null;
 let askedBelow = false;
 let updateNote = null;
+function updateSource() {
+  if (app.isPackaged) return updates.source(ROOT);
+  if (!E2E_KNOBS || !process.env.HUB_DESKTOP_UPDATE_SOURCE) return null;
+  return updates.source(ROOT, () => process.env.HUB_DESKTOP_UPDATE_SOURCE);
+}
 function startUpdates() {
-  const src = app.isPackaged ? updates.source(ROOT) : null;
+  const src = updateSource();
   const u = new updates.Updater({
     src, version: app.getVersion(), platform: updates.platformOf(), appPath: install.appPath({ packaged: app.isPackaged, execPath: process.execPath }),
     fetch: (url, opts) => net.fetch(url, { ...opts, cache: "no-store" }), autoUpdater, log,
@@ -169,8 +166,14 @@ function startUpdates() {
     noRelease: (v) => noRelease(v),
   });
   if (src) {
-    setTimeout(() => u.check(), 60 * 1000);   // not at the start: the window first
-    setInterval(() => u.check(), updates.EVERY_MS).unref?.();
+    // not at the start: the window first; then every six hours, each app of an office at its own minute (GitHub's list
+    // without a key is 60 asks an hour per address)
+    const first = E2E_KNOBS && Number(process.env.HUB_DESKTOP_UPDATE_DELAY_MS) >= 0 && process.env.HUB_DESKTOP_UPDATE_DELAY_MS
+      ? Number(process.env.HUB_DESKTOP_UPDATE_DELAY_MS) : 60 * 1000 + Math.floor(Math.random() * updates.JITTER_MS);
+    setTimeout(() => {
+      u.check();
+      setInterval(() => u.check(), updates.EVERY_MS).unref?.();
+    }, first);
   }
   return u;
 }
@@ -462,7 +465,6 @@ function tr(key, params) {
 
 // the person turned "keep the hub ready" off: the hidden windows go for real, with their pages and notifications
 function settingChanged(key) {
-  if (key === "crashReports") reporter?.enable(appSettings.store.get().crashReports);
   if (key !== "keepWarm" || keepWarm()) return;
   for (const hub of open.values()) if (hub.alive() && !hub.win.isVisible() && !hub.win.isMinimized()) hub.win.close();
 }
@@ -849,8 +851,7 @@ function start() {
   app.whenReady().then(async () => {
     nativeTheme.themeSource = "system";
     log(`start ${app.getVersion()} electron ${process.versions.electron}`);
-    appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log,
-      reports: !!reporter });
+    appSettings = new AppSettings({ store: new Store(path.join(app.getPath("userData"), "app-settings.json")), onToggle: toggleMain, onChange: settingChanged, log });
     appui = new AppUi({ root: ROOT, tr, lang: uiLang, settings: appSettings, log, windowsChanged: () => changed({ windows: true }), knobs: E2E_KNOBS });
     updater = startUpdates();
     native = platform.install({

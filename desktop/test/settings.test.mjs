@@ -18,7 +18,8 @@ test("normalize: whatever the file holds becomes a complete, valid object", () =
   const odd = settings.normalize({ shortcut: "Shift+A", openAtLogin: "yes", keepWarm: 0, quitNotice: null, extra: 1, __proto__: { x: 1 } });
   assert.deepEqual(odd, settings.DEFAULTS);   // a shortcut the app would refuse, flags that are not booleans: the defaults
   const mine = settings.normalize({ shortcut: "ctrl+alt+k", openAtLogin: false, keepWarm: false, quitNotice: false, moveNotice: false, loginDefaultApplied: true, crashReports: false });
-  assert.deepEqual(mine, { shortcut: "Control+Alt+K", openAtLogin: false, keepWarm: false, quitNotice: false, moveNotice: false, loginDefaultApplied: true, crashReports: false });
+  // crashReports: a setting of an earlier build of the app (no crash reports any more) — dropped
+  assert.deepEqual(mine, { shortcut: "Control+Alt+K", openAtLogin: false, keepWarm: false, quitNotice: false, moveNotice: false, loginDefaultApplied: true });
   assert.equal(settings.normalize({ shortcut: "" }).shortcut, "");   // "" is a choice: no global shortcut
 });
 
@@ -26,8 +27,7 @@ test("the defaults are the spec's: shortcut ⌥⇧Space, open at login, keep war
   assert.equal(settings.DEFAULTS.shortcut, "Alt+Shift+Space");
   assert.equal(settings.DEFAULTS.openAtLogin, true);
   assert.equal(settings.DEFAULTS.keepWarm, true);
-  assert.deepEqual(settings.EDITABLE, ["openAtLogin", "keepWarm", "crashReports"]);
-  assert.equal(settings.DEFAULTS.crashReports, true);   // the team's build reports its crashes unless switched off, as its installer does
+  assert.deepEqual(settings.EDITABLE, ["openAtLogin", "keepWarm"]);
 });
 
 test("Store: written whole, 0600, read back; a broken file is the defaults; a bad value never gets in", () => {

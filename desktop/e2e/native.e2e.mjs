@@ -10,7 +10,7 @@ import { afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright";
 
-import { FakeHub } from "./fakehub.mjs";
+import { FakeHub, listen } from "./fakehub.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const EXE = path.join(ROOT, "node_modules", "electron", "dist",
@@ -491,6 +491,37 @@ test("a quit by anything but the Quit item — SIGTERM (kill <pid>), the Dock's 
     const exited = new Promise((r) => app.process().once("exit", () => r(true)));
     await quit();
     assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 10000))]), true);
+  }
+});
+
+test("the app's own update: GitHub's list names a newer release, the app menu offers it, the press opens its .dmg", async () => {
+  // a stand-in of GitHub's list of releases: the core's tags and the app's pre-release, as its API answers
+  const plat = process.arch === "arm64" ? "mac-arm64" : "mac-x64";
+  const dl = "https://github.com/example/hub/releases/download/desktop-v9.9.9";
+  const files = ["dmg", "dmg.sha256", "zip", "zip.sha256"].map((e) => `Hub-9.9.9-${plat}.${e}`);
+  const asked = [];
+  const list = await listen((req, res) => {
+    asked.push(req.url);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify([{ tag_name: "v1.13.0", draft: false, assets: [] },
+      { tag_name: "desktop-v9.9.9", draft: false, prerelease: true, body: "", html_url: "https://github.com/example/hub/releases/tag/desktop-v9.9.9",
+        assets: files.map((n) => ({ name: n, state: "uploaded", browser_download_url: `${dl}/${n}` })) }]));
+  });
+  try {
+    hub = await new FakeHub().start();
+    app = await launch(hub, { HUB_DESKTOP_UPDATE_DELAY_MS: "0", HUB_DESKTOP_UPDATE_SOURCE: JSON.stringify({ repo: "example/hub",
+      sign: "adhoc", check: true, api: `http://127.0.0.1:${list.address().port}` }) });
+    await hubPage();
+    const item = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().items[0].submenu.items
+      .find((i) => /^Download Hub 9\.9\.9/.test(i.label))?.label || null);
+    assert.ok(await until(item, 15000), JSON.stringify(await bar()));
+    assert.deepEqual(asked, ["/repos/example/hub/releases?per_page=100&page=1"]);   // one page: it names the app's release
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items[0].submenu.items
+      .find((i) => /^Download Hub 9\.9\.9/.test(i.label)).click());
+    assert.ok(await until(async () => (await app.evaluate(() => globalThis.__opened)).includes(`${dl}/Hub-9.9.9-${plat}.dmg`)),
+      JSON.stringify(await app.evaluate(() => globalThis.__opened)));
+  } finally {
+    list.close();
   }
 });
 
