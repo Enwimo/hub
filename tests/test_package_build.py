@@ -1514,25 +1514,25 @@ class Upload(unittest.TestCase):
 
     def test_the_desktop_apps_release_is_a_pre_release_never_the_latest(self):
         work = os.path.join(self.root, "w")
-        g(work, "tag", "desktop-v1.0.0")
-        g(work, "push", "-q", "origin", "desktop-v1.0.0")
+        g(work, "tag", "desktop-v0.1.0")
+        g(work, "push", "-q", "origin", "desktop-v0.1.0")
         files = []
-        for name in ("Hub-1.0.0-mac-arm64.dmg", "Hub-1.0.0-mac-arm64.zip", "Hub-1.0.0-mac-arm64.feed.json"):
+        for name in ("Hub-0.1.0-mac-arm64.dmg", "Hub-0.1.0-mac-arm64.zip", "Hub-0.1.0-mac-arm64.feed.json"):
             files.append(os.path.join(self.root, name))
             with open(files[-1], "wb") as f:
                 f.write(name.encode())
-        r = self.up("desktop-v1.0.0", *files, "--send")                    # without --prerelease: refused, nothing made
+        r = self.up("desktop-v0.1.0", *files, "--send")                    # without --prerelease: refused, nothing made
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("--prerelease", r.stderr)
         self.assertFalse(self.gh_calls())
-        self.assertEqual(self.up("desktop-v1.0", *files, "--prerelease").returncode, 2)       # numbers X.Y.Z only
-        other = os.path.join(self.root, "Hub-1.0.1-mac-arm64.dmg")                          # another version's file
+        self.assertEqual(self.up("desktop-v0.1", *files, "--prerelease").returncode, 2)       # numbers X.Y.Z only
+        other = os.path.join(self.root, "Hub-0.1.1-mac-arm64.dmg")                          # another version's file
         shutil.copy(files[0], other)
-        self.assertEqual(self.up("desktop-v1.0.0", other, "--prerelease").returncode, 2)
-        r = self.up("desktop-v1.0.0", *files, "--prerelease", "--send")
+        self.assertEqual(self.up("desktop-v0.1.0", other, "--prerelease").returncode, 2)
+        r = self.up("desktop-v0.1.0", *files, "--prerelease", "--send")
         self.assertEqual(r.returncode, 0, r.stderr)
         create, = [c for c in self.gh_calls() if c[:2] == ["release", "create"]]
-        self.assertEqual(create[create.index("--title") + 1], "Hub.app 1.0.0 (alpha)")
+        self.assertEqual(create[create.index("--title") + 1], "Hub.app 0.1.0 (alpha)")
         self.assertIn("--prerelease", create)
         self.assertIn("--latest=false", create)
         self.assertEqual(len([a for a in create if a.endswith(".sha256")]), 3)
@@ -1540,16 +1540,17 @@ class Upload(unittest.TestCase):
         with open(self.view, "w") as f:
             json.dump({"assets": [], "isPrerelease": False}, f)
         calls = len(self.gh_calls())
-        r = self.up("desktop-v1.0.0", *files, "--prerelease", "--send")
+        r = self.up("desktop-v0.1.0", *files, "--prerelease", "--send")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertFalse([c for c in self.gh_calls()[calls:] if c[:2] in (["release", "upload"], ["release", "create"])])
         with open(self.view, "w") as f:
             json.dump({"assets": [], "isPrerelease": True}, f)
-        self.assertEqual(self.up("desktop-v1.0.0", *files, "--prerelease", "--send").returncode, 0)
-        # a hub of git takes v* tags: desktop-v1.0.0 is not one (modules/update/update.py, core/version.release_number)
+        self.assertEqual(self.up("desktop-v0.1.0", *files, "--prerelease", "--send").returncode, 0)
+        # a hub of git takes v* tags: desktop-v0.1.0 is not one (modules/update/update.py, core/version.release_number)
         sys.path.insert(0, REPO)
         from core import version
-        self.assertIsNone(version.release_number("desktop-v1.0.0"))
+        self.assertIsNone(version.release_number("desktop-v0.1.0"))
+        self.assertIsNone(version.release_number("v0.1.0-alpha"))
         self.assertIsNone(version.release_number("v1.0.0-alpha"))
 
     def test_an_existing_release_gets_the_new_files_attached(self):

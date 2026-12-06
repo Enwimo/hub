@@ -27,6 +27,14 @@ test("versions are compared as numbers", () => {
   assert.equal(update.newer("1.2.0", "1.2.0"), false);
   assert.equal(update.newer("1.2.0", "1.3.0"), false);
   assert.equal(update.newer("1.2.0-beta", "1.0.0"), false);   // not a release's
+  // the alpha lives on 0.x.y (the first release is 0.1.0): numbers there too
+  assert.equal(update.newer("0.1.1", "0.1.0"), true);
+  assert.equal(update.newer("0.10.0", "0.9.9"), true);
+  assert.equal(update.newer("0.1.0", "0.1.0"), false);
+  assert.equal(update.newer("1.0.0", "0.99.0"), true);
+  assert.deepEqual(update.candidates([release("desktop-v0.1.1"), release("desktop-v0.1.0")],
+    { version: "0.1.0", platform: "mac-arm64", sign: "developer-id" }).map((c) => c.version), ["0.1.1"]);
+  assert.equal(update.offer({ cand: null, version: "0.1.0", src: SIGNED, writable: true, hubMins: ["0.2.0"] }).below, true);
   assert.equal(update.platformOf("arm64"), "mac-arm64");
   assert.equal(update.platformOf("x64"), "mac-x64");
 });

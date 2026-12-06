@@ -129,8 +129,9 @@ class PageServer(Folder):
             json.dump({"version": "1.3.0", "desktop_min": "1.1.0", "desktop_ok": "1.2.1"}, f)
         got = json.loads(self.hello()[2])
         self.assertEqual({k: v for k, v in got.items() if k.startswith("desktop")}, {"desktop_min": None})
-        with mock.patch.object(desktop, "APP_MIN", "1.2.0"):   # a layer that needs something new of the app
-            self.assertEqual(json.loads(self.hello()[2])["desktop_min"], "1.2.0")
+        with mock.patch.object(desktop, "APP_MIN", "0.2.0"):   # a layer that needs something new of the app (0.x: alpha)
+            self.assertEqual(json.loads(self.hello()[2])["desktop_min"], "0.2.0")
+        self.assertTrue(desktop.VERSION.fullmatch("0.1.0"))
         self.assertTrue(desktop.APP_MIN is None or desktop.VERSION.fullmatch(desktop.APP_MIN))
 
     def test_hello_takes_the_hubs_own_title_and_files_port(self):

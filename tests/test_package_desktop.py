@@ -235,6 +235,11 @@ class Pieces(unittest.TestCase):
         self.assertEqual(self.m.base_name("1.2.3", "arm64", check=True), "Hub-1.2.3-check-mac-arm64")
         self.assertEqual(self.m.sheet_name("1.2.3"), "desktop-1.2.3.json")
         self.assertEqual(self.m.tag_of("1.2.3"), "desktop-v1.2.3")    # never v1.2.3: hubs of git take v* tags
+        # the first release is 0.1.0 ("Hub.app 0.1.0 (alpha)"): a version of the alpha's 0.x.y is a version
+        self.assertTrue(self.m.VERSION.fullmatch("0.1.0"))
+        self.assertEqual(self.m.package_version(), "0.1.0")           # the build's default: desktop/package.json
+        self.assertEqual(self.m.feed_of("0.1.0", "x64", "icons8/hub")["releases"][0]["updateTo"]["url"],
+                         "https://github.com/icons8/hub/releases/download/desktop-v0.1.0/Hub-0.1.0-mac-x64.zip")
         self.assertEqual((self.m.bundle_of(), self.m.bundle_of(True)), ("com.icons8.hub.desktop", "com.icons8.hub.desktop.check"))
         feed = self.m.feed_of("1.2.3", "arm64", "example/hub")
         self.assertEqual(feed["currentRelease"], "1.2.3")
