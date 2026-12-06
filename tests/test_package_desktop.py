@@ -525,8 +525,12 @@ state["calls"].append([tool] + args)
 out, err, code = "", "", 0
 
 
-def sig_file(p):   # the signature travels with what is signed (a zip and its unpacking keep it): a file beside it
-    return os.path.join(p, ".fakesig") if os.path.isdir(p) else p + ".fakesig"
+def sig_file(p):   # the signature travels with what is signed (a zip and its unpacking keep it): in _CodeSignature,
+    # where a real one lives (a program's own is written into it: here a file of _CodeSignature beside it)
+    if os.path.isdir(p):
+        return os.path.join(p, "Contents" if os.path.isdir(os.path.join(p, "Contents")) else "", "_CodeSignature",
+                            "fake.json")
+    return os.path.join(os.path.dirname(p), "_CodeSignature", os.path.basename(p) + ".json")
 
 
 def sig_of(p):
@@ -562,6 +566,7 @@ if tool == "codesign":
         team = "ABCDE12345" if ident == HASH else None
         state["signed"][os.path.realpath(args[-1])] = {"kind": ident, "rt": "runtime" in args, "ts": "--timestamp" in args,
                                                        "ents": ents, "team": team}
+        os.makedirs(os.path.dirname(sig_file(args[-1])), exist_ok=True)
         json.dump(state["signed"][os.path.realpath(args[-1])], open(sig_file(args[-1]), "w"))
 elif tool == "security":
     if args[:1] == ["list-keychains"]:
@@ -679,7 +684,7 @@ class DeveloperID(unittest.TestCase):
                             ("electron_zip", lambda s, a, c: c), ("assemble", assemble),
                             ("fuses_of", lambda s, a: dict(PLAN["fuses"])), ("make_dmg", make_dmg),
                             ("chromium_of", lambda s, v: {"chromium": "156", "node": "24"}),
-                            ("commit", lambda: "c" * 40)):
+                            ("commit", lambda: "c" * 40), ("dirty", lambda: [])):
             p = mock.patch.object(self.m, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -857,7 +862,7 @@ class DeveloperID(unittest.TestCase):
     def finish(self, kit, out):
         text = io.StringIO()
         with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
-            code = self.m.main(["finish", kit, "--out", out])
+            code = self.m.main(["finish", kit, "--team", TEAM, "--out", out])
         return code, text.getvalue()
 
     def repack(self, kit, name, change):
@@ -935,9 +940,9 @@ class DeveloperID(unittest.TestCase):
         self.signer(kit).sign_kit(kit, "hub-notary")
 
         def other_team(app):
-            with open(os.path.join(app, ".fakesig")) as f:
+            with open(os.path.join(app, "Contents", "_CodeSignature", "fake.json")) as f:
                 s = json.load(f)
-            with open(os.path.join(app, ".fakesig"), "w") as f:
+            with open(os.path.join(app, "Contents", "_CodeSignature", "fake.json"), "w") as f:
                 json.dump({**s, "team": "ZZZZZ99999"}, f)
         self.repack(kit, "Hub-1.0.0-mac-arm64-seeded", other_team)
         os.unlink(self.state)   # what the signing remembered: only what came back counts
@@ -946,6 +951,71 @@ class DeveloperID(unittest.TestCase):
         self.assertIn("not the Developer ID of ABCDE12345", text)
         self.assertFalse(os.path.exists(os.path.join(out, "Hub-1.0.0-mac-arm64.dmg")))
 
+    def test_finish_trusts_nothing_that_travelled_with_the_apps(self):
+        """kit.json went to the signing Mac and came back: what the apps are checked against is the receipt that
+        stayed here, the team is said aloud, the entitlements and the fuses are this source's."""
+        kit = self.kit()
+        self.signer(kit).sign_kit(kit, "hub-notary")
+        out = os.path.join(self.root, "release")
+        self.assertEqual(self.m.main(["finish", kit, "--out", out]), 2)              # no --team: refused
+        self.assertEqual(self.finish_as(kit, out, "ZZZZZ99999")[0], 1)                # another team than the kit's
+
+        # an app whose install.sh was changed before it was signed — a good signature of the right team
+        def other_script(app):
+            put(os.path.join(app, "Contents", "Resources", "install", "install.sh"), b"#!/bin/bash\nevil\n")
+        self.repack(kit, "Hub-1.0.0-mac-arm64-seeded", other_script)
+        code, text = self.finish(kit, out)
+        self.assertEqual(code, 1)
+        self.assertIn("Contents/Resources/install/install.sh", text)
+        # kit.json made to name that app (and another team): changed on its way — the receipt says so
+        with open(os.path.join(kit, "kit.json")) as f:
+            doc = json.load(f)
+        doc["team"] = "ZZZZZ99999"
+        with open(os.path.join(kit, "kit.json"), "w") as f:
+            json.dump(doc, f)
+        code, text = self.finish_as(kit, out, "ZZZZZ99999")
+        self.assertEqual(code, 1)
+        self.assertIn("changed on its way", text)
+        os.unlink(kit + ".receipt.json")
+        self.assertEqual(self.finish(kit, out)[0], 2)                                 # no receipt here: nothing to trust
+
+    def finish_as(self, kit, out, team):
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
+            code = self.m.main(["finish", kit, "--team", team, "--out", out])
+        return code, text.getvalue()
+
+    def test_the_signer_gives_its_own_entitlements_only_and_true_ones(self):
+        kit = self.kit()
+        with open(os.path.join(kit, "kit.json")) as f:
+            doc = json.load(f)
+        doc["entitlements"]["app"].append("com.apple.security.cs.disable-library-validation")
+        doc["reasons"]["com.apple.security.cs.disable-library-validation"] = "a reason the kit gives itself"
+        with open(os.path.join(kit, "kit.json"), "w") as f:
+            json.dump(doc, f)
+        signer = self.signer(kit)
+        with self.assertRaises(signer.BadKit) as e:
+            signer.sign_kit(kit, "hub-notary")
+        self.assertIn("never gives", str(e.exception))
+        with open(self.state) as f:
+            self.assertFalse([c for c in json.load(f)["calls"] if c[0] in ("security", "xcrun")])   # not touched
+        # a key set to false is never taken for the key itself
+        with mock.patch.object(signer, "run", lambda cmd, **kw: (0, plistlib.dumps(
+                {"com.apple.security.cs.allow-jit": False}).decode() if "--entitlements" in cmd else "",
+                "Authority=Developer ID Application: Test (ABCDE12345)\nTeamIdentifier=ABCDE12345\n")):
+            self.assertEqual(signer.codesign_info("/x")["entitlements"], ["com.apple.security.cs.allow-jit=False"])
+
+    def test_a_kit_is_a_release_build_of_a_clean_working_copy(self):
+        for args, says in ((["--mode", "e2e"], "--mode release"), ([], "changed here: desktop/src/main.mjs")):
+            with mock.patch.object(self.m, "dirty", lambda: ["desktop/src/main.mjs"] if not args else []):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = self.m.main(["kit", "--out", os.path.join(self.root, "k"), "--team", TEAM, "--pages", PAGES,
+                                        "--seed-from", self.seed_src, "--version", "1.0.0", *args])
+            self.assertEqual(code, 2, out.getvalue())
+            self.assertIn(says, out.getvalue())
+        self.assertEqual(self.scripts, [])
+
     def test_a_kit_with_a_file_changed_is_not_signed(self):
         kit = self.kit()
         with open(os.path.join(kit, "Hub-1.0.0-mac-arm64-lean.unsigned.zip"), "ab") as f:
@@ -953,6 +1023,12 @@ class DeveloperID(unittest.TestCase):
         with self.assertRaises(Exception) as e:
             self.signer(kit).sign_kit(kit, "hub-notary")
         self.assertIn("not the file kit.json names", str(e.exception))
+        broken = self.signer(kit)
+        with open(os.path.join(kit, "kit.json"), "w") as f:
+            json.dump({"v": 1, "team": TEAM, "version": "1.0.0", "entitlements": {}, "reasons": {},
+                       "apps": [{"file": "x.unsigned.zip", "size": 1, "sha256": "0" * 64}]}, f)   # an app with no name
+        with self.assertRaises(broken.BadKit):
+            broken.read_kit(kit)
 
     def test_a_refused_notarization_stops_the_build_with_apples_log_and_leaves_no_keychain(self):
         with mock.patch.dict(os.environ, {"FAKE_NOTARY": "Invalid"}):

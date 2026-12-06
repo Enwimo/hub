@@ -98,7 +98,8 @@ export function feedOk(doc, cand) {
 // minute and twice as long each time after, at most six hours (docs.github.com, rate limits for the REST API)
 export function waitAfter(headers, now, fails) {
   const said = hinted(headers, now);
-  return said !== null ? Math.min(said, EVERY_MS) : Math.min(WAIT_FIRST_MS * 2 ** Math.max(0, fails - 1), EVERY_MS);
+  // GitHub's own word is kept as it is (a day at most: a clock gone wrong must not silence the app for good)
+  return said !== null ? Math.min(said, 24 * 60 * 60 * 1000) : Math.min(WAIT_FIRST_MS * 2 ** Math.max(0, fails - 1), EVERY_MS);
 }
 
 // the wait GitHub named (ms), or null when it named none
@@ -123,7 +124,7 @@ export function offer({ cand, version, src, writable, hubMins = [] }) {
   const squirrel = src.sign === "developer-id" && writable && !!cand?.feed;
   return { latest: cand ? cand.version : null, notes: cand ? cand.notes : "", min, below,
     how: squirrel ? "squirrel" : "dmg", why: src.sign !== "developer-id" ? "adhoc" : writable ? null : "rights",
-    dmg: cand?.dmg || null, feed: cand?.feed || null, page: cand?.page || releasesPage(src) };
+    dmg: cand?.dmg || null, zip: cand?.zip || null, feed: cand?.feed || null, page: cand?.page || releasesPage(src) };
 }
 
 // can this account replace the app (Squirrel moves a new bundle into its place): the bundle's folder and the bundle
@@ -167,10 +168,13 @@ export class Updater {
     this.d.changed?.();
   }
 
-  // GitHub's list, page after page until a page names an app release (or ends), at most PAGES; Error on a refusal
+  // GitHub's list (newest first), page after page until a page holds a release this app could take or one of the app's
+  // releases not above it (all after it are older), or the list ends; at most PAGES. Error on a refusal
   async list(signal) {
     const { src } = this.d;
     const all = [];
+    const enough = (page) => candidates(page, { version: this.d.version, platform: this.d.platform, sign: src.sign }).length > 0 ||
+      page.some((x) => { const m = TAG.exec(String(x?.tag_name || "")); return m && !x.draft && !newer(m[1], this.d.version); });
     for (let page = 1; page <= PAGES; page++) {
       const r = await this.d.fetch(listUrl(src, page), { headers: { Accept: "application/vnd.github+json" }, signal });
       if (r.status === 403 || r.status === 429) {
@@ -183,26 +187,36 @@ export class Updater {
       const got = await r.json();
       if (!Array.isArray(got)) throw new Error("GitHub releases: not a list");
       all.push(...got);
-      if (got.length < PER_PAGE || got.some((x) => TAG.test(String(x?.tag_name || "")))) break;
+      if (got.length < PER_PAGE || enough(got)) break;
     }
     this.fails = 0;
     return all;
   }
 
-  // the newest candidate whose feed is its own (a Developer ID app); the others need none
+  // the newest candidate whose feed is its own (a Developer ID app); the others need none. A feed that could not be read
+  // at all is not "nothing newer": with no candidate left, the check fails and says why
   async pick(cands, signal) {
     if (this.d.src.sign !== "developer-id") return cands[0] || null;
+    let failed = null;
     for (const c of cands) {
       try {
-        const r = await this.d.fetch(c.feed, { signal });
-        if (r.ok && feedOk(await r.json(), c)) return c;
+        if (await this.feedOf(c, signal)) return c;
         this.d.log?.(`update: the feed of ${c.version} is not its own: skipped`);
       } catch (e) {
         if (signal.aborted) throw e;
-        this.d.log?.(`update: the feed of ${c.version}: ${e.message}`);
+        failed = failed || `the feed of ${c.version}: ${e.message}`;
+        this.d.log?.(`update: ${failed}`);
       }
     }
+    if (failed) throw new Error(failed);
     return null;
+  }
+
+  // is the release's feed its own now: Squirrel reads it again by its address, so it is read right before too
+  async feedOf(c, signal) {
+    const r = await this.d.fetch(c.feed, { signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return feedOk(await r.json(), c);
   }
 
   async check({ quiet = true } = {}) {
@@ -241,10 +255,12 @@ export class Updater {
     return this.view();
   }
 
-  // "Update Hub": Squirrel where it can replace the app, else the browser downloads the release's .dmg
-  install() {
+  // "Update Hub": Squirrel where it can replace the app, else the browser downloads the release's .dmg. The feed is
+  // read once more first: one that no longer names the offered release and its zip is not handed to Squirrel (it
+  // checks the signature of what it gets — our Team ID and id — not which release it is)
+  async install() {
     const o = this.offer;
-    if (!o || this.state === "downloading" || this.state === "ready") return;
+    if (!o || this.state === "downloading" || this.state === "ready" || this.state === "checking") return;
     // below the minimum with nothing newer published: the same app again would help nobody — say so instead
     if (!o.latest) {
       this.d.noRelease?.(this.view());
@@ -253,6 +269,20 @@ export class Updater {
     if (o.how !== "squirrel") {
       this.d.openExternal(o.dmg || o.page);
       return;
+    }
+    this.set("downloading");   // no second press meanwhile
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(new Error("the feed: no answer")), this.d.timeoutMs || CHECK_MS);
+    try {
+      if (!(await this.feedOf({ version: o.latest, zip: o.zip, feed: o.feed }, stop.signal))) {
+        throw new Error(`the feed of ${o.latest} no longer names it`);
+      }
+    } catch (e) {
+      this.d.log?.(`update: ${e.message}`);
+      this.set("error", { error: String(e.message || e) });   // the menu offers the .dmg
+      return;
+    } finally {
+      clearTimeout(timer);
     }
     const up = this.d.autoUpdater;
     if (!this.wired) {

@@ -121,7 +121,7 @@ python3 tools/package/desktop.py check DIR/…/Hub.app                # every ch
 # the release: one build, the open hub's, signed with the Developer ID on the Mac that holds the certificate
 python3 tools/package/desktop.py kit --out KIT --team <TEAM> --pages <open pages> --seed-from <factory --flavor open>
 python3 KIT/sign.py KIT --notary-profile <profile>                  # on that Mac: sign, notarize, staple, check
-python3 tools/package/desktop.py finish KIT --out DIR               # checked against the kit: .dmg, zip, feed, sheet
+python3 tools/package/desktop.py finish KIT --team <TEAM> --out DIR # checked against KIT.receipt.json: .dmg, zip, feed
 python3 tools/package/upload.py icons8/hub desktop-vX.Y.Z DIR/Hub-X.Y.Z-* --prerelease --send   # on the owner's word
 ```
 

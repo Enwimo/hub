@@ -36,6 +36,11 @@ SEED = "seed"
 NOTARY_WAIT = "2h"
 # as tools/package/macapp.py (this file is copied alone to the Mac that signs)
 MAGIC = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbf"}
+# the entitlements this signer ever gives, whatever a kit asks (desktop/build/fuses.mjs ENTITLEMENTS, each with its
+# reason there): a kit asking for another one is refused before the certificate is touched
+ALLOWED = {"app": ("com.apple.security.cs.allow-jit", "com.apple.security.device.audio-input"),
+           "Helper (Renderer)": ("com.apple.security.cs.allow-jit",),
+           "Helper (GPU)": ("com.apple.security.cs.allow-jit",)}
 
 
 class Refused(Exception):
@@ -192,7 +197,9 @@ def codesign_info(path):
     flags = (re.search(r"flags=0x[0-9a-f]+\(([^)]*)\)", err) or [None, ""])[1]
     _, xml, _ = run(["codesign", "-d", "--entitlements", "-", "--xml", path], check=False)
     try:
-        ents = sorted(plistlib.loads(xml.encode())) if xml.strip() else []
+        got = plistlib.loads(xml.encode()) if xml.strip() else {}
+        # a key is granted by true only: any other value is named with it, so it never passes for the key itself
+        ents = sorted(k if v is True else f"{k}={v!r}" for k, v in got.items())
     except Exception:
         ents = ["<unreadable>"]
     return {"signature": kind, "team": None if team in (None, "not set") else team, "runtime": "runtime" in flags,
@@ -272,21 +279,34 @@ KIT = "kit.json"
 SIGNED = "signed"
 
 
+class BadKit(Refused):
+    """Not a kit of desktop.py: code 2."""
+
+
 def read_kit(kit):
-    """kit.json, checked: {v, version, bundle_id, team, entitlements, reasons, apps: [{name, file, size, sha256}]}."""
+    """kit.json, checked: {v, version, bundle_id, team, entitlements, reasons, apps: [{name, file, size, sha256}]};
+    BadKit otherwise — and for a kit asking for an entitlement off ALLOWED."""
     try:
         with open(os.path.join(kit, KIT)) as f:
             doc = json.load(f)
     except (OSError, ValueError) as e:
-        raise Refused(f"{kit}: no kit.json of desktop.py kit ({e})") from None
+        raise BadKit(f"{kit}: no kit.json of desktop.py kit ({e})") from None
+
+    def app_ok(x):
+        name = x.get("name") if isinstance(x, dict) else None
+        return isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,99}", name) is not None and \
+            x.get("file") == f"{name}.unsigned.zip" and isinstance(x.get("size"), int) and \
+            re.fullmatch(r"[0-9a-f]{64}", str(x.get("sha256"))) is not None
     ok = isinstance(doc, dict) and doc.get("v") == 1 and re.fullmatch(r"[A-Z0-9]{10}", str(doc.get("team"))) and \
+        re.fullmatch(r"\d+\.\d+\.\d+", str(doc.get("version"))) and \
         isinstance(doc.get("entitlements"), dict) and isinstance(doc.get("reasons"), dict) and \
-        isinstance(doc.get("apps"), list) and doc["apps"] and all(
-            isinstance(x, dict) and re.fullmatch(r"[A-Za-z0-9.-]+", str(x.get("name"))) and
-            x.get("file") == f"{x['name']}.unsigned.zip" and isinstance(x.get("size"), int) and
-            re.fullmatch(r"[0-9a-f]{64}", str(x.get("sha256"))) for x in doc["apps"])
+        all(isinstance(v, list) for v in doc["entitlements"].values()) and \
+        isinstance(doc.get("apps"), list) and doc["apps"] and all(app_ok(x) for x in doc["apps"])
     if not ok:
-        raise Refused(f"{kit}: kit.json is not a kit of desktop.py")
+        raise BadKit(f"{kit}: kit.json is not a kit of desktop.py")
+    over = sorted(f"{r}: {e}" for r, names in doc["entitlements"].items() for e in names if e not in ALLOWED.get(r, ()))
+    if over:
+        raise BadKit(f"{kit}: kit.json asks for entitlements this signer never gives: {', '.join(map(str, over))}")
     return doc
 
 
@@ -346,6 +366,9 @@ def main(argv=None):
         return 2
     try:
         done = sign_kit(os.path.abspath(a.kit), a.notary_profile, a.identity, a.keep_work)
+    except BadKit as e:
+        print(f"sign.py: {e}", file=sys.stderr)
+        return 2
     except Refused as e:
         print(f"sign.py: REFUSED: {e}", file=sys.stderr)
         return 1

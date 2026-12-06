@@ -1536,6 +1536,16 @@ class Upload(unittest.TestCase):
         self.assertIn("--prerelease", create)
         self.assertIn("--latest=false", create)
         self.assertEqual(len([a for a in create if a.endswith(".sha256")]), 3)
+        # a release of that tag already on GitHub as a regular one (made by hand): no file of the app goes there
+        with open(self.view, "w") as f:
+            json.dump({"assets": [], "isPrerelease": False}, f)
+        calls = len(self.gh_calls())
+        r = self.up("desktop-v1.0.0", *files, "--prerelease", "--send")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertFalse([c for c in self.gh_calls()[calls:] if c[:2] in (["release", "upload"], ["release", "create"])])
+        with open(self.view, "w") as f:
+            json.dump({"assets": [], "isPrerelease": True}, f)
+        self.assertEqual(self.up("desktop-v1.0.0", *files, "--prerelease", "--send").returncode, 0)
         # a hub of git takes v* tags: desktop-v1.0.0 is not one (modules/update/update.py, core/version.release_number)
         sys.path.insert(0, REPO)
         from core import version

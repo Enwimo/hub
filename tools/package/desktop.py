@@ -7,15 +7,18 @@ open hub's (the owner, 06.12): it carries no key and no address of a delivery se
         [--signing FILE] [--version V] [--cache DIR] [--pages URL] [--seed-from DIR] [--repo ACCOUNT/NAME]
         [--no-dmg] [--no-notarize] [--assemble-only] [--only-hub NAMES [--update-api URL]]
   python3 tools/package/desktop.py kit --out DIR --team TEAM --pages URL --seed-from DIR [--arch …] [--version V]
-  python3 tools/package/desktop.py finish <kit> --out DIR [--cache DIR] [--repo ACCOUNT/NAME]
+  python3 tools/package/desktop.py finish <kit> --team TEAM --out DIR [--cache DIR]
   python3 tools/package/desktop.py check <Hub.app> [--mode …] [--sign …] [--signing FILE] [--version V]
 
 The release people get is signed with the Developer ID of the Mac that holds the certificate (the owner's own, by his
 word on its card): `kit` makes the apps there is to sign — built for the Developer ID (its fuses, its update), unsigned
 — and puts desktop_sign.py beside them as sign.py; that Mac runs `python3 sign.py <kit> --notary-profile <profile>`
-and gives back <kit>/signed/; `finish` checks every signed app against the kit (the same app.asar and Info.plist, the
-Developer ID of the kit's Team ID on every program, the hardened runtime, the entitlements, Gatekeeper's "Notarized
-Developer ID", the stapled ticket) and makes of them the .dmg, the zip and its feed. A Mac with the certificate and an
+and gives back <kit>/signed/; `finish` checks every signed app against the receipt of the kit that stayed here
+(<kit>.receipt.json: kit.json must be those bytes) — every file the same but what a signature adds, the fuses and the
+entitlements of this source, the Developer ID of --team on every program, the hardened runtime, Gatekeeper's
+"Notarized Developer ID", the stapled ticket — and makes of them the .dmg, the zip and its feed. A build people get
+(a kit, --sign developer-id) is --mode release, made of a working copy with nothing changed against the commit it
+names. A Mac with the certificate and an
 App Store Connect key at hand builds and signs in one go (--sign developer-id, the signing settings below).
 
 For each processor of --arch (both by default: no universal app, it would be twice the size), on the first failure
@@ -949,9 +952,7 @@ def build_one(a, arch, staged, want, s, keychain, work):
         for label, path in (("lean", app), ("seeded", seeded)):
             z = make_zip(path, os.path.join(a.out, f"{name}-{label}.unsigned.zip"))
             part.setdefault("kit", {})[label] = {**file_entry(z), "name": f"{name}-{label}", "file": os.path.basename(z),
-                                                 "asar": asar_header_hash(os.path.join(path, "Contents", "Resources",
-                                                                                       "app.asar")),
-                                                 "info": info_digest(path)}
+                                                 "files": manifest(path)}
         return part
     copies = [("lean", app)] + ([("seeded", seeded)] if seeded else [])
     for label, path in copies:   # each copy signed, notarized, stapled and checked by itself (its own sums and ids)
@@ -1034,6 +1035,13 @@ def build(a):
     people = s or a.kit
     if people and not a.bound:
         raise Stop("a Developer ID build goes to people: its install.sh needs the open build's pages (--pages)")
+    if people and a.mode != "release":
+        raise Stop("a Developer ID build goes to people: --mode release only (an e2e build keeps the inspector open)")
+    if people:
+        changed = dirty()
+        if changed is None or changed:
+            raise Stop("a Developer ID build is made of the commit it names: "
+                       + ("not a git checkout" if changed is None else "changed here: " + ", ".join(changed[:5])))
     a.seed_tag = seed_tag(a.seed_from) if a.seed_from else None
     a.only_hub = [n.strip() for n in (a.only_hub or "").split(",") if n.strip()] or None
     if a.only_hub and (people or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", n) for n in a.only_hub)):
@@ -1076,22 +1084,50 @@ def build(a):
 
 # --- the kit for the Mac with the certificate, and what comes back
 
-def info_digest(app):
-    """sha256 of the app's Info.plist as built: a signature leaves it as it is (codesign writes _CodeSignature)."""
-    return fetch.sha256(os.path.join(app, "Contents", "Info.plist"))
+def signature_part(rel):
+    """What a signature adds to a bundle: _CodeSignature folders and the stapled ticket (Contents/CodeResources)."""
+    parts = rel.split("/")
+    return "_CodeSignature" in parts or parts[-1] == "CodeResources"
+
+
+def manifest(app):
+    """{path in the bundle: sha256, "macho" for a program (its signature is written into it), "-> target" for a
+    link} — everything the app is but what a signature adds."""
+    out = {}
+    for d, dirs, names in os.walk(app):
+        for n in sorted(dirs + names):
+            p = os.path.join(d, n)
+            rel = os.path.relpath(p, app).replace(os.sep, "/")
+            if signature_part(rel):
+                continue
+            if os.path.islink(p):
+                out[rel] = "-> " + os.readlink(p)
+            elif os.path.isfile(p):
+                out[rel] = "macho" if desktop_sign.macho(p) else fetch.sha256(p)
+        dirs[:] = [x for x in dirs if not os.path.islink(os.path.join(d, x))]
+    return out
 
 
 def write_kit(a, sheet, want):
-    """kit.json beside the unsigned zips, and desktop_sign.py as sign.py: all the Mac with the certificate needs."""
+    """kit.json beside the unsigned zips, and desktop_sign.py as sign.py: all the Mac with the certificate needs. A
+    copy of kit.json stays here, beside the kit (<kit>.receipt.json): what finish checks the returned apps against is
+    never a file that travelled with them."""
     apps = [{k: v[k] for k in ("name", "file", "size", "sha256")}
             for part in sheet["builds"].values() for v in part["kit"].values()]
     doc = {"v": 1, "app": NAME, "version": a.version, "bundle_id": sheet["bundle_id"], "team": a.team, "repo": a.repo,
            "commit": sheet["commit"], "entitlements": want["entitlements"], "reasons": want["reasons"],
            "fuses": want["fuses"], "apps": apps, "sheet": sheet}
+    text = json.dumps(doc, ensure_ascii=False, indent=1)
     with open(os.path.join(a.out, desktop_sign.KIT), "w") as f:
-        json.dump(doc, f, ensure_ascii=False, indent=1)
+        f.write(text)
+    with open(receipt_of(a.out), "w") as f:
+        f.write(text)
     shutil.copy2(os.path.join(HERE, "desktop_sign.py"), os.path.join(a.out, "sign.py"))
     return sheet
+
+
+def receipt_of(kit):
+    return os.path.abspath(kit).rstrip(os.sep) + ".receipt.json"
 
 
 def finish(a):
@@ -1100,27 +1136,52 @@ def finish(a):
     if sys.platform != "darwin":
         raise Refused("finish packs on a Mac (ditto, hdiutil, codesign, spctl)")
     kit = os.path.abspath(a.kit_dir)
+    if not re.fullmatch(r"[A-Z0-9]{10}", a.team or ""):
+        raise Stop("finish: --team, the Team ID the release must be signed with (10 letters and digits)")
+    # what the returned apps are checked against stayed here: the receipt kit wrote beside the kit, never kit.json
+    # that travelled with them (the same bytes, or the kit was changed on its way)
     try:
+        with open(receipt_of(kit), "rb") as f:
+            receipt = f.read()
+        with open(os.path.join(kit, desktop_sign.KIT), "rb") as f:
+            travelled = f.read()
         doc = desktop_sign.read_kit(kit)
         with open(os.path.join(kit, desktop_sign.SIGNED, "signed.json")) as f:
             signed = json.load(f)
     except desktop_sign.Refused as e:
         raise Stop(str(e)) from None
     except (OSError, ValueError) as e:
-        raise Stop(f"{kit}: no signed/signed.json of sign.py ({e})") from None
-    sheet = doc["sheet"]
-    a.version, a.repo, a.sign, a.mode = doc["version"], a.repo or doc.get("repo") or REPO_DEFAULT, "developer-id", "release"
-    got = {x.get("name"): x for x in signed.get("apps", []) if isinstance(x, dict)}
+        raise Stop(f"{kit}: no receipt of kit here, or no signed/signed.json of sign.py ({e})") from None
+    if receipt != travelled:
+        raise Refused(f"{kit}/kit.json is not the kit made here ({receipt_of(kit)}): it was changed on its way")
+    if doc["team"] != a.team:
+        raise Refused(f"the kit names the team {doc['team']}, not {a.team}")
+    try:
+        sheet = doc["sheet"]
+        parts = {plat: (plat.removeprefix("mac-"), part["kit"]["lean"], part["kit"]["seeded"])
+                 for plat, part in sheet["builds"].items()}
+        if not parts or set(parts) - {platform_of(x) for x in ARCHES} or not REPO_NAME.fullmatch(doc["repo"]):
+            raise TypeError(sheet["builds"])
+    except (KeyError, TypeError, AttributeError):
+        raise Stop(f"{kit}: kit.json is not a kit of desktop.py") from None
+    # the feed names the zip on the release of the repo the apps read (update.json): the kit's, never another
+    a.version, a.repo, a.sign, a.mode = doc["version"], doc["repo"], "developer-id", "release"
+    got = {x.get("name"): x for x in signed.get("apps", []) if isinstance(x, dict)} if isinstance(signed, dict) else {}
     os.makedirs(a.out, exist_ok=True)
     work = tempfile.mkdtemp(prefix="hub-desktop-finish-")
     try:
-        for plat, part in sheet["builds"].items():
-            arch = plat.removeprefix("mac-")
+        # what a release must carry is this source's own (build/fuses.mjs), not the kit's word
+        staged = stage(work, a.version)
+        want = plan(staged, "release", "developer-id")
+        for plat, (arch, lean, seeded) in parts.items():
+            part = sheet["builds"][plat]
             apps = {}
-            for label, item in part["kit"].items():
+            for label, item in (("lean", lean), ("seeded", seeded)):
                 back = got.get(item["name"])
-                path = os.path.join(kit, desktop_sign.SIGNED, back["file"]) if back else None
-                if not back or not os.path.isfile(path) or os.path.getsize(path) != back.get("size") or \
+                name = back.get("file") if back else None
+                path = os.path.join(kit, desktop_sign.SIGNED, name) if isinstance(name, str) and \
+                    re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*\.signed\.zip", name) else None
+                if not path or not os.path.isfile(path) or os.path.getsize(path) != back.get("size") or \
                         fetch.sha256(path) != back.get("sha256"):
                     raise Refused(f"{item['name']}: no signed app of the kit in {kit}/signed (or not the one "
                                   "signed.json names)")
@@ -1128,7 +1189,9 @@ def finish(a):
                 os.makedirs(folder)
                 run(["ditto", "-x", "-k", path, folder])
                 app = os.path.join(folder, NAME + ".app")
-                bad = signed_back(app, item, doc)
+                bad = signed_back(app, item, want, a.team, a.version)
+                if not bad:
+                    bad = check_fuses(fuses_of(staged, app), want["fuses"])
                 if bad:
                     raise Refused(f"{item['name']}: " + "; ".join(bad))
                 apps[label] = app
@@ -1136,7 +1199,7 @@ def finish(a):
             part["notarized"]["app"] = part["notarized"]["app-lean"]
             part.pop("kit")
             pack(a, arch, apps["lean"], apps["seeded"], part)
-        sheet.update({"sign": "developer-id", "team": doc["team"], "signed_at": datetime.datetime.now(
+        sheet.update({"sign": "developer-id", "team": a.team, "signed_at": datetime.datetime.now(
             datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "dmg_signed": False})
         with open(os.path.join(a.out, sheet_name(a.version)), "w") as f:
             json.dump(sheet, f, ensure_ascii=False, indent=1)
@@ -1145,22 +1208,21 @@ def finish(a):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def signed_back(app, item, doc):
-    """[problem] of a signed app against the kit's unsigned one: the same app.asar and Info.plist (a signature changes
-    neither), every program signed with the Developer ID of the kit's Team ID, the hardened runtime and the
-    entitlements of the kit, notarized and stapled (Gatekeeper's verdict, stapler validate)."""
+def signed_back(app, item, want, team, version):
+    """[problem] of a signed app against the kit's unsigned one: every file the same but what a signature adds (a
+    program by its path: its signature is written into it), a release's bundle (Info.plist, app.asar against its
+    integrity, the seed, the bound install.sh), every program signed with the Developer ID of the team with the
+    hardened runtime and this source's entitlements, notarized and stapled (Gatekeeper's verdict, stapler validate)."""
     if not os.path.isdir(app):
         return [f"no {NAME}.app in the signed zip"]
-    bad = []
-    asar = os.path.join(app, "Contents", "Resources", "app.asar")
-    if not os.path.isfile(asar) or asar_header_hash(asar) != item["asar"]:
-        bad.append("app.asar is not the kit's: another app came back")
-    if not os.path.isfile(os.path.join(app, "Contents", "Info.plist")) or info_digest(app) != item["info"]:
-        bad.append("Info.plist is not the kit's")
+    now, then = manifest(app), item.get("files") or {}
+    changed = sorted(p for p in set(now) | set(then) if now.get(p) != then.get(p))
+    if changed:
+        return [f"not the kit's app — another app came back ({len(changed)} files differ: {', '.join(changed[:3])})"]
+    bad = check_bundle(app, want, version, bound=True)
     if bad:
         return bad
-    return check_signature(app, "developer-id", doc["entitlements"], doc["reasons"], doc["team"]) + \
-        check_gatekeeper(app)
+    return check_signature(app, "developer-id", want["entitlements"], want["reasons"], team) + check_gatekeeper(app)
 
 
 def commit():
@@ -1171,10 +1233,26 @@ def commit():
         return None
 
 
+# what goes into the app: a build people get is made of the commit it names, nothing changed beside it
+BUILT_FROM = ("desktop", os.path.join("deploy", "oneline", "install.sh"), "i18n", os.path.join("tools", "package"))
+
+
+def dirty():
+    """[path] changed in the working copy against HEAD among what goes into the app (None: not a git checkout)."""
+    try:
+        r = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--untracked-files=no", "--", *BUILT_FROM],
+                           capture_output=True, text=True, timeout=60)
+    except OSError:
+        return None
+    return [line[3:] for line in r.stdout.splitlines() if line.strip()] if r.returncode == 0 else None
+
+
 def check(a):
     """`check <Hub.app>`: every check of step 7 on a built app."""
     app = os.path.abspath(a.app)
-    s = settings(a.signing, notarize=False) if a.sign == "developer-id" else None
+    # the team: --team (a release finish made: no signing settings on this Mac), else the signing settings'
+    s = {"team": a.team} if a.sign == "developer-id" and a.team else \
+        settings(a.signing, notarize=False) if a.sign == "developer-id" else None
     work = tempfile.mkdtemp(prefix="hub-desktop-check-")
     try:
         staged = stage(work, a.version)
@@ -1198,11 +1276,12 @@ def main(argv=None):
         ap.add_argument("cmd")
     if cmd == "check":
         ap.add_argument("app")
+        ap.add_argument("--team", help="the Team ID of a Developer ID app (else the signing settings')")
     elif cmd == "finish":
         ap.add_argument("kit_dir")
         ap.add_argument("--out", required=True)
         ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".cache", "hub-package"))
-        ap.add_argument("--repo", help=f"the GitHub repository of the app's releases (the kit's: {REPO_DEFAULT})")
+        ap.add_argument("--team", help="the Team ID the release must be signed with")
     else:
         ap.add_argument("--out", required=True)
         ap.add_argument("--arch", default=",".join(ARCHES))
@@ -1256,8 +1335,14 @@ def main(argv=None):
     if a.kit:
         files = [x for part in sheet["builds"].values() for x in part["kit"].values()]
         print("\n".join(f"{x['file']} {x['size'] / 1e6:.1f} MB" for x in files))
-        print(f"kit: {a.out} — on the Mac with the certificate: python3 sign.py <this folder> --notary-profile "
-              "<profile>; then `desktop.py finish <this folder> --out DIR`")
+        with open(os.path.join(a.out, desktop_sign.KIT), "rb") as f:
+            kit_sum = hashlib.sha256(f.read()).hexdigest()
+        with open(os.path.join(a.out, "sign.py"), "rb") as f:
+            sign_sum = hashlib.sha256(f.read()).hexdigest()
+        print(f"kit: {a.out} (commit {sheet['commit']}; kit.json sha256 {kit_sum}; sign.py sha256 {sign_sum}) — on the "
+              "Mac with the certificate: python3 sign.py <this folder> --notary-profile <profile>; then "
+              f"`desktop.py finish <this folder> --team {a.team} --out DIR` here (the receipt {receipt_of(a.out)} "
+              "stays here)")
         return 0
     for plat, part in sheet["builds"].items():
         line = f"{plat}: app {part['app']['disk'] / 1e6:.1f} MB, {part['app']['files']} files"

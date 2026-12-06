@@ -133,15 +133,20 @@ def main(argv=None):
     if not tag_on_remote(remote, a.tag):
         print(f"upload.py: no tag {a.tag} in {remote} — a release with the tag first", file=sys.stderr)
         return 2
-    view = gh("release", "view", a.tag, "-R", a.repo, "--json", "assets", check=False)
+    view = gh("release", "view", a.tag, "-R", a.repo, "--json", "assets,isPrerelease", check=False)
     exists = view.returncode == 0
     attached = {}
     if exists:
         try:
-            attached = {x["name"]: str(x.get("digest") or "") for x in json.loads(view.stdout or "{}")["assets"]}
+            seen = json.loads(view.stdout or "{}")
+            attached = {x["name"]: str(x.get("digest") or "") for x in seen["assets"]}
         except (ValueError, KeyError, TypeError):
             print("upload.py: gh release view — an answer it does not understand", file=sys.stderr)
             return 4
+        if desktop and seen.get("isPrerelease") is not True:   # made by hand, or turned into a release on GitHub
+            print(f"upload.py: {a.tag} is on GitHub as a regular release, not a pre-release: files of the desktop app "
+                  "are never added to one (it could be the repo's latest) — make it a pre-release first", file=sys.stderr)
+            return 3
     elif "not found" not in (view.stderr or "").lower():
         print(f"upload.py: gh release view: {(view.stderr or '').strip()[-300:]}", file=sys.stderr)
         return 4

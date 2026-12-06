@@ -80,21 +80,22 @@ test("a feed is the release's own: its version and its zip", () => {
   assert.equal(update.feedOk(null, c), false);
 });
 
-test("waiting after a refusal: Retry-After, else the spent limit's reset, else a minute doubling up to six hours", () => {
+test("waiting after a refusal: Retry-After as GitHub says it, else the spent limit's reset, else a minute doubling up to six hours", () => {
   const now = 1_000_000_000_000;
   assert.equal(update.waitAfter({ "retry-after": "120" }, now, 1), 120_000);
   assert.equal(update.waitAfter(new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(now / 1000 + 900) }), now, 1), 900_000);
   assert.equal(update.waitAfter({ "x-ratelimit-remaining": "5", "x-ratelimit-reset": String(now / 1000 + 900) }, now, 1), 60_000);
   assert.equal(update.waitAfter({}, now, 3), 240_000);
   assert.equal(update.waitAfter({}, now, 30), update.EVERY_MS);
-  assert.equal(update.waitAfter({ "retry-after": "999999" }, now, 1), update.EVERY_MS);
+  assert.equal(update.waitAfter({ "retry-after": "28800" }, now, 1), 28_800_000);      // eight hours: kept, not cut to six
+  assert.equal(update.waitAfter({ "retry-after": "999999" }, now, 1), 86_400_000);    // a day at most
 });
 
 test("what to offer: Squirrel for a Developer ID app that can replace itself, else the release's .dmg", () => {
   const [c] = update.candidates([release("desktop-v1.3.0")], { version: "1.2.0", platform: "mac-arm64", sign: "developer-id" });
   const base = { cand: c, version: "1.2.0", src: SIGNED, writable: true };
   assert.deepEqual(update.offer(base), { latest: "1.3.0", notes: "New things", min: null, below: false, how: "squirrel", why: null,
-    dmg: c.dmg, feed: c.feed, page: c.page });
+    dmg: c.dmg, zip: c.zip, feed: c.feed, page: c.page });
   assert.deepEqual([update.offer({ ...base, writable: false }).how, update.offer({ ...base, writable: false }).why], ["dmg", "rights"]);
   assert.deepEqual([update.offer({ ...base, src: ADHOC }).how, update.offer({ ...base, src: ADHOC }).why], ["dmg", "adhoc"]);
   assert.equal(update.offer({ ...base, cand: null }), null);   // nothing newer
@@ -155,6 +156,36 @@ test("the app's release behind a full page of the core's: the next page is read;
   assert.equal(none.seen.fetched.length, update.PAGES);   // at most five pages
 });
 
+test("a release still going up on a full first page does not hide the one behind it; an older one of the app ends the reading", async () => {
+  const going = release("desktop-v1.4.0", { files: ["Hub-1.4.0-mac-arm64.dmg"] });
+  const { u, seen } = make({}, { pages: [[going, ...core(99)], [release("desktop-v1.3.0"), ...core(99)]] });
+  assert.equal((await u.check()).version, "1.3.0");
+  assert.equal(seen.fetched.filter(([x]) => x.startsWith(update.API)).length, 2);
+  const older = make({}, { pages: [[release("desktop-v1.1.0"), ...core(99)], [release("desktop-v1.3.0")]] });
+  assert.equal((await older.u.check()).state, "idle");                     // 1.1.0 is below 1.2.0: the rest is older
+  assert.equal(older.seen.fetched.length, 1);
+});
+
+test("a feed that cannot be read is a failed check, not 'up to date'", async () => {
+  const { u } = make({}, { feeds: {} });
+  u.d.fetch = async (url) => (url.startsWith(update.API) ? answer([release("desktop-v1.3.0")]) : answer(null, 503));
+  const answers = [];
+  u.d.answered = (v) => answers.push(v.error);
+  await u.check({ quiet: false });
+  assert.match(answers[0], /the feed of 1\.3\.0: HTTP 503/);
+});
+
+test("Update Hub reads the feed once more: one that no longer names the offered release is not handed to Squirrel", async () => {
+  const feeds = { [`${DL}/desktop-v1.3.0/Hub-1.3.0-mac-arm64.feed.json`]: feedOf("1.3.0") };
+  const { u, up } = make({}, { feeds });
+  await u.check();
+  feeds[`${DL}/desktop-v1.3.0/Hub-1.3.0-mac-arm64.feed.json`] = feedOf("1.4.0");   // changed between the check and the press
+  await u.install();
+  assert.deepEqual(up.calls, []);
+  assert.equal(u.view().state, "error");                                    // the menu offers the .dmg
+  assert.match(u.error, /no longer names it/);
+});
+
 test("a release whose feed is not its own is skipped for the next one that is", async () => {
   const pages = [[release("desktop-v1.4.0"), release("desktop-v1.3.0")]];
   const feeds = { [`${DL}/desktop-v1.4.0/Hub-1.4.0-mac-arm64.feed.json`]: feedOf("1.3.0"),
@@ -169,17 +200,17 @@ test("a release whose feed is not its own is skipped for the next one that is", 
 test("Update Hub: Squirrel with the release's feed, then the restart; an error leaves the .dmg", async () => {
   const { u, up, seen } = make();
   await u.check();
-  u.install();
+  await u.install();
   assert.deepEqual(up.calls[0], ["feed", { url: `${DL}/desktop-v1.3.0/Hub-1.3.0-mac-arm64.feed.json`, serverType: "json" }]);
   assert.equal(u.view().state, "downloading");
-  u.install();                                         // a second press while it downloads: nothing more
+  await u.install();                                         // a second press while it downloads: nothing more
   assert.equal(up.calls.filter((c) => c[0] === "check").length, 1);
   up.emit("update-downloaded");
   assert.deepEqual(up.calls.at(-1), ["install"]);
   assert.equal(u.view().state, "ready");
   const other = make();
   await other.u.check();
-  other.u.install();
+  await other.u.install();
   other.up.emit("error", new Error("Code signature did not match"));
   assert.equal(other.u.view().state, "error");
   other.u.download();
@@ -192,7 +223,7 @@ test("the download done: the app is told it quits for real before Squirrel resta
   const { u, up } = make({ beforeInstall: () => order.push("quitting") });
   up.quitAndInstall = () => order.push("quitAndInstall");
   await u.check();
-  u.install();
+  await u.install();
   up.emit("update-downloaded");
   assert.deepEqual(order, ["quitting", "quitAndInstall"]);
 });
@@ -202,7 +233,7 @@ test("below the minimum with nothing newer published: the press says so — no S
   const { u, up, seen } = make({ version: "1.3.0", hubMins: () => ["1.4.0"], noRelease: (v) => told.push(v.min) });
   const v = await u.check();
   assert.deepEqual([v.state, v.below, v.version], ["available", true, null]);
-  u.install();
+  await u.install();
   assert.deepEqual(up.calls, []);
   assert.deepEqual(seen.opened, []);
   assert.deepEqual(told, ["1.4.0"]);
@@ -213,7 +244,7 @@ test("a failed install gives the app back its windows; a failed check keeps what
   const { u, up } = make({ beforeInstall: () => order.push("quitting"), installFailed: () => order.push("staying") });
   up.quitAndInstall = () => up.emit("error", new Error("could not move the new app into place"));
   await u.check();
-  u.install();
+  await u.install();
   up.emit("update-downloaded");
   assert.deepEqual(order, ["quitting", "staying"]);
   assert.equal(u.view().state, "error");
@@ -259,12 +290,12 @@ test("a check that gets no answer gives up; asked from the menu, it answers eith
 test("where Squirrel cannot replace the app the press opens the release's .dmg; a failed check is quiet", async () => {
   const { u, up, seen } = make({ writable: () => false });
   await u.check();
-  u.install();
+  await u.install();
   assert.deepEqual(up.calls, []);
   assert.deepEqual(seen.opened, [`${DL}/desktop-v1.3.0/Hub-1.3.0-mac-arm64.dmg`]);
   const adhoc = make({ src: ADHOC });
   await adhoc.u.check();
-  adhoc.u.install();
+  await adhoc.u.install();
   assert.deepEqual([adhoc.up.calls, adhoc.seen.opened], [[], [`${DL}/desktop-v1.3.0/Hub-1.3.0-mac-arm64.dmg`]]);
   const down = make({ fetch: async () => answer(null, 503) });
   assert.equal((await down.u.check()).state, "idle");
