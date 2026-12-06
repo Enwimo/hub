@@ -3,7 +3,7 @@
 //   node build/package.mjs package <job.json>   Hub.app from a staged copy of desktop/ and Electron's zip, fuses flipped
 //   node build/package.mjs fuses <Hub.app>      the fuses of a built app, as JSON on stdout (the release check)
 //
-// job.json: {dir, out, arch: "arm64"|"x64", version, build, bundleId, flavor: "team"|"open", mode: "release"|"e2e",
+// job.json: {dir, out, arch: "arm64"|"x64", version, build, bundleId, mode: "release"|"e2e",
 // sign: "adhoc"|"developer-id" (how desktop.py will sign it: the fuses differ), zipDir, icon (an .icns or null), microphone (the English reason)}. The app is assembled by @electron/packager (the
 // official packager, Electron Forge's own) without signing: desktop.py signs it after the fuses, from the inside out.
 // The answer on stdout: {"app": <path of Hub.app>, "fuses": {...}}.
@@ -39,8 +39,8 @@ export async function read(app) {
   return out;
 }
 
-export async function flip(app, flavor, mode, sign) {
-  const want = fuses({ flavor, mode, sign });
+export async function flip(app, mode, sign) {
+  const want = fuses({ mode, sign });
   const config = { version: FuseVersion.V1, resetAdHocDarwinSignature: false };
   for (const [name, on] of Object.entries(want)) {
     if (!(name in FuseV1Options)) throw new Error(`fuse ${name}: not in this @electron/fuses`);
@@ -77,7 +77,7 @@ export function carryLicenses(made, app) {
 }
 
 export async function build(job) {
-  for (const k of ["dir", "out", "arch", "version", "build", "bundleId", "flavor", "mode", "sign", "zipDir", "microphone"]) {
+  for (const k of ["dir", "out", "arch", "version", "build", "bundleId", "mode", "sign", "zipDir", "microphone"]) {
     if (job[k] === undefined || job[k] === null || job[k] === "") throw new Error(`job: no ${k}`);
   }
   if (!["arm64", "x64"].includes(job.arch)) throw new Error(`job: arch ${job.arch}`);
@@ -115,7 +115,7 @@ export async function build(job) {
   const app = (job.platform || "darwin") === "darwin" ? path.join(made, `${NAME}.app`) : made;
   if (!fs.existsSync(binary(app))) throw new Error(`packager made no ${binary(app)}`);
   if (app !== made) carryLicenses(made, app);
-  const got = await flip(app, job.flavor, job.mode, job.sign);
+  const got = await flip(app, job.mode, job.sign);
   return { app, fuses: got, electron: electron.version };
 }
 
@@ -126,13 +126,13 @@ async function main([cmd, arg]) {
   } else if (cmd === "fuses") {
     process.stdout.write(JSON.stringify(await read(arg)) + "\n");
   } else if (cmd === "plan") {
-    // what a build of this flavor, mode and signature must carry: the fuses, and the entitlements of each signed program
-    const [flavor, mode, sign] = (arg || "team:release:developer-id").split(":");
-    if (!["adhoc", "developer-id"].includes(sign)) throw new Error(`plan ${arg}: <flavor>:<mode>:adhoc|developer-id`);
-    process.stdout.write(JSON.stringify({ fuses: fuses({ flavor, mode, sign }), entitlements: SIGNED_WITH,
+    // what a build of this mode and signature must carry: the fuses, and the entitlements of each signed program
+    const [mode, sign] = (arg || "release:developer-id").split(":");
+    if (!["adhoc", "developer-id"].includes(sign)) throw new Error(`plan ${arg}: <mode>:adhoc|developer-id`);
+    process.stdout.write(JSON.stringify({ fuses: fuses({ mode, sign }), entitlements: SIGNED_WITH,
       reasons: ENTITLEMENTS, name: NAME, scheme: SCHEME, min_macos: MIN_MACOS }) + "\n");
   } else {
-    process.stderr.write("usage: package.mjs package <job.json> | fuses <Hub.app> | plan <flavor>:<mode>:<sign>\n");
+    process.stderr.write("usage: package.mjs package <job.json> | fuses <Hub.app> | plan <mode>:<sign>\n");
     process.exit(2);
   }
 }

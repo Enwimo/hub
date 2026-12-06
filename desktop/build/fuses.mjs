@@ -14,13 +14,13 @@ export const FUSES = {
   GrantFileProtocolExtraPrivileges: false,       // file: is not used
 };
 
-// flavor: "team" or "open"; mode: "release" or "e2e"; sign: "developer-id" or "adhoc" (the open build always, a team
-// build without its certificate, a check build). The key of the cookies lives in the login Keychain, and its item lets
-// in the program that made it: by its Developer ID that is every later build, by an ad hoc signature only that one
-// build — every rebuild would ask the person for the Keychain's password, from each of its processes
-export function fuses({ flavor = "team", mode = "release", sign = "developer-id" } = {}) {
+// mode: "release" or "e2e"; sign: "developer-id" (the release people get) or "adhoc" (a stand's, a check build). The key
+// of the cookies lives in the login Keychain, and its item lets in the program that made it: by its Developer ID that is
+// every later build, by an ad hoc signature only that one build — every rebuild would ask the person for the Keychain's
+// password, from each of its processes
+export function fuses({ mode = "release", sign = "developer-id" } = {}) {
   const out = { ...FUSES };
-  if (flavor === "open" || sign !== "developer-id") out.EnableCookieEncryption = false;
+  if (sign !== "developer-id") out.EnableCookieEncryption = false;
   if (mode === "e2e") out.EnableNodeCliInspectArguments = true;
   return out;
 }

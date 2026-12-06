@@ -1,7 +1,9 @@
 # Hub — the desktop app
 
 A window over the hub's own page on `127.0.0.1`, with the Mac's own behaviour around it and the install without a
-terminal (below). Its own updates come later (slices D5–D6). The hub lives without it: its service, sessions and Telegram run with
+terminal (below). It updates itself from the project's GitHub releases (`src/update.mjs`: the pre-releases
+`desktop-vX.Y.Z`, read every six hours; Squirrel.Mac replaces a Developer ID app in place, an ad hoc one opens the new
+`.dmg` in the browser) and sends nothing else anywhere. The hub lives without it: its service, sessions and Telegram run with
 every window closed or the app gone. It is not a second server and holds no state of the hub.
 
 ## On a Mac (`src/platform/darwin.mjs`)
@@ -112,11 +114,20 @@ The texts are the `app.*` keys of the core's catalogs (`i18n/`); a built app car
 ## Build
 
 ```sh
-python3 tools/package/desktop.py --out DIR                          # ad hoc, Apple Silicon and Intel (a Mac)
-python3 tools/package/desktop.py --out DIR --sign developer-id      # signed, notarized, stapled (the signing settings)
+python3 tools/package/desktop.py --out DIR                          # ad hoc, Apple Silicon and Intel (a Mac): a stand's
 python3 tools/package/desktop.py --out DIR --assemble-only --arch arm64   # any OS: assembled and checked, unsigned
 python3 tools/package/desktop.py check DIR/…/Hub.app                # every check of a built app again
+
+# the release: one build, the open hub's, signed with the Developer ID on the Mac that holds the certificate
+python3 tools/package/desktop.py kit --out KIT --team <TEAM> --pages <open pages> --seed-from <factory --flavor open>
+python3 KIT/sign.py KIT --notary-profile <profile>                  # on that Mac: sign, notarize, staple, check
+python3 tools/package/desktop.py finish KIT --out DIR               # checked against the kit: .dmg, zip, feed, sheet
+python3 tools/package/upload.py icons8/hub desktop-vX.Y.Z DIR/Hub-X.Y.Z-* --prerelease --send   # on the owner's word
 ```
+
+`KIT/sign.py` is `tools/package/desktop_sign.py` itself — the stdlib alone, nothing else of the repository is needed on
+the Mac that signs. A Mac that holds the certificate and an App Store Connect key can build and sign in one go
+(`--sign developer-id`, the signing settings below).
 
 The build takes `desktop/` as the lock pins it (`npm ci --ignore-scripts`), Electron's zip for macOS by the sum the
 locked `electron` package names, assembles `Hub.app` with `@electron/packager` (`build/package.mjs`), flips the fuses

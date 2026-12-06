@@ -26,9 +26,14 @@ To the delivery server of the team build (app spec §4.1, deliver/server.py) —
 To the release of a tag on GitHub (the open build; installer spec S4, §18.2):
 
   python3 tools/package/upload.py <account>/<repo> <tag> <file>… [--send] [--notes FILE] [--remote URL]
+          [--prerelease]
 
 - the tag must already be on the repo (tags are made by the release, not here) — the release is made on it
   (--verify-tag), as a regular one, not a draft;
+- the desktop app's release (spec of the Mac app §10.2) is the tag desktop-v<X.Y.Z> — never v<…>, the tags hubs of git
+  take — with its files (tools/package/desktop.py: Hub-<X.Y.Z>-mac-<arch>.dmg, .zip, .feed.json) and --prerelease:
+  made as a pre-release that is never the repo's latest release (the core's packages find their own newer app by
+  releases/latest), titled "Hub.app <X.Y.Z> (alpha)"; such a tag without --prerelease is refused;
 - every file is named for the tag and gets a `<file>.sha256` next to it (per file: platforms are built on different
   machines and attached by separate runs);
 - a file already attached with the same bytes is left as is; with other bytes — refused (code 3): a published file is
@@ -49,9 +54,13 @@ from fetch import sha256  # noqa: E402
 LIMIT = 2 * 1024 ** 3 - 1   # GitHub: a release asset is under 2 GiB
 
 
+DESKTOP_TAG = re.compile(r"desktop-v(\d+\.\d+\.\d+)")
+
+
 def of_release(name, tag):
-    """The file names this release: its version stands apart (v1.2.3 is not v1.2.30; .deb names it without v)."""
-    ver = re.escape(tag.removeprefix("v"))
+    """The file names this release: its version stands apart (v1.2.3 is not v1.2.30; .deb names it without v; the
+    desktop app's files name the version of desktop-v<version>)."""
+    ver = re.escape(re.sub(r"^(desktop-)?v", "", tag))
     return bool(re.search(rf"(?<![0-9A-Za-z.])v?{ver}(?![0-9A-Za-z~]|\.[0-9]|[-.](?i:rc|alpha|beta|pre|dev))", name))
 
 
@@ -91,9 +100,18 @@ def main(argv=None):
     ap.add_argument("--send", action="store_true", help="attach for real (on the owner's word to publish)")
     ap.add_argument("--notes", help="a file with the release text (when the release is made here)")
     ap.add_argument("--remote", help="where to look for the tag (default: the repo on GitHub)")
+    ap.add_argument("--prerelease", action="store_true", help="a pre-release, never the latest (the desktop app's)")
     a = ap.parse_args(argv)
     if a.repo.count("/") != 1:
         sys.exit("upload.py: the repo is <account>/<name>")
+    desktop = DESKTOP_TAG.fullmatch(a.tag)
+    if a.tag.startswith("desktop-") and not desktop:
+        print(f"upload.py: {a.tag}: the desktop app's tag is desktop-v<X.Y.Z>, numbers only", file=sys.stderr)
+        return 2
+    if desktop and not a.prerelease:
+        print(f"upload.py: {a.tag} is the desktop app's: a pre-release (--prerelease), never the repo's latest release "
+              "— the core's packages find their newer app there", file=sys.stderr)
+        return 2
     files = []
     for path in a.files:
         name = os.path.basename(path)
@@ -161,7 +179,9 @@ def main(argv=None):
             send.append(item)
         if not exists:   # with files gh makes a draft, attaches them all and only then publishes: no empty "latest"
             notes = ["--notes-file", a.notes] if a.notes else ["--notes", a.tag]
-            gh("release", "create", a.tag, *send, "-R", a.repo, "--verify-tag", "--title", a.tag, *notes)
+            title = f"Hub.app {desktop.group(1)} (alpha)" if desktop else a.tag
+            pre = ["--prerelease", "--latest=false"] if a.prerelease else []
+            gh("release", "create", a.tag, *send, "-R", a.repo, "--verify-tag", "--title", title, *pre, *notes)
         elif send:
             gh("release", "upload", a.tag, "-R", a.repo, *send)
     print(f"attached: {', '.join(n for _, n in todo) or 'nothing new'}")

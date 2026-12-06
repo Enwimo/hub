@@ -1,11 +1,22 @@
 """The desktop app's build (desktop/README.md): Hub.app for macOS from desktop/, signed from the inside out, the .dmg
-people open and the zip its update reads, each checked, and a sheet of what was made. It builds only: sending is
-`upload.py <server> desktop`, on the owner's word.
+people open, the zip its update reads and that zip's feed, each checked, and a sheet of what was made. One build, the
+open hub's (the owner, 06.12): it carries no key and no address of a delivery server. It builds only: publishing is
+`upload.py <account>/<repo> desktop-v<version> <files> --prerelease`, on the owner's word.
 
-  python3 tools/package/desktop.py --out DIR [--arch arm64,x64] [--flavor team|open] [--mode release|e2e]
-        [--sign adhoc|developer-id] [--signing FILE] [--version V] [--cache DIR] [--no-dmg] [--no-notarize]
-        [--assemble-only]
-  python3 tools/package/desktop.py check <Hub.app> [--flavor …] [--mode …] [--sign …] [--signing FILE] [--version V]
+  python3 tools/package/desktop.py --out DIR [--arch arm64,x64] [--mode release|e2e] [--sign adhoc|developer-id]
+        [--signing FILE] [--version V] [--cache DIR] [--pages URL] [--seed-from DIR] [--repo ACCOUNT/NAME]
+        [--no-dmg] [--no-notarize] [--assemble-only] [--only-hub NAMES [--update-api URL]]
+  python3 tools/package/desktop.py kit --out DIR --team TEAM --pages URL --seed-from DIR [--arch …] [--version V]
+  python3 tools/package/desktop.py finish <kit> --out DIR [--cache DIR] [--repo ACCOUNT/NAME]
+  python3 tools/package/desktop.py check <Hub.app> [--mode …] [--sign …] [--signing FILE] [--version V]
+
+The release people get is signed with the Developer ID of the Mac that holds the certificate (the owner's own, by his
+word on its card): `kit` makes the apps there is to sign — built for the Developer ID (its fuses, its update), unsigned
+— and puts desktop_sign.py beside them as sign.py; that Mac runs `python3 sign.py <kit> --notary-profile <profile>`
+and gives back <kit>/signed/; `finish` checks every signed app against the kit (the same app.asar and Info.plist, the
+Developer ID of the kit's Team ID on every program, the hardened runtime, the entitlements, Gatekeeper's "Notarized
+Developer ID", the stapled ticket) and makes of them the .dmg, the zip and its feed. A Mac with the certificate and an
+App Store Connect key at hand builds and signs in one go (--sign developer-id, the signing settings below).
 
 For each processor of --arch (both by default: no universal app, it would be twice the size), on the first failure
 the build stops and says why:
@@ -22,20 +33,23 @@ the build stops and says why:
 5. with the Developer ID: notarization (notarytool with the App Store Connect key of the settings, waiting for its
    answer — a refusal stops the release, Apple's log beside the sheet) and the ticket stapled to the app;
 6. the update's zip (ditto, the form Squirrel.Mac takes) and the .dmg (dmgbuild, the wheels macapp.py pins): the app,
-   a link to Applications, the picture; with the Developer ID the .dmg is signed, notarized and stapled too;
+   a link to Applications, the picture; with the signing settings here the .dmg is signed, notarized and stapled too
+   (`finish` leaves it unsigned: the notarized app inside carries its stapled ticket); with the Developer ID the
+   zip's feed too — Hub-<version>-mac-<arch>.feed.json, Squirrel.Mac's static JSON naming the zip on the GitHub
+   release of the tag desktop-v<version> (--repo, icons8/hub by default);
 7. the checks (also `check <Hub.app>`): codesign --verify --deep --strict, the fuses read back, the entitlements of
    every program, Info.plist, app.asar against its integrity, the signature's kind and Team ID, Gatekeeper and the
    ticket of a notarized app, a copy taken out of the .dmg keeps its signature, the sizes within
    desktop/build/budget.json, Electron's licenses inside, and the seed (Resources/seed) holding the environment only —
    never Claude Code, Chrome, ffmpeg or git, neither beside it nor inside its archive (the hub downloads each).
-In <out>: Hub-<version>[-open]-mac-<arch>.zip and .dmg, and desktop-<version>[-open].json — the sheet: Electron,
-Chromium and Node, sizes and sha256, the fuses, the entitlements, the signature, the notarization's ids.
+In <out>: Hub-<version>-mac-<arch>.zip, .dmg and (Developer ID) .feed.json, and desktop-<version>.json — the sheet:
+Electron, Chromium and Node, sizes and sha256, the fuses, the entitlements, the signature, the notarization's ids.
 
-The app carries the line's own install.sh of this release (Contents/Resources/install/; the setup screen runs it) and
-the core's files its screens show (desktop/src/ui.mjs CORE_FILES, inside app.asar). The team's install.sh gets the
-delivery server and the build key written in (--deliver-url, --deliver-key: a 0600 file), the open one its pages
-(--pages); without them the script stays unbound — it says it names no server — and such an app goes only to a stand:
-a Developer ID build is refused without them.
+The app carries the line's own install.sh of this release (Contents/Resources/install/; the setup screen runs it), the
+open build's, its pages written in (--pages); without them the script stays unbound — it says it names no server —
+and such an app goes only to a stand: a Developer ID build and a kit are refused without them. Beside its code
+(update.json in app.asar) the app gets where its releases are (--repo) and how it is signed: Squirrel.Mac replaces only
+a Developer ID app; a check build (--only-hub) may name a stand-in list of releases on this machine (--update-api).
 
 The signing settings (--signing, ~/.config/hub-core/sign-mac.json by default; never in a repository):
   {"identity": "Developer ID Application: <name> (<TEAM>)", "team": "<TEAM>",
@@ -70,25 +84,29 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 DESKTOP = os.path.join(REPO, "desktop")
 sys.path.insert(0, HERE)
+import desktop_sign  # noqa: E402 — the signature: the same file the Mac with the certificate runs as sign.py
 import fetch  # noqa: E402
-import macapp  # noqa: E402 — the pinned dmgbuild, Mach-O detection, the icon of deploy/mac/app.py
+import macapp  # noqa: E402 — the pinned dmgbuild, the icon of deploy/mac/app.py
 from build import Refused, tree  # noqa: E402
+from desktop_sign import (SEED, bundle_main, check_gatekeeper, check_signature, codesign_info,  # noqa: E402,F401
+                          entitlement_file, entitlements_of, is_bundle, role, sign, sign_order)
 
 NAME = "Hub"
-IDS = {"team": "com.icons8.hub.desktop", "open": "com.icons8.hub.app"}
+BUNDLE_ID = "com.icons8.hub.desktop"   # one build (06.12): the id the Mac checks of D8 were made with
+REPO_DEFAULT = "icons8/hub"            # where the app's releases are: pre-releases desktop-v<version>
 ARCHES = ("arm64", "x64")
 SIGNING = os.path.join("~", ".config", "hub-core", "sign-mac.json")
 BUDGET = os.path.join(DESKTOP, "build", "budget.json")
 # numbers only: macOS and Squirrel.Mac compare CFBundleVersion, which takes no pre-release mark (1.0.0-beta.1 and
 # 1.0.0-beta.2 would be one version to them)
 VERSION = re.compile(r"\d+\.\d+\.\d+")
+REPO_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 LANG = re.compile(r"[a-z]{2}(-[A-Z]{2})?")
 MAX_ZIP = 400 << 20          # Electron's zip for one processor is ≈ 120 MB
 NODE_MIN = (22, 12)          # @electron/packager's own minimum
 MIC = "app.plist.microphone"
 WINDOW = (720, 480)
 ICONS = {NAME + ".app": (180, 150), "Applications": (540, 150)}
-NOTARY_WAIT = "2h"
 # the system's LibreSSL: it reads a .p12 that Keychain Access exports and writes one `security import` takes (an
 # OpenSSL 3 from Homebrew, first on a PATH, does neither without -legacy)
 OPENSSL = "/usr/bin/openssl"
@@ -118,19 +136,32 @@ def platform_of(arch):
     return f"mac-{arch}"
 
 
-def base_name(version, flavor, arch, check=False):
+def base_name(version, arch, check=False):
     """A check build's files say so in their names: they never pass for a release's (desktop.py --only-hub)."""
-    return f"{NAME}-{version}{'-open' if flavor == 'open' else ''}{'-check' if check else ''}-{platform_of(arch)}"
+    return f"{NAME}-{version}{'-check' if check else ''}-{platform_of(arch)}"
 
 
-def sheet_name(version, flavor, check=False):
-    return f"desktop-{version}{'-open' if flavor == 'open' else ''}{'-check' if check else ''}.json"
+def sheet_name(version, check=False):
+    return f"desktop-{version}{'-check' if check else ''}.json"
 
 
-def bundle_of(flavor, check=False):
+def bundle_of(check=False):
     """The app's identifier: a check build is another app (its own data, its own single-instance lock, its own place in
     LaunchServices) — never the one a person may already have."""
-    return IDS[flavor] + (".check" if check else "")
+    return BUNDLE_ID + (".check" if check else "")
+
+
+def tag_of(version):
+    """The GitHub release of a version of the app: desktop-v<version> — never v<…>, the tags hubs of git take."""
+    return f"desktop-v{version}"
+
+
+def feed_of(version, arch, repo, notes=""):
+    """Squirrel.Mac's static JSON feed of one release for one processor: it names the zip on that release's page."""
+    zip_url = f"https://github.com/{repo}/releases/download/{tag_of(version)}/{base_name(version, arch)}.zip"
+    return {"currentRelease": version, "releases": [{"version": version, "updateTo": {
+        "version": version, "name": f"{NAME} {version}", "notes": notes,
+        "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "url": zip_url}}]}
 
 
 def package_version():
@@ -261,16 +292,10 @@ class Keychain:
 
     def find(self, name):
         """The SHA-1 of the one valid code signing identity named so (in the build's keychain, else the account's)."""
-        _, out, _ = run(["security", "find-identity", "-v", "-p", "codesigning", *([self.path] if self.path else [])])
-        found = sorted({h for h, n in re.findall(r'^\s*\d+\)\s+([0-9A-F]{40})\s+"(.*)"\s*$', out, re.M) if n == name})
-        if len(found) != 1:
-            _, every, _ = run(["security", "find-identity", "-p", "codesigning",
-                               *([self.path] if self.path else [])], check=False)
-            why = re.findall(r'"' + re.escape(name) + r'"\s*\(([^)]*)\)', every)
-            raise Refused(f"Developer ID: {len(found)} valid identities named {name!r}" +
-                          (f" ({', '.join(sorted(set(why)))}: its chain to Apple is not complete here — the Developer "
-                           "ID intermediate certificate of Apple's certificate authority is missing)" if why else ""))
-        return found[0]
+        try:
+            return desktop_sign.find_identity(name, keychain=self.path)
+        except desktop_sign.Refused as e:
+            raise Refused(str(e)) from None
 
     def args(self):
         return ["--keychain", self.path] if self.path else []
@@ -328,42 +353,34 @@ def core_files(staged):
     return files
 
 
-INSTALL_URL, INSTALL_KEY = b"@@HUB_DELIVER_URL@@", b"@@HUB_DELIVER_KEY@@"
+# the script's server mark: the open build's pages are written in there; its key mark stays — the open build has none
+INSTALL_URL = b"@@HUB_DELIVER_URL@@"
 SCRIPT_TEXT = re.compile(rb"[\t\r\n\x20-\x7e]+")
 
 
-def install_script(flavor, deliver_url=None, deliver_key=None, pages=None):
-    """The line's own install.sh of this release (deploy/oneline/install.sh) as the app carries it: the team's with the
-    delivery server and the build key written in (upload.py script and the server do the same), the open one with its
-    pages and the open flavor (tools/package/pages.py). (bytes, bound): unbound — the marks stay and the script itself
-    says it names no server; such an app only goes to a stand."""
+def install_script(pages=None):
+    """The line's own install.sh of this release (deploy/oneline/install.sh) as the app carries it: the open build's,
+    its pages and the open flavor written in (tools/package/pages.py) — the hub the app installs updates from them.
+    (bytes, bound): unbound — the marks stay and the script itself says it names no server; such an app only goes to a
+    stand. Never a delivery server or a build key: that server is the line's alone (06.12)."""
     with open(os.path.join(REPO, "deploy", "oneline", "install.sh"), "rb") as f:
         data = f.read().replace(b"\r\n", b"\n")
     bound = False
-    if flavor == "open" and pages:
+    if pages:
         import pages as pages_mod
         data, bound = pages_mod.open_script("install.sh", data, pages.rstrip("/")), True
-    elif flavor == "team" and deliver_url and deliver_key:
-        if data.count(INSTALL_URL) != 1 or data.count(INSTALL_KEY) != 1:
-            raise Refused("deploy/oneline/install.sh: not one server mark and one key mark")
-        data, bound = data.replace(INSTALL_URL, deliver_url.rstrip("/").encode("ascii")) \
-            .replace(INSTALL_KEY, deliver_key.encode("ascii")), True
     if not SCRIPT_TEXT.fullmatch(data):
         raise Refused("install.sh: not printable ASCII")
     return data, bound
 
 
-def source_into(staged, url, key, pages, sign):
-    """deliver.json beside the app's code (in app.asar): where the app asks for its own update (desktop/src/update.mjs)
-    — the team's server and build key and how the app is signed (Squirrel.Mac replaces only a Developer ID app), or the
-    open build's pages. None of them — no file: the app never asks. The open build gets none yet: its pages publish no
-    "desktop" (tools/package/pages.py) — it learns of a new release from the GitHub release, as before (spec §7.2)."""
-    del pages   # the open build's: see above
-    doc = {"url": url, "key": key, "sign": sign} if url and key else None
-    if doc is None:
-        return None
+def update_into(staged, repo, sign, api=None):
+    """update.json beside the app's code (in app.asar): where the app reads its own releases (desktop/src/update.mjs) —
+    the GitHub repository and how the app is signed (Squirrel.Mac replaces only a Developer ID app); api: a stand-in
+    list of a check build (this machine only, the app takes it only with check)."""
+    doc = {"repo": repo, "sign": sign, **({"check": True, "api": api} if api else {})}
     os.makedirs(staged, exist_ok=True)
-    path = os.path.join(staged, "deliver.json")
+    path = os.path.join(staged, "update.json")
     with open(path, "w") as f:
         json.dump(doc, f)
     return path
@@ -396,11 +413,14 @@ def seed_tag(src):
     return tag
 
 
-def seed_env(src, tag, flavor, arch):
-    """(archive, its sheet) of the platform's environment in a factory's output folder (tools/package/factory.py),
-    checked: its sheet names this platform and tag, and the archive's size and sha256 are the sheet's."""
+FLAVOR = "open"   # the hub the app installs: the open build's (06.12), its environment the factory's -open one
+
+
+def seed_env(src, tag, arch):
+    """(archive, its sheet) of the platform's open environment in a factory's output folder (tools/package/factory.py
+    --flavor open), checked: its sheet names this platform and tag, and the archive's size and sha256 are the sheet's."""
     plat = platform_of(arch)
-    stem = f"agents-hub-{tag}{'-open' if flavor == 'open' else ''}-{plat}"
+    stem = f"agents-hub-{tag}-{FLAVOR}-{plat}"
     archive, sheet_path = os.path.join(src, stem + ".tar.gz"), os.path.join(src, stem + ".json")
     try:
         with open(sheet_path) as f:
@@ -468,7 +488,7 @@ def place(src, dst):
         shutil.copy2(src, dst)
 
 
-def make_seed(work, src, tag, flavor, arch):
+def make_seed(work, src, tag, arch):
     """The first install's seed of one platform (spec §10.1): a folder with the environment (its layer inside) and
     seed.json naming it by size and sha256 — what `install.sh --seed` takes instead of the network; install.json is the
     environment's entry for that script (one flat object, the form of a releases.json entry: a shell script reads it).
@@ -479,7 +499,7 @@ def make_seed(work, src, tag, flavor, arch):
     folder = os.path.join(work, f"seed-{arch}", SEED)
     shutil.rmtree(os.path.dirname(folder), ignore_errors=True)
     os.makedirs(folder)
-    env, sheet = seed_env(src, tag, flavor, arch)
+    env, sheet = seed_env(src, tag, arch)
     bad = not_ours(archive_names(env))
     if bad:
         raise Refused(f"{os.path.basename(env)}: " + "; ".join(bad[:5]) +
@@ -487,12 +507,12 @@ def make_seed(work, src, tag, flavor, arch):
     place(env, os.path.join(folder, os.path.basename(env)))
     with open(os.path.join(folder, "environment.json"), "w") as f:
         json.dump(sheet, f, ensure_ascii=False, indent=1)
-    doc = {"v": 2, "release": tag, "platform": platform_of(arch), "flavor": flavor,
+    doc = {"v": 2, "release": tag, "platform": platform_of(arch), "flavor": FLAVOR,
            "environment": {**sheet["archive"], "runtime": sheet["runtime"], "sheet": "environment.json"}}
     with open(os.path.join(folder, "seed.json"), "w") as f:
         json.dump(doc, f, indent=1)
     with open(os.path.join(folder, "install.json"), "w") as f:
-        json.dump({"platform": doc["platform"], "flavor": flavor, "name": sheet["archive"]["name"],
+        json.dump({"platform": doc["platform"], "flavor": FLAVOR, "name": sheet["archive"]["name"],
                    "size": sheet["archive"]["size"], "sha256": sheet["archive"]["sha256"],
                    "runtime": sheet["runtime"]}, f)
     return folder, doc
@@ -547,45 +567,6 @@ def check_seed(res):
     except (OSError, ValueError) as e:
         bad.append(f"Resources/seed/install.json: {e}")
     return bad
-
-
-def report_into(staged, a):
-    """report.json beside the app's code: the Sentry DSN crash reports go to (desktop/src/report.mjs) — the team's build
-    only, from --report-dsn (a file; ~/.config/hub-core/sentry-dsn is where the delivery's lives). None: no reports."""
-    if not a.report_dsn:
-        return None
-    if a.flavor == "open":
-        raise Stop("--report-dsn is the team's build's: the open one reports nothing")
-    try:
-        with open(os.path.expanduser(a.report_dsn)) as f:
-            dsn = f.read().strip()
-    except OSError as e:
-        raise Stop(f"--report-dsn {a.report_dsn}: {e.strerror}") from None
-    if not re.fullmatch(r"https://[0-9a-f]{16,64}@[A-Za-z0-9.-]+(:\d+)?/\d{1,20}", dsn):
-        raise Stop(f"--report-dsn {a.report_dsn}: not a Sentry DSN (https://<key>@<host>/<project>)")
-    os.makedirs(staged, exist_ok=True)
-    path = os.path.join(staged, "report.json")
-    with open(path, "w") as f:
-        json.dump({"dsn": dsn, "environment": "team"}, f)
-    return path
-
-
-def deliver_of(a):
-    """(url, key) of --deliver-url and --deliver-key (a 0600 file), or (None, None); Stop on a wrong one."""
-    if not a.deliver_url and not a.deliver_key:
-        return None, None
-    if not (a.deliver_url and a.deliver_key):
-        raise Stop("--deliver-url and --deliver-key go together")
-    if not re.fullmatch(r"https://[A-Za-z0-9.:\-]+/?|http://(127\.0\.0\.1|localhost)(:\d+)?/?", a.deliver_url):
-        raise Stop(f"--deliver-url {a.deliver_url}: https:// and a host (http only on this machine: a stand)")
-    import deliver_send
-    try:
-        key = deliver_send.read_key(a.deliver_key)
-    except deliver_send.Stop as e:
-        raise Stop(str(e)) from None
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key):
-        raise Stop(f"{a.deliver_key}: not a build key")
-    return a.deliver_url.rstrip("/"), key
 
 
 def stage(work, version, npm=True, mode="release", only=None):
@@ -681,13 +662,13 @@ def node_json(staged, *args, timeout=600):
         raise Refused(f"package.mjs {args[0]}: no answer ({(err or out).strip()[-500:]})") from None
 
 
-def plan(staged, flavor, mode, sign="developer-id"):
+def plan(staged, mode, sign="developer-id"):
     """What this build must carry (build/package.mjs plan): fuses, entitlements per program, name, scheme, macOS.
     sign: how it is signed — an ad hoc build keeps its cookies without the Keychain (build/fuses.mjs)."""
-    return node_json(staged, "plan", f"{flavor}:{mode}:{sign}")
+    return node_json(staged, "plan", f"{mode}:{sign}")
 
 
-def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, script=None, os_name="darwin", check=False,
+def assemble(staged, out, arch, version, mode, zip_dir, icon=None, script=None, os_name="darwin", check=False,
              sign="developer-id"):
     """Hub.app (unsigned, fuses flipped) by package.mjs, with install/install.sh (script: its bytes, install_script)
     among its resources; its path. os_name linux: the same app for Linux, only for the e2e of a packaged app. sign: how
@@ -697,10 +678,9 @@ def assemble(staged, out, arch, version, flavor, mode, zip_dir, icon=None, scrip
     shutil.rmtree(extra, ignore_errors=True)
     os.makedirs(os.path.join(extra, "install"))
     with open(os.path.join(extra, "install", "install.sh"), "wb") as f:
-        f.write(script if script is not None else install_script(flavor)[0])
+        f.write(script if script is not None else install_script()[0])
     job = {"dir": staged, "out": out, "arch": arch, "version": version, "build": version, "platform": os_name,
-           "bundleId": bundle_of(flavor, check), "extra": [os.path.join(extra, "install")],
-           "flavor": flavor, "mode": mode, "sign": sign, "zipDir": zip_dir, "icon": icon, "microphone": microphone}
+           "bundleId": bundle_of(check), "extra": [os.path.join(extra, "install")], "mode": mode, "sign": sign, "zipDir": zip_dir, "icon": icon, "microphone": microphone}
     path = os.path.join(os.path.dirname(staged), f"job-{os_name}-{arch}.json")
     with open(path, "w") as f:
         json.dump(job, f)
@@ -732,108 +712,15 @@ def localize(app):
             f.write(strings_text({"NSMicrophoneUsageDescription": own[MIC]}))
 
 
-# --- signing (a Mac)
-
-def is_bundle(path):
-    return path.endswith((".app", ".framework")) and os.path.isdir(path) and not os.path.islink(path)
-
-
-def bundle_main(path):
-    """Is path the main program of the bundle it lies in (signed by signing that bundle)?"""
-    parts = path.split(os.sep)
-    if len(parts) >= 3 and parts[-2] == "MacOS" and parts[-3] == "Contents" and len(parts) >= 4 \
-            and parts[-4].endswith(".app"):
-        return True
-    # X.framework/Versions/<v>/X
-    return len(parts) >= 4 and parts[-3] == "Versions" and parts[-4] == parts[-1] + ".framework"
-
-
-def role(path):
-    """Which SIGNED_WITH entry a program or bundle is: "app", "Helper (Renderer)", … or None."""
-    base = os.path.basename(path)
-    if base == NAME + ".app":
-        return "app"
-    if base.startswith(NAME + " Helper") and base.endswith(".app"):
-        return base[len(NAME) + 1:-4]
-    return None
-
-
-def sign_order(app):
-    """[path] to sign, deepest first: every Mach-O that is not a bundle's main program, each nested bundle after its
-    insides, the app last. Links are never signed (codesign follows the bundle's own). Resources/seed is data the app
-    carries, not its code: the environment's archive is a file the install checks by its sha256 (and it may be a link
-    to the factory's checked output — a signature written into it would change it)."""
-    items = []
-    contents = os.path.join(app, "Contents")
-    seed = os.path.join(contents, "Resources", SEED)
-    for d, dirs, names in os.walk(contents):
-        if d == seed or d.startswith(seed + os.sep):
-            dirs[:] = []
-            continue
-        for n in dirs:
-            p = os.path.join(d, n)
-            if is_bundle(p):
-                items.append(p)
-        for n in names:
-            p = os.path.join(d, n)
-            if not os.path.islink(p) and macapp.macho(p) and not bundle_main(os.path.relpath(p, os.path.dirname(app))):
-                items.append(p)
-    items.sort(key=lambda p: (-p.count(os.sep), p))
-    return items + [app]
-
-
-def entitlements_of(path, signed_with):
-    return list(signed_with.get(role(path) or "", []))
-
-
-def entitlement_file(work, names):
-    key = hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest()[:12]
-    path = os.path.join(work, f"entitlements-{key}.plist")
-    with open(path, "wb") as f:
-        plistlib.dump({n: True for n in sorted(names)}, f)
-    return path
-
-
-def sign(app, how, work, signed_with, identity=None, keychain=None):
-    """Sign every item of sign_order; [{path, entitlements}] of what was signed."""
-    done = []
-    if keychain:
-        keychain.unlock()
-    for p in sign_order(app):
-        cmd = ["codesign", "--force"]
-        ents = []
-        if how == "developer-id":
-            ents = entitlements_of(p, signed_with)
-            cmd += ["--sign", identity, "--options", "runtime", "--timestamp", *(keychain.args() if keychain else [])]
-            if ents:
-                cmd += ["--entitlements", entitlement_file(work, ents)]
-        else:
-            cmd += ["--sign", "-"]
-        run(cmd + [p], timeout=600)
-        done.append({"path": os.path.relpath(p, os.path.dirname(app)), "entitlements": ents})
-    return done
-
+# --- signing (a Mac): desktop_sign.py — sign_order, sign, the checks of a signature; here the notarization by the
+# App Store Connect key of the signing settings
 
 def notarize(path, s, out_dir, label):
-    """notarytool submit --wait; the submission's id, or Refused with Apple's log written beside the sheet."""
+    """notarytool submit --wait with the settings' key; the submission's id, or Refused with Apple's log beside the
+    sheet."""
     n = s["notary"]
-    key = ["--key", os.path.expanduser(n["key"]), "--key-id", n["key_id"], "--issuer", n["issuer"]]
-    _, out, err = run(["xcrun", "notarytool", "submit", path, *key, "--wait", "--timeout", NOTARY_WAIT,
-                       "--output-format", "json"], timeout=3 * 3600, check=False)
-    try:
-        got = json.loads(out)
-    except ValueError:
-        got = None
-    if not isinstance(got, dict):
-        raise Refused(f"notarytool for {label}: no answer it can read: {(out.strip() or err.strip())[-800:]}")
-    sid, status = got.get("id"), got.get("status")
-    if status != "Accepted":
-        if sid:
-            _, log, _ = run(["xcrun", "notarytool", "log", sid, *key], timeout=600, check=False)
-            with open(os.path.join(out_dir, f"notary-{label}-{sid}.json"), "w") as f:
-                f.write(log)
-        raise Refused(f"notarization of {label}: {status or 'no status'} (id {sid}) — Apple's log beside the sheet")
-    return sid
+    return desktop_sign.notarize(path, ["--key", os.path.expanduser(n["key"]), "--key-id", n["key_id"],
+                                        "--issuer", n["issuer"]], out_dir, label)
 
 
 # --- the checks
@@ -876,12 +763,12 @@ def info_of(app):
         return plistlib.load(f)
 
 
-def check_bundle(app, want, flavor, version, bound=False, check=False):
+def check_bundle(app, want, version, bound=False, check=False):
     """The checks no Mac is needed for: Info.plist, app.asar and its integrity, what the bundle must not hold.
     [problem]."""
     bad = []
     info = info_of(app)
-    expect = {"CFBundleIdentifier": bundle_of(flavor, check), "CFBundleExecutable": NAME, "CFBundleName": NAME,
+    expect = {"CFBundleIdentifier": bundle_of(check), "CFBundleExecutable": NAME, "CFBundleName": NAME,
               "CFBundleShortVersionString": version, "LSMinimumSystemVersion": want["min_macos"]}
     for k, v in expect.items():
         if info.get(k) != v:
@@ -924,7 +811,7 @@ def check_carried(res, bound):
         return ["no Resources/install/install.sh: the setup screen would have no installer"]
     if not SCRIPT_TEXT.fullmatch(data) or not data.startswith(b"#!"):
         bad.append("Resources/install/install.sh is not the line's script")
-    elif bound and (INSTALL_URL in data or INSTALL_KEY in data):
+    elif bound and INSTALL_URL in data:
         bad.append("Resources/install/install.sh names no server: a release's script has one written in")
     asar = os.path.join(res, "app.asar")
     if os.path.isfile(asar):
@@ -942,63 +829,6 @@ def check_fuses(got, want):
     return [f"fuse {k} is {got.get(k)!r}, not {v!r}" for k, v in want.items() if got.get(k) != v]
 
 
-def codesign_info(path):
-    """{signature: "adhoc"|"developer-id"|other, team, runtime, timestamp, entitlements: [names]} of one item."""
-    _, _, err = run(["codesign", "-dv", "--verbose=4", path])
-    authority = re.findall(r"^Authority=(.*)$", err, re.M)
-    team = (re.search(r"^TeamIdentifier=(.*)$", err, re.M) or [None, None])[1]
-    kind = "adhoc" if re.search(r"^Signature=adhoc$", err, re.M) else \
-        "developer-id" if authority and authority[0].startswith("Developer ID Application:") else \
-        (authority[0] if authority else "unknown")
-    flags = (re.search(r"flags=0x[0-9a-f]+\(([^)]*)\)", err) or [None, ""])[1]
-    _, xml, _ = run(["codesign", "-d", "--entitlements", "-", "--xml", path], check=False)
-    try:
-        ents = sorted(plistlib.loads(xml.encode())) if xml.strip() else []
-    except Exception:
-        ents = ["<unreadable>"]
-    return {"signature": kind, "team": None if team in (None, "not set") else team, "runtime": "runtime" in flags,
-            "timestamp": bool(re.search(r"^Timestamp=", err, re.M)), "entitlements": ents}
-
-
-def check_signature(app, how, signed_with, reasons, team=None):
-    """[problem] of the signature of every item (a Mac)."""
-    bad = []
-    code, _, err = run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", app], check=False)
-    if code:
-        bad.append(f"codesign --verify --deep --strict: {err.strip()[-600:]}")
-    for p in sign_order(app):
-        rel = os.path.relpath(p, os.path.dirname(app))
-        got = codesign_info(p)
-        if how == "adhoc":
-            if got["signature"] != "adhoc":
-                bad.append(f"{rel}: signed {got['signature']}, not ad hoc")
-            continue
-        if got["signature"] != "developer-id" or got["team"] != team:
-            bad.append(f"{rel}: signed {got['signature']} of team {got['team']}, not the Developer ID of {team}")
-        if not got["runtime"] or not got["timestamp"]:
-            bad.append(f"{rel}: without the hardened runtime or a secure timestamp")
-        want = sorted(entitlements_of(p, signed_with))
-        if got["entitlements"] != want:
-            bad.append(f"{rel}: entitlements {got['entitlements']}, not {want}")
-        stray = [e for e in got["entitlements"] if e not in reasons]
-        if stray:
-            bad.append(f"{rel}: entitlements off the list: {stray}")
-    return bad
-
-
-def check_gatekeeper(app):
-    bad = []
-    # spctl is in /usr/sbin, off the PATH of an account without a shell profile (the Mac bridge's)
-    spctl = shutil.which("spctl") or "/usr/sbin/spctl"
-    code, out, err = run([spctl, "-a", "-t", "exec", "-vv", app], check=False)
-    if code or "source=Notarized Developer ID" not in out + err:
-        bad.append(f"Gatekeeper: {(out + err).strip()[-300:]}")
-    code, out, err = run(["xcrun", "stapler", "validate", app], check=False)
-    if code:
-        bad.append(f"stapler validate: {(out + err).strip()[-300:]}")
-    return bad
-
-
 def check_budget(sizes, arch, budget_path=BUDGET):
     """[problem] of sizes over desktop/build/budget.json (its "mac-<arch>": {app, dmg, zip} in bytes)."""
     try:
@@ -1012,9 +842,10 @@ def check_budget(sizes, arch, budget_path=BUDGET):
 
 # --- the update's zip and the .dmg (a Mac)
 
-def background(flavor):
+def background(sign):
+    """The .dmg's picture: a Developer ID app opens with no question, an ad hoc one (a stand's) needs "Open Anyway"."""
     folder = os.path.join(HERE, "mac")
-    return os.path.join(folder, f"desktop-{flavor}.png")
+    return os.path.join(folder, f"desktop-{'signed' if sign == 'developer-id' else 'adhoc'}.png")
 
 
 def make_zip(app, target):
@@ -1024,14 +855,14 @@ def make_zip(app, target):
     return target
 
 
-def make_dmg(app, target, cache, flavor):
+def make_dmg(app, target, cache, sign):
     wheels = [fetch.fetch(w, os.path.join(cache, "dmgbuild")) for w in macapp.DMGBUILD]
     sys.path[:0] = [w for w in wheels if w not in sys.path]
     import dmgbuild
     icns = os.path.join(app, "Contents", "Resources", "electron.icns")
     w, h = WINDOW
     settings_ = {"files": [app], "symlinks": {"Applications": "/Applications"},
-                 "icon": icns if os.path.exists(icns) else None, "background": background(flavor),
+                 "icon": icns if os.path.exists(icns) else None, "background": background(sign),
                  "window_rect": ((200, 120), (w, h)), "icon_size": 112, "text_size": 13, "icon_locations": ICONS,
                  "format": "UDZO", "show_status_bar": False, "show_toolbar": False, "show_pathbar": False,
                  "show_sidebar": False}
@@ -1088,8 +919,8 @@ def build_one(a, arch, staged, want, s, keychain, work):
         if not os.path.exists(icon):
             macapp._deploy_app().make_icon(os.path.join(REPO, "modules", "web", "favicon.svg"), icon)
     check = bool(a.only_hub)
-    app = assemble(staged, out, arch, a.version, a.flavor, a.mode, zip_dir, icon, a.script, check=check, sign=a.sign)
-    bad = check_bundle(app, want, a.flavor, a.version, a.bound, check=check)
+    app = assemble(staged, out, arch, a.version, a.mode, zip_dir, icon, a.script, check=check, sign=a.sign)
+    bad = check_bundle(app, want, a.version, a.bound, check=check)
     got = fuses_of(staged, app)
     bad += check_fuses(got, want["fuses"])
     part = {"platform": platform_of(arch), "fuses": got}
@@ -1099,7 +930,7 @@ def build_one(a, arch, staged, want, s, keychain, work):
     # update's zip stays the lean one (Squirrel replaces the whole bundle: no seed in every update)
     seeded = None
     if a.seed_from:
-        folder, doc = make_seed(work, a.seed_from, a.seed_tag, a.flavor, arch)
+        folder, doc = make_seed(work, a.seed_from, a.seed_tag, arch)
         seeded = os.path.join(work, f"app-{arch}-seed", NAME + ".app")
         shutil.rmtree(os.path.dirname(seeded), ignore_errors=True)
         os.makedirs(os.path.dirname(seeded))
@@ -1113,7 +944,15 @@ def build_one(a, arch, staged, want, s, keychain, work):
         size, files = tree(seeded or app)
         part.update({"app": {"disk": size, "files": files, "path": seeded or app}, "signed": None})
         return part
-    name = base_name(a.version, a.flavor, arch, check)
+    name = base_name(a.version, arch, check)
+    if a.kit:   # unsigned, for the Mac with the certificate: each copy zipped as it is (finish checks it came back so)
+        for label, path in (("lean", app), ("seeded", seeded)):
+            z = make_zip(path, os.path.join(a.out, f"{name}-{label}.unsigned.zip"))
+            part.setdefault("kit", {})[label] = {**file_entry(z), "name": f"{name}-{label}", "file": os.path.basename(z),
+                                                 "asar": asar_header_hash(os.path.join(path, "Contents", "Resources",
+                                                                                       "app.asar")),
+                                                 "info": info_digest(path)}
+        return part
     copies = [("lean", app)] + ([("seeded", seeded)] if seeded else [])
     for label, path in copies:   # each copy signed, notarized, stapled and checked by itself (its own sums and ids)
         part.setdefault("signed", {})[label] = sign(path, a.sign, work, want["entitlements"],
@@ -1130,21 +969,38 @@ def build_one(a, arch, staged, want, s, keychain, work):
     if part.get("notarized"):
         part["notarized"]["app"] = part["notarized"]["app-lean"]   # the update's (upload.py reads "app")
     part["signed"] = part["signed"]["lean"] if not seeded else part["signed"]
+
+    def sign_dmg(d):   # with the signing settings here: the .dmg signed, notarized and stapled too
+        if a.sign != "developer-id":
+            return
+        keychain.unlock()
+        run(["codesign", "--force", "--sign", keychain.identity, "--timestamp", *keychain.args(), d])
+        if not a.no_notarize:
+            part.setdefault("notarized", {})["dmg"] = notarize(d, s, a.out, name + ".dmg")
+            run(["xcrun", "stapler", "staple", d])
+            run(["xcrun", "stapler", "validate", d])
+    return pack(a, arch, app, seeded, part, sign_dmg, check)
+
+
+def pack(a, arch, app, seeded, part, sign_dmg=None, check=False):
+    """The signed app's files into a.out: the update's zip (the lean copy), the .dmg (the seeded one), and with the
+    Developer ID the zip's feed; their sizes against the budget. part: the platform's sheet, filled in."""
+    name = base_name(a.version, arch, check)
     size, files = tree(seeded or app)
     # each against its own limit: the seeded app and .dmg, the lean app and zip (and a lean .dmg when there is no seed)
     sizes = {"app": size, "app_lean": tree(app)[0]} if seeded else {"app_lean": size}
     z = make_zip(app, os.path.join(a.out, name + ".zip"))
     part["zip"] = file_entry(z)
     sizes["zip"] = part["zip"]["size"]
+    if a.sign == "developer-id" and not check:   # Squirrel.Mac replaces only a Developer ID app
+        feed = os.path.join(a.out, name + ".feed.json")
+        with open(feed, "w") as f:
+            json.dump(feed_of(a.version, arch, a.repo), f, indent=1)
+        part["feed"] = file_entry(feed)
     if not a.no_dmg:
-        d = make_dmg(seeded or app, os.path.join(a.out, name + ".dmg"), a.cache, a.flavor)
-        if a.sign == "developer-id":
-            keychain.unlock()
-            run(["codesign", "--force", "--sign", keychain.identity, "--timestamp", *keychain.args(), d])
-            if not a.no_notarize:
-                part.setdefault("notarized", {})["dmg"] = notarize(d, s, a.out, name + ".dmg")
-                run(["xcrun", "stapler", "staple", d])
-                run(["xcrun", "stapler", "validate", d])
+        d = make_dmg(seeded or app, os.path.join(a.out, name + ".dmg"), a.cache, a.sign)
+        if sign_dmg:
+            sign_dmg(d)
         bad = dmg_copy_check(d)
         if bad:
             raise Refused("; ".join(bad))
@@ -1159,25 +1015,30 @@ def build_one(a, arch, staged, want, s, keychain, work):
 
 
 def build(a):
+    """The build (and `kit`: the same apps for the Developer ID, left unsigned for the Mac with the certificate)."""
     if not VERSION.fullmatch(a.version):
         raise Stop(f"version {a.version!r}: X.Y.Z, numbers only (Squirrel.Mac and macOS compare it)")
-    if a.flavor == "open" and a.sign == "developer-id":
-        raise Stop("the open build is signed ad hoc only")
+    if not REPO_NAME.fullmatch(a.repo):
+        raise Stop(f"--repo {a.repo!r}: <account>/<name> of GitHub")
+    if a.kit:
+        a.sign = "developer-id"   # what the kit's apps are built for: their fuses, their update
+        if not re.fullmatch(r"[A-Z0-9]{10}", a.team or ""):
+            raise Stop("kit: --team, the Team ID of the Developer ID that signs it (10 letters and digits)")
+    if a.update_api and (not a.only_hub or not re.fullmatch(r"http://(127\.0\.0\.1|localhost)(:\d+)?/?", a.update_api)):
+        raise Stop("--update-api: a check build's stand-in list of releases (with --only-hub), on this machine only")
     if sys.platform != "darwin" and not a.assemble_only:
         raise Refused("the app is signed and packed only on a Mac (codesign, ditto, hdiutil): elsewhere --assemble-only")
-    s = settings(a.signing, notarize=not a.no_notarize) if a.sign == "developer-id" and not a.assemble_only else None
-    url, key = deliver_of(a)
-    if a.flavor == "team" and a.pages or a.flavor == "open" and url:
-        raise Stop("--pages is the open build's, --deliver-url the team's")
-    a.script, a.bound = install_script(a.flavor, url, key, a.pages)
-    if s and not a.bound:
-        raise Stop("a Developer ID build goes to people: its install.sh needs the delivery server and the build key "
-                   "(--deliver-url, --deliver-key)")
+    local = a.sign == "developer-id" and not a.assemble_only and not a.kit
+    s = settings(a.signing, notarize=not a.no_notarize) if local else None
+    a.script, a.bound = install_script(a.pages)
+    people = s or a.kit
+    if people and not a.bound:
+        raise Stop("a Developer ID build goes to people: its install.sh needs the open build's pages (--pages)")
     a.seed_tag = seed_tag(a.seed_from) if a.seed_from else None
     a.only_hub = [n.strip() for n in (a.only_hub or "").split(",") if n.strip()] or None
-    if a.only_hub and (s or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", n) for n in a.only_hub)):
+    if a.only_hub and (people or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", n) for n in a.only_hub)):
         raise Stop("--only-hub: hub names (main, or an instance's), and a check build is never the Developer ID's")
-    if s and not a.seed_from:
+    if people and not a.seed_from:
         raise Stop("a Developer ID build goes to people as a self-contained .dmg: it needs its seed (--seed-from <the "
                    "factory's output of the release>)")
     os.makedirs(a.out, exist_ok=True)
@@ -1185,25 +1046,25 @@ def build(a):
     keychain = None
     try:
         staged = stage(work, a.version, mode=a.mode, only=a.only_hub)
-        source_into(staged, url, key, a.pages, a.sign)
-        report_into(staged, a)
-        want = plan(staged, a.flavor, a.mode, a.sign)
+        update_into(staged, a.repo, a.sign, a.update_api and a.update_api.rstrip("/"))
+        want = plan(staged, a.mode, a.sign)
         version, _ = electron_of(staged)
         if s:
             keychain = Keychain(s, work)
-        sheet = {"app": NAME, "version": a.version, "flavor": a.flavor, "mode": a.mode, "sign": a.sign,
-                 "bundle_id": bundle_of(a.flavor, bool(a.only_hub)), "electron": version, **chromium_of(staged, version),
+        sheet = {"app": NAME, "version": a.version, "mode": a.mode, "sign": a.sign,
+                 "bundle_id": bundle_of(bool(a.only_hub)), "electron": version, **chromium_of(staged, version),
                  "commit": commit(), "built_at": datetime.datetime.now(datetime.timezone.utc).strftime(
-                     "%Y-%m-%dT%H:%M:%SZ"), "team": s and s["team"],
+                     "%Y-%m-%dT%H:%M:%SZ"), "team": (s and s["team"]) or (a.team if a.kit else None),
                  "entitlements": want["entitlements"] if a.sign == "developer-id" else {},
-                 **({"only": a.only_hub} if a.only_hub else {}),
-                 "install": {"bound": a.bound, **({"server": url} if url else {}),
-                             **({"pages": a.pages.rstrip("/")} if a.pages else {})},
+                 **({"only": a.only_hub} if a.only_hub else {}), "repo": a.repo,
+                 "install": {"bound": a.bound, **({"pages": a.pages.rstrip("/")} if a.pages else {})},
                  "builds": {}}
         for arch in a.arch:
             sheet["builds"][platform_of(arch)] = build_one(a, arch, staged, want, s, keychain, work)
+        if a.kit:
+            return write_kit(a, sheet, want)
         if not a.assemble_only:
-            with open(os.path.join(a.out, sheet_name(a.version, a.flavor, bool(a.only_hub))), "w") as f:
+            with open(os.path.join(a.out, sheet_name(a.version, bool(a.only_hub))), "w") as f:
                 json.dump(sheet, f, ensure_ascii=False, indent=1)
         return sheet
     finally:
@@ -1211,6 +1072,95 @@ def build(a):
             keychain.close()
         if not a.keep_work:
             shutil.rmtree(work, ignore_errors=True)
+
+
+# --- the kit for the Mac with the certificate, and what comes back
+
+def info_digest(app):
+    """sha256 of the app's Info.plist as built: a signature leaves it as it is (codesign writes _CodeSignature)."""
+    return fetch.sha256(os.path.join(app, "Contents", "Info.plist"))
+
+
+def write_kit(a, sheet, want):
+    """kit.json beside the unsigned zips, and desktop_sign.py as sign.py: all the Mac with the certificate needs."""
+    apps = [{k: v[k] for k in ("name", "file", "size", "sha256")}
+            for part in sheet["builds"].values() for v in part["kit"].values()]
+    doc = {"v": 1, "app": NAME, "version": a.version, "bundle_id": sheet["bundle_id"], "team": a.team, "repo": a.repo,
+           "commit": sheet["commit"], "entitlements": want["entitlements"], "reasons": want["reasons"],
+           "fuses": want["fuses"], "apps": apps, "sheet": sheet}
+    with open(os.path.join(a.out, desktop_sign.KIT), "w") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=1)
+    shutil.copy2(os.path.join(HERE, "desktop_sign.py"), os.path.join(a.out, "sign.py"))
+    return sheet
+
+
+def finish(a):
+    """`finish <kit>`: the apps the Mac with the certificate signed (<kit>/signed/), checked against the kit, made into
+    the .dmg, the zip and its feed — the release's files, in a.out."""
+    if sys.platform != "darwin":
+        raise Refused("finish packs on a Mac (ditto, hdiutil, codesign, spctl)")
+    kit = os.path.abspath(a.kit_dir)
+    try:
+        doc = desktop_sign.read_kit(kit)
+        with open(os.path.join(kit, desktop_sign.SIGNED, "signed.json")) as f:
+            signed = json.load(f)
+    except desktop_sign.Refused as e:
+        raise Stop(str(e)) from None
+    except (OSError, ValueError) as e:
+        raise Stop(f"{kit}: no signed/signed.json of sign.py ({e})") from None
+    sheet = doc["sheet"]
+    a.version, a.repo, a.sign, a.mode = doc["version"], a.repo or doc.get("repo") or REPO_DEFAULT, "developer-id", "release"
+    got = {x.get("name"): x for x in signed.get("apps", []) if isinstance(x, dict)}
+    os.makedirs(a.out, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="hub-desktop-finish-")
+    try:
+        for plat, part in sheet["builds"].items():
+            arch = plat.removeprefix("mac-")
+            apps = {}
+            for label, item in part["kit"].items():
+                back = got.get(item["name"])
+                path = os.path.join(kit, desktop_sign.SIGNED, back["file"]) if back else None
+                if not back or not os.path.isfile(path) or os.path.getsize(path) != back.get("size") or \
+                        fetch.sha256(path) != back.get("sha256"):
+                    raise Refused(f"{item['name']}: no signed app of the kit in {kit}/signed (or not the one "
+                                  "signed.json names)")
+                folder = os.path.join(work, item["name"])
+                os.makedirs(folder)
+                run(["ditto", "-x", "-k", path, folder])
+                app = os.path.join(folder, NAME + ".app")
+                bad = signed_back(app, item, doc)
+                if bad:
+                    raise Refused(f"{item['name']}: " + "; ".join(bad))
+                apps[label] = app
+                part.setdefault("notarized", {})[f"app-{label}"] = back.get("notarized")
+            part["notarized"]["app"] = part["notarized"]["app-lean"]
+            part.pop("kit")
+            pack(a, arch, apps["lean"], apps["seeded"], part)
+        sheet.update({"sign": "developer-id", "team": doc["team"], "signed_at": datetime.datetime.now(
+            datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "dmg_signed": False})
+        with open(os.path.join(a.out, sheet_name(a.version)), "w") as f:
+            json.dump(sheet, f, ensure_ascii=False, indent=1)
+        return sheet
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def signed_back(app, item, doc):
+    """[problem] of a signed app against the kit's unsigned one: the same app.asar and Info.plist (a signature changes
+    neither), every program signed with the Developer ID of the kit's Team ID, the hardened runtime and the
+    entitlements of the kit, notarized and stapled (Gatekeeper's verdict, stapler validate)."""
+    if not os.path.isdir(app):
+        return [f"no {NAME}.app in the signed zip"]
+    bad = []
+    asar = os.path.join(app, "Contents", "Resources", "app.asar")
+    if not os.path.isfile(asar) or asar_header_hash(asar) != item["asar"]:
+        bad.append("app.asar is not the kit's: another app came back")
+    if not os.path.isfile(os.path.join(app, "Contents", "Info.plist")) or info_digest(app) != item["info"]:
+        bad.append("Info.plist is not the kit's")
+    if bad:
+        return bad
+    return check_signature(app, "developer-id", doc["entitlements"], doc["reasons"], doc["team"]) + \
+        check_gatekeeper(app)
 
 
 def commit():
@@ -1228,8 +1178,8 @@ def check(a):
     work = tempfile.mkdtemp(prefix="hub-desktop-check-")
     try:
         staged = stage(work, a.version)
-        want = plan(staged, a.flavor, a.mode, a.sign)
-        bad = check_bundle(app, want, a.flavor, a.version, a.sign == "developer-id") + \
+        want = plan(staged, a.mode, a.sign)
+        bad = check_bundle(app, want, a.version, a.sign == "developer-id") + \
             check_fuses(fuses_of(staged, app), want["fuses"])
         if sys.platform == "darwin":
             bad += check_signature(app, a.sign, want["entitlements"], want["reasons"], s and s["team"])
@@ -1243,58 +1193,81 @@ def check(a):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     ap = argparse.ArgumentParser(prog="desktop.py", description=__doc__.split("\n\n")[0])
-    if argv[:1] == ["check"]:
+    cmd = argv[0] if argv[:1] in (["check"], ["kit"], ["finish"]) else None
+    if cmd:
         ap.add_argument("cmd")
+    if cmd == "check":
         ap.add_argument("app")
+    elif cmd == "finish":
+        ap.add_argument("kit_dir")
+        ap.add_argument("--out", required=True)
+        ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".cache", "hub-package"))
+        ap.add_argument("--repo", help=f"the GitHub repository of the app's releases (the kit's: {REPO_DEFAULT})")
     else:
         ap.add_argument("--out", required=True)
         ap.add_argument("--arch", default=",".join(ARCHES))
         ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".cache", "hub-package"))
-        ap.add_argument("--no-dmg", action="store_true")
-        ap.add_argument("--no-notarize", action="store_true")
-        ap.add_argument("--assemble-only", action="store_true")
         ap.add_argument("--keep-work", action="store_true")
-        ap.add_argument("--deliver-url", help="the team's delivery server, written into the app's install.sh")
-        ap.add_argument("--deliver-key", help="a 0600 file with the build key, written in beside it")
         ap.add_argument("--pages", help="the open build's pages, written into its install.sh")
-        ap.add_argument("--report-dsn", help="a file with the Sentry DSN of the team's build's crash reports")
-        ap.add_argument("--only-hub", help="a check build for a machine with other hubs (a person's own): the hubs "
-                                           "it may see, by name (main, or an instance's: hubapp), comma-separated; "
-                                           "any other hub there is neither read nor asked")
-        ap.add_argument("--seed-from", help="tools/package/factory.py's output of the release: its environments go "
-                                            "into the .dmg's app as the first install's seed (an environment that "
-                                            "carries Claude Code, Chrome, ffmpeg or git is refused)")
-    ap.add_argument("--flavor", choices=("team", "open"), default="team")
-    ap.add_argument("--mode", choices=("release", "e2e"), default="release")
-    ap.add_argument("--sign", choices=("adhoc", "developer-id"), default="adhoc")
-    ap.add_argument("--signing", default=SIGNING)
-    ap.add_argument("--version")
+        ap.add_argument("--repo", default=REPO_DEFAULT, help="the GitHub repository of the app's releases")
+        ap.add_argument("--seed-from", help="tools/package/factory.py's output of the release (--flavor open): its "
+                                            "environments go into the .dmg's app as the first install's seed (an "
+                                            "environment that carries Claude Code, Chrome, ffmpeg or git is refused)")
+        if cmd == "kit":
+            ap.add_argument("--team", help="the Team ID of the Developer ID that will sign the kit")
+        else:
+            ap.add_argument("--no-dmg", action="store_true")
+            ap.add_argument("--no-notarize", action="store_true")
+            ap.add_argument("--assemble-only", action="store_true")
+            ap.add_argument("--only-hub", help="a check build for a machine with other hubs (a person's own): the "
+                                               "hubs it may see, by name (main, or an instance's: hubapp), "
+                                               "comma-separated; any other hub there is neither read nor asked")
+            ap.add_argument("--update-api", help="a check build's stand-in list of releases (http on this machine)")
+    if cmd != "finish":
+        ap.add_argument("--mode", choices=("release", "e2e"), default="release")
+        ap.add_argument("--sign", choices=("adhoc", "developer-id"), default="adhoc")
+        ap.add_argument("--signing", default=SIGNING)
+        ap.add_argument("--version")
     a = ap.parse_args(argv)
+    for k, v in (("kit", cmd == "kit"), ("no_dmg", False), ("no_notarize", False), ("assemble_only", False),
+                 ("only_hub", None), ("update_api", None), ("team", None), ("mode", "release"), ("version", None)):
+        if not hasattr(a, k):
+            setattr(a, k, v)
     a.version = a.version or package_version()
     try:
-        if argv[:1] == ["check"]:
+        if cmd == "check":
             bad = check(a)
             print("\n".join(bad) if bad else f"{a.app}: every check passed")
             return 1 if bad else 0
-        a.arch = [x.strip() for x in a.arch.split(",") if x.strip()]
-        if not a.arch or set(a.arch) - set(ARCHES):
-            raise Stop(f"--arch: of {', '.join(ARCHES)}")
         a.out = os.path.abspath(a.out)
-        sheet = build(a)
+        if cmd == "finish":
+            sheet = finish(a)
+        else:
+            a.arch = [x.strip() for x in a.arch.split(",") if x.strip()]
+            if not a.arch or set(a.arch) - set(ARCHES):
+                raise Stop(f"--arch: of {', '.join(ARCHES)}")
+            sheet = build(a)
     except Stop as e:
         print(f"desktop.py: {e}", file=sys.stderr)
         return 2
-    except Refused as e:
+    except (Refused, desktop_sign.Refused) as e:
         print(f"desktop.py: REFUSED: {e}", file=sys.stderr)
         return 1
+    if a.kit:
+        files = [x for part in sheet["builds"].values() for x in part["kit"].values()]
+        print("\n".join(f"{x['file']} {x['size'] / 1e6:.1f} MB" for x in files))
+        print(f"kit: {a.out} — on the Mac with the certificate: python3 sign.py <this folder> --notary-profile "
+              "<profile>; then `desktop.py finish <this folder> --out DIR`")
+        return 0
     for plat, part in sheet["builds"].items():
         line = f"{plat}: app {part['app']['disk'] / 1e6:.1f} MB, {part['app']['files']} files"
-        for k in ("zip", "dmg"):
+        for k in ("zip", "dmg", "feed"):
             if part.get(k):
                 line += f"; {part[k]['name']} {part[k]['size'] / 1e6:.1f} MB"
-        print(line + (f"; signed {sheet['sign']}" if part.get("signed") else "; unsigned (assembled only)"))
+        print(line + (f"; signed {sheet['sign']}" if part.get("signed") or cmd == "finish"
+                      else "; unsigned (assembled only)"))
     if not a.assemble_only:
-        print(f"sheet: {os.path.join(a.out, sheet_name(a.version, a.flavor, bool(a.only_hub)))}")
+        print(f"sheet: {os.path.join(a.out, sheet_name(a.version, bool(a.only_hub)))}")
     return 0
 
 

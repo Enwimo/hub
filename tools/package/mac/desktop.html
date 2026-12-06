@@ -1,10 +1,10 @@
 <!doctype html>
 <!-- The window of the desktop app's .dmg (tools/package/desktop.py): Finder draws Hub.app at (180, 150) and the
-     Applications link at (540, 150) over this picture, 720×480 points. Two pictures: the team's build (signed and
-     notarized — it opens with no question) and the open one (signed ad hoc — macOS asks once). Rendered into
-     desktop-team.png, desktop-open.png and their @2x:
+     Applications link at (540, 150) over this picture, 720×480 points. Two pictures: the release (signed with the
+     Developer ID and notarized — it opens with no question) and a stand's build (signed ad hoc — macOS asks once).
+     Rendered into desktop-signed.png (#team), desktop-adhoc.png (#open) and their @2x:
        google-chrome --headless --hide-scrollbars --window-size=720,480 --force-device-scale-factor=1 \
-         --screenshot=desktop-team.png "file://$PWD/desktop.html#team"      (#open → desktop-open.png; =2 → @2x) -->
+         --screenshot=desktop-signed.png "file://$PWD/desktop.html#team"    (#open → desktop-adhoc.png; =2 → @2x) -->
 <html><head><meta charset="utf-8"><style>
   html, body { margin: 0; width: 720px; height: 480px; overflow: hidden; }
   body { background: linear-gradient(#fbfbfd, #eef0f4); font: 13px -apple-system, "Helvetica Neue", "Segoe UI",

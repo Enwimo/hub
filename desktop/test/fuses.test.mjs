@@ -15,10 +15,10 @@ test("the release fuses close Node and the inspector and check the archive", () 
   });
 });
 
-test("the open build has no cookie encryption; only the e2e build keeps the inspector", () => {
-  assert.equal(fuses({ flavor: "open" }).EnableCookieEncryption, false);
+test("one build: the release (Developer ID) keeps its cookies' key in the Keychain; only the e2e build keeps the inspector", () => {
+  assert.equal(fuses({ flavor: "open" }).EnableCookieEncryption, true);   // no flavor any more (06.12): the signature decides
   assert.equal(fuses({ mode: "e2e" }).EnableNodeCliInspectArguments, true);
-  assert.equal(fuses({ flavor: "open" }).EnableNodeCliInspectArguments, false);
+  assert.equal(fuses({ sign: "adhoc" }).EnableNodeCliInspectArguments, false);
   // the e2e build differs from the release in that fuse alone
   const a = fuses();
   const b = fuses({ mode: "e2e" });
@@ -27,8 +27,8 @@ test("the open build has no cookie encryption; only the e2e build keeps the insp
 
 test("only a Developer ID build keeps its cookies' key in the Keychain: an ad hoc one would ask after every rebuild", () => {
   assert.equal(fuses({ sign: "developer-id" }).EnableCookieEncryption, true);
-  assert.equal(fuses({ flavor: "team", sign: "adhoc" }).EnableCookieEncryption, false);
-  assert.equal(fuses({ flavor: "team", mode: "e2e", sign: "adhoc" }).EnableCookieEncryption, false);
+  assert.equal(fuses({ sign: "adhoc" }).EnableCookieEncryption, false);
+  assert.equal(fuses({ mode: "e2e", sign: "adhoc" }).EnableCookieEncryption, false);
   // and that fuse alone
   const a = fuses({ sign: "developer-id" });
   const b = fuses({ sign: "adhoc" });
