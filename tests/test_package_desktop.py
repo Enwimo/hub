@@ -844,7 +844,7 @@ class DeveloperID(unittest.TestCase):
 
     def kit(self, name="kit"):
         kit = os.path.join(self.root, name)
-        shutil.rmtree(os.path.join(self.root, "apps"), ignore_errors=True)   # the stand-in packager's last apps
+        platforms.current.rmtree(os.path.join(self.root, "apps"))   # the stand-in packager's last apps
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = self.m.main(["kit", "--out", kit, "--team", TEAM, "--pages", PAGES, "--seed-from", self.seed_src,
