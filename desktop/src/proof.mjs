@@ -94,7 +94,7 @@ function signinRefusal(body) {
 }
 
 // who answers on the hub's page port:
-//   {state: "ok", info}    our hub, info is its hello (v, hub, name, version, lang, files, desktop_min, desktop_ok)
+//   {state: "ok", info}    our hub, info is its hello (v, hub, name, version, lang, files, desktop_min)
 //   {state: "down"}        nobody listens
 //   {state: "starting"}    our hub without its token yet (503 of hello, or no page-local)
 //   {state: "busy"}        the hub's server is out of threads (503 without a body we know)

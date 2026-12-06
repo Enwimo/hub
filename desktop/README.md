@@ -123,6 +123,6 @@ locked `electron` package names, assembles `Hub.app` with `@electron/packager` (
 of `build/fuses.mjs`, signs every program from the inside out with exactly the entitlements of `SIGNED_WITH`, and makes
 the update's zip and the `.dmg`. Each step is checked before the next (`tools/package/desktop.py` names them all); a
 size over `build/budget.json` stops a release. The Developer ID's settings live outside the repository
-(`~/.config/hub-core/sign-mac.json`); without them `--sign developer-id` is refused and names what it needs. The team's
-notarized build goes to the delivery server with `upload.py <server> desktop <sheet>`; people get it by the link
-`/i/<key>/Hub-mac-arm64.dmg` (or `-mac-x64`), the same from release to release.
+(`~/.config/hub-core/sign-mac.json`); without them `--sign developer-id` is refused and names what it needs. The app is
+published on the project's GitHub releases only, never on a delivery server: that one serves the one-line install
+alone.

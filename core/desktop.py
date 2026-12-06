@@ -3,10 +3,14 @@
 to WAIT s for the app to acknowledge it in <state>/desktop-open.ack (the nonce of the link, one line). No app, the app
 did not answer, not a Mac — False, and `hub open` opens the browser, as before.
 
-The link only navigates (the app drops what it does not know): a site can open icons8-hub:// too."""
+The link only navigates (the app drops what it does not know): a site can open icons8-hub:// too.
+
+Of the app's releases the core knows nothing: the app learns of a new one from GitHub itself (desktop/src/update.mjs).
+The one thing a hub says of the app is its own floor, APP_MIN (hello's desktop_min): the oldest app this code works
+with — None while any app with hello v1 does; a layer that needs something new of the app raises it, and the app below
+it asks its person to update."""
 import json
 import os
-import plistlib
 import re
 import secrets
 import subprocess
@@ -18,48 +22,9 @@ LINK = "desktop.json"
 ACK = "desktop-open.ack"
 WAIT = 10        # s: the app shows its window or the browser opens
 STEP = 0.1
-# the desktop app's part of the delivery server's releases.json, as the last update pass read it
-# (modules/update/layer.py): {version, desktop_min?, desktop_ok?}
-RELEASE = os.path.join("layers", "desktop-release.json")
-# numbers only: the app is built so (tools/package/desktop.py) and compares so (desktop/src/update.mjs); a suffix would
-# be one it never takes, and appcode.version_key would put "1.2.3-rc1" above "1.2.3"
+# numbers only, as the app is built (CFBundleVersion) and compares them (desktop/src/update.mjs)
 VERSION = re.compile(r"\d+\.\d+\.\d+")
-
-
-def release(state_dir):
-    """{version, desktop_min?, desktop_ok?} the delivery server last named, {} when it names none (or a hub of git)."""
-    try:
-        with open(os.path.join(state_dir, RELEASE), encoding="utf-8") as f:
-            data = json.loads(f.read(64 * 1024))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return {k: v for k, v in data.items() if k in ("version", "desktop_min", "desktop_ok") and isinstance(v, str)
-            and VERSION.fullmatch(v)}
-
-
-def installed_version(state_dir):
-    """The version of the app desktop.json names (its Info.plist), None when there is none."""
-    path = app_path(state_dir)
-    if not path:
-        return None
-    try:
-        with open(os.path.join(path, "Contents", "Info.plist"), "rb") as f:
-            v = plistlib.load(f).get("CFBundleShortVersionString")
-    except (OSError, ValueError, plistlib.InvalidFileException):
-        return None
-    return v if isinstance(v, str) and VERSION.fullmatch(v) else None
-
-
-def broken(state_dir):
-    """{version, ok}: the installed app is older than the delivery server's desktop_ok (a release that broke was taken
-    back): the page offers the fixed one. None otherwise."""
-    from core import appcode
-    have, ok = installed_version(state_dir), release(state_dir).get("desktop_ok")
-    if have and ok and appcode.version_key(have) < appcode.version_key(ok):
-        return {"version": have, "ok": ok}
-    return None
+APP_MIN = None
 
 
 def app_path(state_dir):

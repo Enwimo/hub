@@ -7681,8 +7681,6 @@
  "web.updates.core_running": "Ядро работает",
  "web.updates.core_written": "Хаб с модулем, который пишет в состояние ядра: {name} (с {since}, записей {count}). Ядро не отвечает за состояние после него. Что он правил — hub modules touched {name}; снять это предупреждение — hub modules forget {name}",
  "web.updates.core_written_off": "Хаб с модулем, который пишет в состояние ядра: {name} (с {since}, записей {count}) — был, сейчас выключен. Ядро не отвечает за состояние после него. Что он правил — hub modules touched {name}; снять это предупреждение — hub modules forget {name}",
- "web.updates.desktop_broken": "В приложении Hub {version} на этом Mac есть сбой, его исправляет новый выпуск",
- "web.updates.desktop_download": "Скачать исправленное",
  "web.updates.download_app": "Скачать приложение",
  "web.updates.edit_added": "добавлен",
  "web.updates.edit_changed": "изменён",

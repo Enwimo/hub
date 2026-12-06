@@ -2383,28 +2383,7 @@ class Web:
                 # the hub's own addresses for a client to keep as fallbacks (the tailnet IP changes on a Tailscale reinstall)
                 "addresses": access.addresses(access.status(self.state_dir)),
                 # how the page is signed in to (core/pagepass.py): open | password | key | broken
-                "signin": pagepass.state(),
-                # the desktop app installed here is older than the last good one: where the fixed one is
-                "desktop_broken": self.desktop_broken()}
-
-    def desktop_broken(self):
-        """{version, ok, download} when the installed app is older than the delivery server's desktop_ok (core/desktop),
-        the download — the link people get for this Mac's processor (the team's server and key, deliver/server.py
-        /i/<key>/Hub-<platform>.dmg) or the open build's pages; else None."""
-        import platform
-        from modules.update import layer
-        bad = desktop.broken(self.state_dir)
-        if not bad:
-            return None
-        src = None
-        for flavor in ("team", "open"):
-            with contextlib.suppress(Exception):
-                src = src or layer.source(self.state_dir, flavor)
-        if not src or not src.get("url"):
-            return {**bad, "download": None}
-        arch = "mac-arm64" if platform.machine() in ("arm64", "aarch64") else "mac-x64"
-        url = src["url"].rstrip("/")
-        return {**bad, "download": f"{url}/i/{src['key']}/Hub-{arch}.dmg" if src.get("key") else url + "/"}
+                "signin": pagepass.state()}
 
     @staticmethod
     def about_lite(about):
@@ -3066,15 +3045,14 @@ class Web:
                     cfg = {}
                 lang = web.hub_lang(cfg)
                 mine = web.instance_name()
-                desk = desktop.release(web.state_dir)
                 return self.send(200, json.dumps({
                     "v": 1, "hub": mine or "main",
                     "name": str(cfg.get("title") or "").strip() or mine or i18n.tr(lang, "web.hub.default_title"),
                     "version": web.release_now(), "lang": lang,
                     "files": f"http://127.0.0.1:{files_port(web.state_dir)}",
-                    # the app's floor and the last good build: the delivery server's releases.json as the last update
-                    # pass read it (core/desktop.release); none on a hub of git or of the open build
-                    "desktop_min": desk.get("desktop_min"), "desktop_ok": desk.get("desktop_ok"),
+                    # the oldest app this code works with (core/desktop.APP_MIN); of the app's releases the hub knows
+                    # nothing — the app asks GitHub itself
+                    "desktop_min": desktop.APP_MIN,
                     "proof": proof}, ensure_ascii=False, separators=(",", ":")))
 
             def not_local(self, key):

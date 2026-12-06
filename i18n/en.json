@@ -7451,8 +7451,6 @@
  "web.updates.core_running": "Core running",
  "web.updates.core_written": "A hub with a module that writes into the core's state: {name} (since {since}, records: {count}). The core does not answer for the state after it. What it edited: hub modules touched {name}; to clear this warning: hub modules forget {name}",
  "web.updates.core_written_off": "A hub with a module that wrote into the core's state: {name} (since {since}, records: {count}); it was on, now it is off. The core does not answer for the state after it. What it edited: hub modules touched {name}; to clear this warning: hub modules forget {name}",
- "web.updates.desktop_broken": "The Hub app {version} on this Mac has a fault that a newer release fixes",
- "web.updates.desktop_download": "Download the fixed app",
  "web.updates.download_app": "Download the app",
  "web.updates.edit_added": "added",
  "web.updates.edit_changed": "changed",

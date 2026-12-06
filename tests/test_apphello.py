@@ -118,22 +118,20 @@ class PageServer(Folder):
         self.assertTrue(got["name"])
         self.assertIsInstance(got["lang"], str)
         self.assertIn("version", got)
-        self.assertIsNone(got["desktop_min"])
-        self.assertIsNone(got["desktop_ok"])
         self.assertEqual(head["cache-control"], "no-store")
         self.assertEqual(self.hello(host=f"127.0.0.1:{self.port}")[0], 200)
 
-    def test_hello_hands_on_the_delivery_servers_floor_and_last_good_app(self):
-        # what the last update pass read of releases.json "desktop" (modules/update/layer.py _desktop)
+    def test_hello_names_the_codes_own_floor_of_the_app_and_nothing_of_its_releases(self):
+        # the app learns of its releases from GitHub (desktop/src/update.mjs); a record a build of the app's branch left
+        # behind (layers/desktop-release.json, the delivery server's floor) is not read
         os.makedirs(os.path.join(self.state, "layers"), exist_ok=True)
-        with open(os.path.join(self.state, desktop.RELEASE), "w") as f:
-            json.dump({"version": "1.3.0", "desktop_min": "1.1.0", "desktop_ok": "1.2.1", "other": "x"}, f)
+        with open(os.path.join(self.state, "layers", "desktop-release.json"), "w") as f:
+            json.dump({"version": "1.3.0", "desktop_min": "1.1.0", "desktop_ok": "1.2.1"}, f)
         got = json.loads(self.hello()[2])
-        self.assertEqual((got["desktop_min"], got["desktop_ok"]), ("1.1.0", "1.2.1"))
-        with open(os.path.join(self.state, desktop.RELEASE), "w") as f:
-            json.dump({"version": "1.3.0", "desktop_min": "soon"}, f)          # not a version: none
-        got = json.loads(self.hello()[2])
-        self.assertEqual((got["desktop_min"], got["desktop_ok"]), (None, None))
+        self.assertEqual({k: v for k, v in got.items() if k.startswith("desktop")}, {"desktop_min": None})
+        with mock.patch.object(desktop, "APP_MIN", "1.2.0"):   # a layer that needs something new of the app
+            self.assertEqual(json.loads(self.hello()[2])["desktop_min"], "1.2.0")
+        self.assertTrue(desktop.APP_MIN is None or desktop.VERSION.fullmatch(desktop.APP_MIN))
 
     def test_hello_takes_the_hubs_own_title_and_files_port(self):
         self.web.config = lambda: {"title": "Μάπες"}
@@ -159,7 +157,7 @@ class PageServer(Folder):
         code, _, body = self.hello()
         self.assertEqual(code, 200)
         self.assertEqual(set(json.loads(body)), {"v", "hub", "name", "version", "lang", "files", "desktop_min",
-                                                  "desktop_ok", "proof"})
+                                                  "proof"})
 
     def test_no_token_no_hello(self):
         os.remove(os.path.join(self.state, pagepass.LOCAL))
@@ -241,80 +239,29 @@ class FilesServer(Folder):
         self.assertNotIn("x-hub-proof", self.req("GET", "/api/roots")[1])   # no nonce: as before
 
 
-class AppRelease(Folder):
-    """What the hub knows of the app's releases (core/desktop.release, broken): the delivery server's "desktop" as the
-    update pass read it, and the installed app's own version (its Info.plist)."""
+class NoAppReleases(Folder):
+    """The delivery server is the line's only (06.12): the app's releases are GitHub's, the app asks there itself. A
+    hub keeps nothing of them — not from a releases.json that still names a "desktop" — and "About the hub" names none."""
 
     def setUp(self):
         super().setUp()
         self.state = tempfile.mkdtemp(prefix="apphello-state-")
         self.addCleanup(current.rmtree, self.state)
 
-    def app(self, version):
-        import plistlib
-        bundle = os.path.join(self.state, "Hub.app")
-        os.makedirs(os.path.join(bundle, "Contents"), exist_ok=True)
-        with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
-            plistlib.dump({"CFBundleShortVersionString": version}, f)
-        with open(os.path.join(self.state, desktop.LINK), "w") as f:
-            json.dump({"id": "com.icons8.hub.desktop", "path": bundle}, f)
-
-    def release(self, **doc):
-        os.makedirs(os.path.join(self.state, "layers"), exist_ok=True)
-        with open(os.path.join(self.state, desktop.RELEASE), "w") as f:
-            json.dump(doc, f)
-
-    def test_an_app_older_than_the_last_good_one_is_broken(self):
-        self.assertIsNone(desktop.broken(self.state))                      # nothing known
-        self.app("1.2.0")
-        self.assertEqual(desktop.installed_version(self.state), "1.2.0")
-        self.assertIsNone(desktop.broken(self.state))                      # no release named
-        self.release(version="1.2.1", desktop_ok="1.2.1")
-        self.assertEqual(desktop.broken(self.state), {"version": "1.2.0", "ok": "1.2.1"})
-        self.app("1.2.1")
-        self.assertIsNone(desktop.broken(self.state))
-        self.app("1.10.0")                                                 # numbers, not text
-        self.release(version="1.10.0", desktop_ok="1.9.0")
-        self.assertIsNone(desktop.broken(self.state))
-
-    def test_about_names_a_broken_app_and_the_link_to_the_fixed_one(self):
-        web = Web(self.state)
-        self.assertIsNone(web.desktop_broken())
-        self.app("1.2.0")
-        self.release(version="1.2.1", desktop_ok="1.2.1")
-        self.assertEqual(web.desktop_broken(), {"version": "1.2.0", "ok": "1.2.1", "download": None})   # no server known
-        with open(os.path.join(self.state, "layers", "deliver.json"), "w") as f:
-            json.dump({"url": "https://deliver.example.test", "key": "a-build-key-0123456789"}, f)
-        with mock.patch("platform.machine", return_value="arm64"):
-            got = web.desktop_broken()
-        self.assertEqual(got["download"], "https://deliver.example.test/i/a-build-key-0123456789/Hub-mac-arm64.dmg")
-        with open(os.path.join(self.state, "layers", "deliver.json"), "w") as f:
-            json.dump({"url": "https://example.github.io/hub"}, f)       # the open build: its pages
-        self.assertEqual(web.desktop_broken()["download"], "https://example.github.io/hub/")
-
-    def test_the_update_pass_keeps_the_apps_part_of_releases_json(self):
+    def test_the_update_pass_keeps_nothing_of_the_apps_releases(self):
         from modules.update import layer
         up = layer.LayerUpdater.__new__(layer.LayerUpdater)
         up.state_dir = self.state
-        os.makedirs(os.path.join(self.state, "layers"), exist_ok=True)
-        up._desktop({"channels": {}, "desktop": {"version": "1.3.0", "desktop_min": "1.0.0", "desktop_ok": "1.2.0",
-                                                 "builds": {"mac-arm64": {}}, "notes": {"en": "x"}}})
-        self.assertEqual(desktop.release(self.state), {"version": "1.3.0", "desktop_min": "1.0.0", "desktop_ok": "1.2.0"})
-        # numbers only, as the app compares them: a suffix the app would never take is not kept
-        up._desktop({"desktop": {"version": "1.3.1", "desktop_min": "2.0.0-rc.1", "desktop_ok": "1.2.3-beta"}})
-        self.assertEqual(desktop.release(self.state), {"version": "1.3.1"})
-        up._desktop({"channels": {}})                                       # the server names no app any more
-        self.assertEqual(desktop.release(self.state), {})
-        self.assertFalse(os.path.exists(os.path.join(self.state, desktop.RELEASE)))
-        # the record is only shown (the hello, "About the hub"): a disk that cannot take it never stops the hub's update
-        # — and the old record does not pass for the server's current one (a raised desktop_ok would go unseen)
-        up._desktop({"desktop": {"version": "1.3.1", "desktop_ok": "1.1.0"}})
-        with mock.patch("core.catalog.write_private", side_effect=OSError(28, "No space left on device")):
-            up._desktop({"desktop": {"version": "1.4.0", "desktop_ok": "1.3.1"}})
-        self.assertEqual(desktop.release(self.state), {})
-        up._desktop({"desktop": {"version": "1.3.1"}})
-        with mock.patch("modules.update.layer.os.unlink", side_effect=PermissionError(13, "read-only")):
-            up._desktop({})
+        os.makedirs(os.path.join(self.state, "layers"))
+        doc = {"channels": {}, "desktop": {"version": "1.3.0", "desktop_min": "1.0.0", "desktop_ok": "1.2.0"}}
+        up.small = lambda url, private=None: (200, json.dumps(doc).encode())
+        self.assertEqual(up._releases({"url": "https://deliver.example.test", "key": "a-build-key-0123456789"}), doc)
+        self.assertEqual(os.listdir(os.path.join(self.state, "layers")), [])
+
+    def test_the_core_has_no_word_on_the_apps_versions(self):
+        for name in ("release", "installed_version", "broken", "RELEASE"):
+            self.assertFalse(hasattr(desktop, name), name)
+        self.assertFalse(hasattr(Web, "desktop_broken"))
 
 
 class OpenTheApp(unittest.TestCase):

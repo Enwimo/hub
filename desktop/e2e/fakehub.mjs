@@ -111,7 +111,7 @@ export class FakeHub {
       if (!/^[0-9a-f]{64}$/.test(hn)) return this.end(res, 400, "application/json", "{}");
       return this.end(res, 200, "application/json", JSON.stringify({
         v: 1, hub: "maps", name: "Maps", version: "1.12.0", lang: "en", files: this.filesUrl,
-        desktop_min: null, desktop_ok: null, proof: this.proof(hn, "web"),
+        desktop_min: null, proof: this.proof(hn, "web"),
       }));
     }
     if (url.pathname === "/file.txt") {
