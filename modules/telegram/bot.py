@@ -84,6 +84,7 @@ COMMANDS = {"/status": None,   # the descriptions are in the catalog (CATALOG_DE
             "/stop": None,
             "/spec": None,   # specs on|off for a session (core/specmode.py): a person's command, as in the page's input field
             "/page": None,   # the address of the page on the computer
+            "/devices": None,   # the phones paired through hub-connect (modules/connect/telegram.py)
             "/link": None}   # link this hub with another one (modules/telegram/hubs.py)
 
 
@@ -365,7 +366,7 @@ VOICE_WHY = {"format": "web.srv.voice_why_format", "ffmpeg_start": "web.srv.voic
              "cloud_failed": "web.srv.voice_why_cloud_failed"}
 CATALOG_DESC = {"/status": "telegram.cmd_status", "/away": "telegram.cmd_away", "/back": "telegram.cmd_back",
                 "/stop": "telegram.cmd_stop", "/spec": "telegram.cmd_spec", "/page": "telegram.cmd_page",
-                "/link": "telegram.cmd_link_hub"}   # command descriptions that come from the catalog
+                "/link": "telegram.cmd_link_hub", "/devices": "telegram.cmd_devices"}   # command descriptions from the catalog
 MEMBER_COMMANDS = ("/status", "/page")   # what a member of the group (not an admin) may ask the bot: it only reads
 KEEP_VOICED = 200   # keys "a voice message for this reply has already gone": there is no resend further back than a few replies
 KEEP_NOTICES = 40   # `hub notify --id` notices that still know their message (a repeat edits it, the removal appends the result)
@@ -1187,7 +1188,7 @@ class Bot:
             offer = secrets.token_hex(4)
             self.st["here_offers"][offer] = {"session": name, "thread": thread, "ts": self.clock()}
             rows = [[{"text": i18n.t(label), "callback_data": self.key({"do": "here", "offer": offer, "as": role})}]
-                    for label, role in (("telegram.group.here_make_agent", "agent"),
+                    for label, role in (("telegram.roles.set_role" if self.roles() else "telegram.group.here_make_agent", "agent"),
                                         ("telegram.group.here_make_direction", "direction"),
                                         ("telegram.group.here_cancel", None))]
             return say(i18n.t("telegram.group.here_offer", name=name, role=self.role_word(name)), buttons=rows)
@@ -1206,14 +1207,20 @@ class Bot:
             del topics[k]
         topics[key] = name
 
+    def roles(self):
+        """The session list by roles (hub.json sidebar.roles, off by default; the page's js/roles.js): an executor is a task
+        of its agent, "Make an agent" is "Set role", and nobody is asleep in the words — read on each use, as the page does."""
+        cfg = catalog.load_config(self.state_dir)
+        return isinstance(cfg.get("sidebar"), dict) and cfg["sidebar"].get("roles") is True
+
     def role_word(self, name):
         """Who the session is, in a word: the hub, an agent, a direction, an executor, a session (+ its icon)."""
         sess = self.reader.state["sessions"].get(name) or {}
         if sess.get("kind") == "hub":
             return i18n.t("telegram.hub")
         key = "telegram.group.role_direction" if sess.get("backlog") else "telegram.group.role_agent" \
-            if sess.get("role") == "agent" else "telegram.group.role_executor" if minihub.runner(sess) \
-            else "telegram.group.role_session"
+            if sess.get("role") == "agent" else ("telegram.roles.role_task" if self.roles() else "telegram.group.role_executor") \
+            if minihub.runner(sess) else "telegram.group.role_session"
         icon = sess.get("own_icon") or sess.get("icon")
         return i18n.t(key) + (f" {icon}" if icon else "")
 
@@ -1235,7 +1242,7 @@ class Bot:
             if n in bound:
                 link = self.topic_link(bound[n])
                 topic = i18n.t("telegram.group.here_topic")
-                line += f" · [{topic}]({link})" if link else f" · {topic}"
+                line += f", [{topic}]({link})" if link else f", {topic}"
             lines.append(line)
         if len(names) > HERE_LIST:
             lines.append(i18n.t("telegram.group.here_more", count=len(names) - HERE_LIST))
@@ -1616,8 +1623,14 @@ class Bot:
     def register_commands(self):
         """The command menu in Telegram (setMyCommands) — at startup; if it fails, the commands work anyway."""
         try:
+            from modules.connect import keys as connectkeys   # /devices only where the phone module has anything
+            phones = connectkeys.available(self.state_dir)
+        except Exception:  # noqa: BLE001 — an unreadable connect.json: as if none
+            phones = False
+        try:
             self.api.call("setMyCommands", commands=[
-                {"command": c[1:], "description": d or i18n.t(CATALOG_DESC[c])} for c, d in COMMANDS.items()])
+                {"command": c[1:], "description": d or i18n.t(CATALOG_DESC[c])} for c, d in COMMANDS.items()
+                if c != "/devices" or phones])
         except TgError as e:
             sys.stderr.write(f"telegram: the command menu was not saved: {e}\n")
 
@@ -1635,6 +1648,9 @@ class Bot:
             return self.hubs.link_cmd(m, arg)
         if cmd == "/page":
             return self.send(self.page_text(), reply_to=m["message_id"])
+        if cmd == "/devices":   # the phones paired through hub-connect, each with «Unpair»
+            from modules.connect import telegram as connecttg
+            return connecttg.devices(self, m)
         if cmd == "/back":
             if (st.get("owner") or {}).get("state") != "away":
                 return self.send(i18n.t("telegram.back_not_away"), reply_to=m["message_id"])
@@ -1668,7 +1684,8 @@ class Bot:
         tg = {"chat": m["chat"]["id"], "id": m["message_id"]}
         rows = [[{"text": n[:60], "callback_data": self.key({"do": "stop", "session": n, "tg": tg, "ts": self.clock()})}]
                 for n in names]
-        self.send(i18n.t("telegram.stop_pick"), reply_to=m["message_id"], buttons=rows)
+        self.send(i18n.t("telegram.roles.stop_pick" if self.roles() else "telegram.stop_pick"), reply_to=m["message_id"],
+                  buttons=rows)
 
     def spec_cmd(self, arg, m):
         """/spec — the sessions that raise executors, a button each to turn specs on or off; /spec <session> on|off — at
@@ -1702,6 +1719,26 @@ class Bot:
         if seq is None:   # not recorded in time (hubd busy or down): sent, not "on"
             return i18n.t("telegram.spec_queued", name=name)
         return i18n.t("telegram.spec_on" if on else "telegram.spec_off", name=name)
+
+    def engine_move(self, payload):
+        """"Move to <main engine>" under the notice of a session asleep on an engine turned off (core/reducer._engine_off,
+        spec d3155086 §3.2): the same session.model_set default as the page's model menu — the main engine's own model;
+        the core wakes it with what waits for it. The answer is what the core decided (a refusal in words)."""
+        import uuid
+        from core import engines, journal
+        name, path, req = payload["session"], self.journal, uuid.uuid4().hex[:12]
+        to = engines.label(payload.get("to"))
+        # an old button of a session that came up since (the engine on again, moved) moves nothing: its conversation stays
+        if not ((self.reader.state.get("sessions") or {}).get(name) or {}).get("engine_off"):
+            return i18n.t("telegram.engine_move_stale", name=name)[:190]
+        start = journal.mark(path)
+        self.put("session.model_set", name, {"model": "default", "req": req})
+        seq, why = journal.decided(path, req, self.spec_wait, 1 << 20, start=start)
+        if why:
+            return str(coretext.human(why))[:190]
+        if seq is None:   # not recorded in time (hubd busy or down): sent, not decided
+            return i18n.t("telegram.engine_move_queued", name=name, engine=to)[:190]
+        return i18n.t("telegram.engine_moved", name=name, engine=to)[:190]
 
     def spec_card(self, d):
         """An executor's spec waits for the owner (core/specmode.py): the file as a document and "Accept" / "Drop";
@@ -1748,6 +1785,8 @@ class Bot:
             text = " ".join(note["text"].split())[:200]
             return i18n.t("telegram.doing_waits", text=text) if note is now else text
         state = STATE_WORDS.get(views.shown(sess.get("state")))
+        if state == STATE_WORDS["asleep"] and self.roles():
+            state = STATE_WORDS["idle"]   # by roles nobody is asleep: any message answers it
         return i18n.t(state) if state else sess.get("state") or i18n.t("telegram.state_none")
 
     def status_text(self):
@@ -1758,6 +1797,8 @@ class Bot:
         # as on the page (core/views.shown): a parked one is free, an executor that has finished is asleep
         asleep = sum(views.shown(s["state"]) == "asleep" for s in live)
         idle = sum(views.shown(s["state"]) == "idle" for s in live)
+        if asleep and self.roles():   # by roles the resting ones are free, as on the page
+            idle, asleep = idle + asleep, 0
         lines = [i18n.t("telegram.status_head_asleep" if asleep else "telegram.status_head", busy=len(busy), idle=idle,
                         asleep=asleep)]
         for s in sorted(busy, key=lambda s: (s.get("kind") != "hub", s["name"])):
@@ -2092,6 +2133,8 @@ class Bot:
             note = self.group_press(payload, cq)
         elif payload["do"] == "spec_set":   # /spec: specs on or off for a session
             note = self.spec_set(payload["session"], payload["on"] is True)[:190]
+        elif payload["do"] == "engine_move":   # a session asleep on an engine turned off: to the main engine
+            note = self.engine_move(payload)
         elif payload["do"] == "tool":
             self.put("tools.approved" if payload["yes"] else "tools.denied", payload["session"], {"tool": payload["tool"]})
         elif payload["do"] == "update":   # the app's "Update" (app spec §4.3): the same flag as the page's button
@@ -2100,6 +2143,9 @@ class Bot:
             note = self.restart_press(payload)
         elif str(payload["do"]).startswith("bus_"):   # linking hubs (modules/telegram/hubs.py)
             note = self.hubs.press(payload, cq)
+        elif payload["do"] == "connect_revoke":   # «Unpair» a phone of hub-connect (modules/connect/telegram.py)
+            from modules.connect import telegram as connecttg
+            note = connecttg.press(self, payload)
         try:
             self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text=note)
         except TgError:
@@ -2157,7 +2203,14 @@ class Bot:
 
     def ready_buttons(self, ev, data):
         """"Restart" under the update's notice of an installed release that waits for the restart (modules/update/layer.py
-        _restart_or_ask), only from the update process itself."""
+        _restart_or_ask), only from the update process itself; "Move to <main engine>" under the core's notice of a
+        session asleep on an engine turned off (reducer._engine_off)."""
+        off = data.get("engine_off")
+        if ev.get("src") == "core" and isinstance(off, dict) and isinstance(off.get("session"), str):
+            from core import engines
+            return [[{"text": i18n.t("telegram.engine_move", engine=engines.label(off.get("to"))),
+                      "callback_data": self.key({"do": "engine_move", "session": off["session"][:80],
+                                                 "to": str(off.get("to") or "")[:20]})}]]
         ready = data.get("ready")
         if ev.get("src") != "update" or not isinstance(ready, dict) or not isinstance(ready.get("version"), str):
             return None
@@ -2592,6 +2645,10 @@ class Bot:
             return
         if kind == "owner.notify" and data.get("bus") and ev.get("src") == "core" and self.hubs.notice(data):
             return   # linking hubs: «Linked» with the pair code, the other owner's words with «Reply»
+        if kind == "owner.notify" and data.get("connect") and ev.get("src") in ("web", "files"):
+            from modules.connect import telegram as connecttg   # a phone paired through hub-connect: «Unpair» at once
+            if connecttg.notice(self, data):
+                return
         if kind == "owner.notify":  # `hub notify` (schedule, update, stats, watch): urgent — ⛔, the rest — 🔔
             return self.notice(ev, data)
         if kind == "owner.notify_resolved":   # the cause is gone: the notice's message gets the result
@@ -3387,7 +3444,7 @@ def summary_text(sm):
     def sec(title, rows):
         # a question with the core's words ("allow X?") keeps their marks (owner.came_back): in the bot's language
         return f"**{title}**\n" + ("\n".join(f"- {r.get('session')}: {coretext.human(coretext.got(r, 'text'))}"
-                                            + (f" · {r['card']}" if r.get("card") else "")
+                                            + (f", {r['card']}" if r.get("card") else "")
                                             for r in rows) if rows else i18n.t("telegram.summary_none"))
     # the hub's answers to cards for him (spec d2549241): first, and only when there are some (older summaries have none)
     hub = [sec(i18n.t("telegram.summary_hub"), sm["hub"])] if sm.get("hub") else []

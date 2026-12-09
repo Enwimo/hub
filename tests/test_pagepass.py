@@ -416,12 +416,16 @@ class PageServer(Folder):
         self.set()
         token = pagepass.local_header(self.state)
         self.assertTrue(token)
-        body = {"item": "a", "field": "nope", "session": "maps"}
+        body = {"item": "a", "field": "No pe", "session": "maps"}   # not even a field's name: the page's own 400
         self.assertEqual(self.req("POST", "/api/secrets/fill", None, body)[0], 401)
         self.assertEqual(self.req("POST", "/api/secrets/fill", token, body)[0], 400)   # let in: its own checks answer
         self.assertEqual(self.req("POST", "/api/send", token, {"session": "a", "text": "hi"})[0], 401)   # that path only
         h = {**token, "X-Forwarded-For": "203.0.113.7"}
         self.assertEqual(self.req("POST", "/api/secrets/fill", h, body)[0], 403)   # not this machine
+        # `hub-browser mcp` of a session masks a browser tool's answer through the same token
+        self.assertEqual(self.req("POST", "/api/secrets/mask", None, {"texts": ["abc"]})[0], 401)
+        got = self.req("POST", "/api/secrets/mask", token, {"texts": ["plain text"]})
+        self.assertEqual((got[0], json.loads(got[2])), (200, {"texts": ["plain text"]}))
 
     def test_the_cookie_does_not_go_to_a_module(self):
         from modules.web.modproxy import Proxy

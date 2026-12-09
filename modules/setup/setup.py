@@ -34,7 +34,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 HERE = os.path.dirname(os.path.abspath(__file__))
 JOB = os.path.join(HERE, "job.py")
 REQUIRED = ("claude", "login")
-APP_STEPS = ("claude", "claude_upgrade", "codex", "login", "chrome", "doctor", "voice")   # an app hub: no GitHub, no team's modules (§4a.3)
+APP_STEPS = ("claude", "claude_upgrade", "codex", "login", "chrome", "doctor", "voice", "ffmpeg")   # an app hub: no GitHub, no team's modules (§4a.3)
 CODEX_REQUIRED = ("codex", "codex_login")   # Codex (experimental): a hub entirely on Codex
 VERSION_TTL = 60
 LOGIN_TTL_OK = 300   # s: a sign-in that is there is asked about again this rarely (a program start each time)
@@ -343,6 +343,26 @@ class Setup:
             return {"id": "login", "state": "unknown", "job": j}
         return {"id": "login", "state": "failed" if (j or {}).get("state") == "failed" else "todo", "job": j}
 
+    def item_ffmpeg(self, cfg=None):
+        """ffmpeg a voice that is on needs and does not have (not on the checklist: modules/setup/auto.py starts its step
+        at an app hub's start — an environment of 3+ carries none): ok — voice is off, or has one; none — nothing pinned
+        for this machine; else todo / running / failed with the step's job."""
+        from core import cutout
+        from modules.setup import ffmpeg
+        from modules.voice import speech, transcribe
+        cfg = self.cfg() if cfg is None else cfg
+        # voice: recognition, or the reply's own voice (the built-in one turns its recording into ogg with ffmpeg)
+        wanted = transcribe.enabled(cfg, self.state_dir) or (speech.enabled(cfg) and cutout.present("speech"))
+        setting = (cfg.get("voice") or {}).get("ffmpeg") if isinstance(cfg.get("voice"), dict) else None
+        if not wanted or ffmpeg.find(setting, self.state_dir):   # this hub's folder: not whatever HUB_STATE_DIR says
+            return {"id": "ffmpeg", "state": "ok"}
+        if not ffmpeg.pinned():
+            return {"id": "ffmpeg", "state": "none"}
+        j = self.job("ffmpeg")
+        state = (j or {}).get("state")
+        return {"id": "ffmpeg", "state": "running" if state == "running" else "failed" if state == "failed" else "todo",
+                "job": j}
+
     def item_chrome(self, cfg):
         from modules.browser import browsers
         from modules.setup import chrome
@@ -408,9 +428,19 @@ class Setup:
                 "login": ghauth.login(self.state_dir) if signed else None, "gh": bool(ghauth.gh_program()),
                 "invite": f"https://github.com/{pin['repo']}/invitations", "job": j}
 
+    # the check's failing rows whose remedy is a section of the page — a sign-in, done in «Accounts»: the row gets its
+    # address (the page puts a button to it). Not the limits: no sign-in mends a reading that did not come
+    LEADS = {"cli.doctor.what_claude_login": "accounts", "cli.doctor.what_codex_login": "accounts"}
+
     def item_doctor(self):
+        from core import i18n
         j = self.job("doctor")
         rows = (j or {}).get("rows") or []
+        # the rows are words of the language the check ran in (job's lang): the row's name says which it is
+        lang = (j or {}).get("lang")
+        leads = {i18n.tr(lang, k): v for k, v in self.LEADS.items()} if lang else {}
+        rows = [[*r[:3], leads[r[1]]] if isinstance(r, list) and len(r) >= 3 and r[0] == "fail" and r[1] in leads else r
+                for r in rows]
         state = (j or {}).get("state")
         level = "running" if state == "running" else "todo" if not j else \
             "fail" if any(r[0] == "fail" for r in rows) or (state == "failed" and not rows) else \
@@ -418,14 +448,20 @@ class Setup:
         return {"id": "doctor", "state": level, "rows": rows, "ts": (j or {}).get("ts"),
                 "stale": not j or self.clock() - ((j or {}).get("ts") or 0) > DOCTOR_FRESH, "job": j}
 
+    def has_screen(self, local):
+        """Whether the machine of a local request has a screen (None for a request from elsewhere): systemd and loginctl
+        are asked once a minute, not every poll."""
+        return bool(self._cached("screen", 60, self.screen)) if local else None
+
     def status(self, local=False, full=True, working=False):
         """{ready, blocking, local, items, auto}: full=False — only what the band needs (claude and login); working —
         sessions of the hub answered lately (item_login). An app hub (app spec §4a) always gives the whole list — its
         band is the only view of the setup — with app: true, the layer's download (update) and the steps auto.py waits
         to repeat (waits); auto stays empty there: auto.py starts the steps, not the page."""
+        from core import engines
         cfg = self.cfg()
         full = full or self.app
-        codex = cfg.get("host") == "codex"   # Codex (experimental): claude is not needed — never probed, never installed
+        codex = not engines.allows(cfg, engines.CLAUDE)   # Codex (experimental): claude is not needed — never probed, never installed
         if codex:
             c = self.item_codex()
             items = [c, self.item_codex_login(c["state"] == "ok", working, full)]
@@ -447,7 +483,7 @@ class Setup:
         # local: the request came from this machine; screen: it has a screen. A server opened through an SSH tunnel
         # is local without a screen: the browser is on the person's computer, the sign-in goes by Anthropic's code
         # only a local request needs it, and a service asks systemd and loginctl for it: once a minute, not every poll
-        screen = bool(self._cached("screen", 60, self.screen)) if local else None
+        screen = self.has_screen(local)
         out = {"ready": not blocking, "blocking": blocking, "local": bool(local), "screen": screen, "items": items,
                "auto": auto}
         if self.app:

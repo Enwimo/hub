@@ -93,13 +93,7 @@ def modules(state_dir, cfg, snap, lang=None):
         t("web.modinfo.video_no_ffmpeg") if video.enabled(cfg) and not ff else "",
         t("web.modinfo.video_how"), toggle=True, enabled=video.enabled(cfg))
 
-    from modules.critic import critic
-    cs = critic.settings(cfg)
-    add("critic", t("web.modinfo.critic_title"), t("web.modinfo.critic_gives"),
-        ON if critic.enabled(cfg) else OFF,
-        t("web.modinfo.critic_detail", engine=cs["engine"], model=cs["model"] if cs["engine"] == "codex" else cs["claude_model"],
-          fallback=cs["claude_model"]) if critic.enabled(cfg) else "",
-        t("web.modinfo.critic_how_card"), toggle=True, enabled=critic.enabled(cfg))
+    # the critic is a block of «Settings → Accounts» (core/critic.py): no card here; its switch stays in TOGGLES
 
     v = cfg.get("voice") or {}
     from modules.voice import local, transcribe
@@ -136,7 +130,7 @@ def modules(state_dir, cfg, snap, lang=None):
     from modules.jira import links
     j = links.settings(cfg)
     add("jira", "Jira", t("web.modinfo.jira_gives"),
-        ON if j else OFF, f"{j['url']} · {', '.join(j['projects'])}" if j else "", t("web.modinfo.jira_how"))
+        ON if j else OFF, f"{j['url']}, {', '.join(j['projects'])}" if j else "", t("web.modinfo.jira_how"))
 
     from modules.testchrome import chrome
     tc = chrome.configured(cfg)

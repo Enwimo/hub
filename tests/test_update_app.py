@@ -722,6 +722,62 @@ class Watchdog(unittest.TestCase):
                             about=lambda port: None)
         return got, roll, restart
 
+    def run_on_clocks(self, answers, window=180, resume=True):
+        """The watchdog on a fake wall clock and a fake monotonic one (what a sleeping Mac does: the wall clock runs on, the
+        monotonic one stands still). answers — the page's answer per pass; a nudge of the wall clock per sleep() is
+        taken from wall_jump (a list: the first sleeps jump, then the clocks go together)."""
+        import types
+        from modules.update import trial
+        d = tempfile.mkdtemp(prefix="trial-")
+        self.addCleanup(platforms.current.rmtree, d)
+        os.makedirs(os.path.join(d, "update"))
+        trial.save(d, {"status": "waiting", "repo": d, "to": "a" * 40, "core_pid": 0, "port": 1, "window": window,
+                       "started": 0})
+        clock = {"wall": 1_000_000.0, "mono": 5000.0}
+        passes = []
+
+        def sleep(s):
+            passes.append(s)
+            if len(passes) > 400:
+                raise AssertionError("the watchdog never decided")
+            clock["wall"] += self.wall_jump.pop(0) if self.wall_jump else s
+            clock["mono"] += s
+
+        def about(port):
+            return answers(len(passes))
+
+        fake = types.ModuleType("time")   # the real module with the two clocks and sleep swapped: the rest still works
+        fake.__dict__.update({k: v for k, v in vars(time).items() if not k.startswith("__")})
+        fake.time, fake.monotonic, fake.sleep = (lambda: clock["wall"]), (lambda: clock["mono"]), sleep
+        # a fresh copy of the module loaded with the fake clocks: a clock bound as a default argument when the module
+        # is loaded (now=time.time) sees them too, so the test is red on such code (review: a patched module kept the
+        # real clock in its defaults and passed on the old code)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("trial_on_fake_clocks", trial.__file__)
+        fresh = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"time": fake}):
+            spec.loader.exec_module(fresh)
+        with mock.patch.object(fresh, "roll_tree", return_value="rolled-back") as roll, \
+                mock.patch.object(fresh, "restart_hub", return_value="taken"):
+            got = fresh.run(d, resume=resume, sleep=sleep, about=about)
+        return got, roll
+
+    def test_the_window_counts_the_time_the_machine_was_awake_not_the_wall_clock(self):
+        # a Mac that went to sleep right after the restart (over two hours of wall time, a few seconds awake): counted on
+        # the wall clock, the sleep used up the window and the release was given back as "did not come up in time"
+        # before the hub had any awake time to come up
+        up = {"code": {"running": "a" * 40}, "core_started": 1, "web_started": 1}
+        self.wall_jump = [8000]
+        got, roll = self.run_on_clocks(lambda n: up if n >= 3 else None)
+        self.assertEqual(got, "ok")
+        roll.assert_not_called()
+
+    def test_a_hub_that_does_not_answer_is_given_up_after_the_window_of_awake_time(self):
+        self.wall_jump = []
+        got, roll = self.run_on_clocks(lambda n: None, window=30)
+        self.assertEqual(got, "rolled-back")
+        roll.assert_called_once()
+
     def test_a_rollback_that_cannot_be_written_is_tried_again_on_the_next_pass(self):
         got, roll, restart = self.run_to_rollback([PermissionError(5, "Access is denied"), "rolled-back"])
         self.assertEqual((got, roll.call_count, restart.call_count), ("rolled-back", 2, 1))

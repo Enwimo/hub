@@ -9,6 +9,7 @@ import { el, icon } from "./dom.js";
 import { S, render, BRIEF, setBrief, setShortPaths, setFeedAtEnd, foldOn } from "./state.js";
 for (const e of ["hub-modules", "hub-plugins", "hub-about", "hub-secrets"]) window.addEventListener(e, () => { if (S.selected === ":settings") render(); });
 import { settingRow, agentRow, tickRow } from "./settingrow.js";
+import { group as spGroup, foldRow } from "./setrows.js";
 import { browsersDown } from "./browsers.js";
 import { modulesSection } from "./modules.js";
 import { pluginsSection, pluginsWarn } from "./plugins.js";
@@ -16,8 +17,12 @@ import { accountsSection } from "./accounts.js";
 import { secretsSection, refreshSecrets, secretsWarn } from "./secrets.js";
 import { appSetupSection, setupOn } from "./setup.js";
 import { codexSection } from "./codex.js";
+import { engineRows, enginesSection, refreshEngines } from "./engines.js";
+// Claude Code is on (a hub with Codex too has both sign-ins); a server without snap.engines — as a hub entirely on Codex
+const claudeOn = () => !!engineRows().find((e) => e.id === "claude")?.allowed;
 import { instancesSection, refreshInstances } from "./instances.js";
-import { themesSection } from "./themes.js";
+import { phoneSection, refreshPhone } from "./phone.js";
+import { themesSection, groupHint } from "./themes.js";
 import { hubsSection, refreshHubs } from "./hubs.js";
 import { settingsTabs, hasSettingsTab, hasView, pluginOptions, optionValue, setOption } from "./ext.js";
 import { t } from "./i18n.js";
@@ -33,10 +38,12 @@ const builtinTabs = () => [
   // before its restart) has none
   { id: "about", title: t("web.settings.tab.about"), make: () => (setupOn() ? withSetup(aboutSection()) : aboutSection()), warn: aboutWarn },
   { id: "general", title: t("web.settings.tab.main"), make: generalSection, keep: true, refresh: refreshGeneral },   // right after "About"
-  // session login is handled by a module that did not answer (snapshot accounts: null) — no tab
-  // a hub entirely on Codex (hub.json "host": "codex"): the Codex sign-in instead of Claude's accounts
-  ...(S.snap?.codex ? [{ id: "codex", title: "Codex", make: codexSection }]
-    : S.snap?.accounts === null ? [] : [{ id: "accounts", title: t("web.settings.tab.accounts"), make: accountsSection }]),
+  // «Accounts»: which engines run the sessions and the main one (spec d3155086 §3.2), each engine's sign-in and its pool of
+  // accounts under its row — always here, in every build (a build without the pools has the engines' rows alone)
+  ...(S.snap?.engines ? [{ id: "accounts", title: t("web.settings.tab.accounts"), make: enginesSection, keep: true, refresh: refreshEngines }]
+    // a page server without snap.engines (an older one, before its restart): its Claude accounts and Codex as they were
+    : [...(S.snap?.accounts === null || S.snap?.codex && !claudeOn() ? [] : [{ id: "accounts", title: t("web.settings.tab.accounts"), make: accountsSection }]),
+      ...(S.snap?.codex ? [{ id: "codex", title: "Codex", make: codexSection }] : [])]),
   // the hub's vault (spec d2345345): here unless the owner turned it off (secrets.enabled: false in hub.json)
   ...((S.snap.settings || []).find((r) => r.key === "secrets.enabled")?.value === false ? []
     : [{ id: "secrets", title: t("web.settings.tab.secrets"), make: secretsSection, keep: true, refresh: refreshSecrets, warn: secretsWarn }]),
@@ -60,7 +67,8 @@ const GROUPS = [["hub", "web.settings.group_hub"], ["connect", "web.settings.gro
 const placeOf = (tab) => PLACE[tab.id] || [GROUPS.some(([g]) => g === tab.group) ? tab.group : "extend", tab.icon || "plugin"];
 // a line under the section's title: what it is about (a plugin's own tab — its hint)
 const SUBTITLE = {
-  about: () => t("web.settings.sub_about"), general: () => t("web.settings.sub_general"), accounts: () => t("web.settings.sub_accounts"),
+  about: () => t("web.settings.sub_about"), general: () => t("web.settings.sub_general"),
+  accounts: () => t(S.snap?.engines ? "web.settings.sub_connect" : "web.settings.sub_accounts"),
   codex: () => t("web.settings.sub_codex"), secrets: () => t("web.settings.sub_secrets"), hubs: () => t("web.settings.sub_hubs"),
   modules: () => t("web.settings.sub_modules"), plugins: () => t("web.settings.sub_plugins"), theme: () => t("web.settings.sub_look"),
 };
@@ -69,8 +77,11 @@ const tabs = () => [...builtinTabs(), ...settingsTabs()];
 const withSetup = (about) => { about.prepend(appSetupSection()); return about; };
 
 // a plugin's hub.openSettings(tab) (1.28): the tab choice and memory live here, as with a click
+// the sections that met in another one: their address (a link, a plugin's hub.openSettings) opens that one
+const ALIAS = { engines: "accounts", codex: "accounts", critic: "accounts" };   // the critic's block is in «Accounts»
 addEventListener("hub-open-settings", (e) => {
-  const id = String(e.detail);
+  let id = String(e.detail);
+  if (ALIAS[id] && S.snap && !builtinTabs().some((x) => x.id === id)) id = ALIAS[id];   // no snapshot yet: refused below
   if (id === "x:usage" && hasView("usage")) {   // "Usage" left the tabs for a ☰ view next to "Flow": the old tab address leads there
     e.preventDefault();
     location.hash = "#/x/usage";
@@ -85,19 +96,27 @@ addEventListener("hub-open-settings", (e) => {
 // checkboxes of the core (what to show in "Brief") and of plugins (hub.addOptions, API 1.12) — plugins and modules can
 // add their own settings here; they live on the "Look" tab. The choice is per browser; sync() re-reads the values (a
 // checkbox that was never touched follows the "Reactions" module)
+// A group of switch rows (setrows.js): the group's short hint stands on the right of its heading, a longer one under it; the
+// secondary ticks (adv) are behind the "Advanced" line of the group, which stays open once opened
 function optionsGroup(id, title, hint, options, value, set) {
-  const sec = el("section", "settings-sec");
-  sec.append(el("h3", "day", title), ...(hint ? [el("p", "hint", hint)] : []));
-  const list = el("div", "feed-opts"), more = el("details", "set-more"), deep = el("div", "feed-opts");
-  keepOpen(more, "look:" + id);   // the group id, not its title: the title is translated
-  more.append(el("summary", null, t("web.settings.advanced")), deep);
+  const main = [], deepRows = [];
   const rows = options.map((o) => {
     const l = tickRow(o, value, set);
-    (o.adv ? deep : list).append(l);
+    (o.adv ? deepRows : main).push(l);
     return l;
   });
-  sec.append(list);
-  if (deep.children.length) sec.append(more);
+  const { action, line } = groupHint(hint);
+  const deep = el("div", "sp-rows");
+  deep.append(...deepRows);
+  const more = deepRows.length ? foldRow(t("web.settings.advanced"), deep, "look:" + id) : null;   // the group id, not its title: the title is translated
+  // a long list (a plugin with a dozen ticks): the first rows stay, the rest is one row away
+  let rest = null;
+  if (main.length > 8) {
+    const hidden = main.splice(5), box = el("div", "sp-rows");
+    box.append(...hidden);
+    rest = foldRow(t("web.settings.options_more", { n: hidden.length }), box, "look:" + id + ":rest");
+  }
+  const sec = spGroup(title, [line, ...main, rest, more], { action });
   sec.sync = () => { for (const l of rows) l.sync(); };
   return sec;
 }
@@ -107,7 +126,8 @@ function optionsGroup(id, title, hint, options, value, set) {
 const fields = new Map();   // key -> { set(value), node }
 
 // hint for a group — by the keys of its rows (the server returns the group title in the page language)
-const hintOf = (rows) => (rows.some((r) => r.key.startsWith("executors.")) ? t("web.settings.group_executors_hint") : null);
+const hintOf = (rows) => (rows.some((r) => r.engine === "codex") ? t("web.settings.group_executors_codex_hint")   // Codex's pairs: no endpoint
+  : rows.some((r) => r.key.startsWith("executors.")) ? t("web.settings.group_executors_hint") : null);
 let pluginBox = null, pluginSig = "", feedBox = null, themesBox = null, notifyBox = null;
 
 // "Notifications": a system notification on each new question that waits (notify.js) — on in the desktop app, a tick in a
@@ -134,9 +154,16 @@ let lookBox = null, lookSig = "";
 function buildLookRows() {
   lookSig = JSON.stringify(lookRows().map(({ value, ...row }) => row));
   lookFields.clear();
-  const list = el("div", "feed-opts");
-  for (const r of lookRows()) { const f = settingRow(r); lookFields.set(r.key, f); list.append(f.node); }
-  lookBox.replaceChildren(...(list.children.length ? [el("h3", "day", t("web.settings.card_links_title")), list] : []));
+  const nodes = [];
+  for (const r of lookRows()) {
+    // the card links' lifetime reads as a row of the group named after it: its own label, a short line, the unit after the field
+    const links = r.key === "question_links_days";
+    const f = settingRow(links ? { ...r, hint: t("web.settings.card_links_hint") } : r, links ? t("web.settings.card_links_label") : r.label);
+    lookFields.set(r.key, f);
+    if (links) f.node.querySelector("input")?.after(el("span", "sp-v", t("web.settings.card_links_unit")));
+    nodes.push(f.node);
+  }
+  lookBox.replaceChildren(...(nodes.length ? [spGroup(t("web.settings.card_links_title"), nodes)] : []));
 }
 const sigOf = () => JSON.stringify(generalRows().map(({ value, ...row }) => row));   // options, labels and limits change without a key change
 // a snapshot without place (core older than the page) — main fields by name, the rest under "Advanced"
@@ -146,9 +173,18 @@ function buildGeneral(wrap) {
   const rows = generalRows();
   rowsSig = sigOf();
   fields.clear();
-  const main = el("section", "settings-sec"), list = el("div", "feed-opts");
-  for (const r of rows.filter((r) => where(r) === "main")) { const f = settingRow(r); fields.set(r.key, f); list.append(f.node); }
-  main.append(list);
+  // the main rows in two groups, as in the design: the hub itself (its name, time zone, language) and the sessions (what they may
+  // do, how many run at once); a row of the server's own group stays with the hub's
+  const mainRows = rows.filter((r) => where(r) === "main");
+  const hubGroup = mainRows.find((r) => r.key === "title")?.group;
+  const parts = new Map([[hubGroup || t("web.settings.group_hub"), []], [t("web.settings.group_sessions"), []]]);
+  for (const r of mainRows) {
+    const f = settingRow(r);
+    fields.set(r.key, f);
+    parts.get(!hubGroup || r.group === hubGroup ? [...parts.keys()][0] : t("web.settings.group_sessions")).push(f.node);
+  }
+  const main = el("div", "settings-main");
+  main.append(...[...parts].filter(([, nodes]) => nodes.length).map(([title, nodes]) => spGroup(title, nodes)));
   // one "Advanced" per tab, with group subheadings inside
   const more = el("details", "set-more");
   keepOpen(more, "general:more");   // rebuilt when the rows change
@@ -161,10 +197,11 @@ function buildGeneral(wrap) {
     more.append(el("h4", "set-sub", g), ...(hint ? [el("p", "hint", hint)] : []), box, ...agentsBlock(mine));
   }
   instances ||= instancesSection();   // the hubs of this machine, each with its password: its own state (the forms, a running install)
-  wrap.replaceChildren(main, instances, ...(rest.length ? [more] : []),
+  phone ||= phoneSection();   // the phone through hub-connect: its own state (the QR shown, a pairing under way)
+  wrap.replaceChildren(main, instances, phone, ...(rest.length ? [more] : []),
     el("p", "hint", t("web.settings.where_else")));
 }
-let instances = null;
+let instances = null, phone = null;
 
 // The "Own pair per agent" block of the executors group: a line per agent (the server sends two rows each, model and effort)
 function agentsBlock(rows) {
@@ -191,6 +228,7 @@ function refreshGeneral(wrap) {
   if (sigOf() !== rowsSig && !wrap.contains(document.activeElement)) buildGeneral(wrap);
   for (const r of S.snap.settings || []) fields.get(r.key)?.set(r.value);
   refreshInstances();
+  refreshPhone();
 }
 
 // "Look": theme and text size (themes.js; a theme's own settings under its row), the "Brief" feed, plugin checkboxes
@@ -198,19 +236,17 @@ function refreshGeneral(wrap) {
 function lookSection() {
   const wrap = el("div", "settings-groups");
   themesBox = themesSection();
-  wrap.append(themesBox, optionsGroup("brief", t("web.settings.brief_title"), t("web.settings.brief_hint"),
+  feedBox = optionsGroup("brief", t("web.settings.look_brief"), t("web.settings.look_brief_note"),
     [...BRIEF, { key: "shortPaths", adv: true, label: t("web.brief.short_paths"),
       hint: t("web.brief.short_paths_hint") }, { key: "atEnd", adv: true, label: t("web.brief.at_end"), hint: t("web.brief.at_end_hint") }],
     (k) => (k === "shortPaths" ? S.shortPaths : k === "atEnd" ? S.feedAtEnd : k === "resolved" ? foldOn() : S.brief[k]),
-    (k, on) => { if (k === "shortPaths") setShortPaths(on); else if (k === "atEnd") setFeedAtEnd(on); else setBrief(k, on); render(); }));
-  feedBox = wrap.lastChild;
-  if (canNotify()) wrap.append(notifyBox = notifySection());
-  lookBox = el("section", "settings-sec");
+    (k, on) => { if (k === "shortPaths") setShortPaths(on); else if (k === "atEnd") setFeedAtEnd(on); else setBrief(k, on); render(); });
+  lookBox = el("div", "look-rows");
   buildLookRows();
-  wrap.append(lookBox);
   pluginBox = el("div", "settings-groups");
   pluginSig = "";
-  wrap.append(pluginBox);
+  notifyBox = canNotify() ? notifySection() : null;
+  wrap.append(...[themesBox, feedBox, notifyBox, pluginBox, lookBox].filter(Boolean));
   return wrap;
 }
 
@@ -237,6 +273,11 @@ function current(list) {
   if (location.hash === "#/browsers") localStorage.setItem(TAB, "modules");   // old address — browsers are now under "Modules"
   if (["jev", "browsers"].includes(localStorage.getItem(TAB))) localStorage.setItem(TAB, "modules");
   if (localStorage.getItem(TAB) === "updates") localStorage.setItem(TAB, "about");
+  const was = ALIAS[localStorage.getItem(TAB)];   // «Engines» and «Codex» met in «Accounts»: their old addresses lead there
+  if (was && !list.some((x) => x.id === localStorage.getItem(TAB))) {
+    if (/^#\/settings\/(engines|codex)$/.test(location.hash)) history.replaceState(null, "", `#/settings/${was}`);
+    localStorage.setItem(TAB, was);
+  }
   return list.find((x) => x.id === localStorage.getItem(TAB)) || list[0];
 }
 
@@ -347,7 +388,7 @@ function words(tab) {
   const of = (r) => [r.label, r.hint, r.group].filter(Boolean);
   const extra = {
     general: () => generalRows().flatMap(of),
-    theme: () => [...lookRows().flatMap(of), t("web.settings.brief_title"), ...BRIEF.map((b) => b.label)],
+    theme: () => [...lookRows().flatMap(of), t("web.settings.look_brief"), ...BRIEF.map((b) => b.label)],
     modules: () => [...(snap.modules || []).flatMap((m) => [m.name, m.title]), ...rows.filter((r) => r.place?.startsWith("module:")).flatMap(of)],
     plugins: () => (snap.plugins || []).flatMap((p) => [p.name, p.description]),
     accounts: () => (snap.accounts?.list || []).flatMap((a) => [a.name, a.email]),

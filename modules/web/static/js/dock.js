@@ -1,16 +1,16 @@
 // The bottom of a session: question cards, the task list, the ❯ field with attachments, the status line (model, mode, turn).
 import { el, lookSig, placeNodes, SPIN } from "./dom.js";
 import { slotNodes } from "./ext.js";
-import { S, isRunner, render, sessionName } from "./state.js";
+import { S, isRunner, renderPane, sessionName } from "./state.js";
 import { answered, askCard, permCard, specCard, toolCard } from "./cards.js";
 import { dictationIn } from "./dictate.js";
 import { needsOwner } from "./sidebar.js";
 import { numberDlg, STOPPABLE } from "./dialogs.js";
-import { effortControl, effortLabel, modelControl, modelLabel } from "./modelpicker.js";
+import { effortLabel, modelControl, modelLabel } from "./modelpicker.js";
 import { fileLink, plainText } from "./markdown.js";
 import { limitsLine } from "./limits.js";
 import { refreshStrip } from "./strip.js";
-import { isFolded } from "./askfold.js";
+import { isFolded, shownAsk } from "./askfold.js";
 import { buildComposer } from "./composer.js";
 import { dropReply, keep, replyIn } from "./drafts.js";
 import { spaceHint } from "./voice.js";
@@ -18,6 +18,7 @@ import { moreMenu } from "./menu.js";
 import { banner, post } from "./api.js";
 import { carry, clear as clearPicks, list as pickedList, restore as restorePicks, tray as pickTray } from "./mention.js";
 import { locale, t } from "./i18n.js";
+import { rolesOn } from "./roles.js";
 
 // the dock is rebuilt only when its composition changes: another session, or the session closed/crashed; the input
 // field, the strip, the tasks and the status line update themselves on every snapshot (refreshTodosAndStatus)
@@ -108,12 +109,12 @@ function freeze(s, k, card) {
     S.drafts[s.name] = (S.drafts[s.name] ? S.drafts[s.name] + "\n" : "") + text;
     if (files.length) S.pending[s.name] = [...(S.pending[s.name] || []), ...files];   // the files attached to that answer go along
     unfreeze(k);
-    render();
+    renderPane();
     document.getElementById("msg")?.focus();   // this session's field (composerProps, id "msg")
   });
   const close = el("button", "btn small", t("web.cards.frozen_close"));
   close.type = "button";
-  close.addEventListener("click", () => { unfreeze(k); render(); });
+  close.addEventListener("click", () => { unfreeze(k); renderPane(); });
   bar.append(move, close);
   if (!card.querySelector(".frozen-note")) bar.prepend(el("span", "frozen-note"));   // a card without a header
   card.append(bar);   // at the bottom, where the answer buttons were (they are hidden)
@@ -126,13 +127,17 @@ function aimable(k) {
   const c = cardCache.get(k);   // not built yet (the field is drawn before the feed) — still a target
   return !answered.has(k) && !(c && (c.dataset.sending || c.dataset.frozen));
 }
+// "Hide" (askfold.js) takes the question cards out of the feed, but the one the strip's panel brought back with "To the
+// question" (shownAsk) stays: that card is on screen, so the aim at it holds
+const keptAsk = (s) => { const id = shownAsk(s); return id === null ? null : `${s.name}:req:${id}`; };
+const onScreen = (s, k) => !isFolded(s) || k === keptAsk(s);
 function aimOf(s) {
   const a = S.cardAim;
-  return a && a.view === s.name && !isFolded(s) && askKeys(s).some(([k]) => k === a.key) && aimable(a.key) ? a.key : null;
+  return a && a.view === s.name && onScreen(s, a.key) && askKeys(s).some(([k]) => k === a.key) && aimable(a.key) ? a.key : null;
 }
 // aimed in this feed, but the card went away without the owner's answer from here (answered in Telegram, withdrawn): the
 // words must not go as a plain message — with one other card open the core takes them for that card's answer
-const staleAim = (s) => !!S.cardAim && S.cardAim.view === s.name && !isFolded(s) && !aimOf(s);
+const staleAim = (s) => !!S.cardAim && S.cardAim.view === s.name && onScreen(s, S.cardAim.key) && !aimOf(s);
 // the open question cards of the session's page, in the order they stand: [cache key, request]
 function askKeys(s) {
   return (s.pending || []).filter((r) => r.tool === "AskUserQuestion").map((r) => [`${s.name}:req:${r.request_id}`, r])
@@ -152,8 +157,8 @@ function aim(s, k) {
   const was = aimOf(s), c = cardCache.get(k);
   S.cardAim = was === k ? null : { view: s.name, key: k };
   if (S.cardAim && S.replyTarget?.view === s.name) S.replyTarget = null;
-  if (S.cardAim && c && !c.__aimWatch) { c.__aimWatch = true; c.addEventListener("change", () => { if (S.cardAim?.key === k) render(); }); }
-  render();
+  if (S.cardAim && c && !c.__aimWatch) { c.__aimWatch = true; c.addEventListener("change", () => { if (S.cardAim?.key === k) renderPane(); }); }
+  renderPane();
   if (S.cardAim) document.querySelector("#msg")?.focus();
 }
 
@@ -201,8 +206,8 @@ export function ownerCards(s) {
   // the answer went out — the card is collapsed into a row with the answer (cards.js deliver) until the core's
   // snapshot; the core took the question off — the card goes away, the mark is no longer needed
   for (const k of [...answered]) if (k.startsWith(s.name + ":") && !want.some(([w]) => w === k)) answered.delete(k);
-  const hide = isFolded(s);
-  const cards = want.filter(([k]) => !(hide && asks.has(k)))
+  const hide = isFolded(s), kept = keptAsk(s);
+  const cards = want.filter(([k]) => !(hide && asks.has(k) && k !== kept))
     .map(([k, make]) => {
       // key — scroll anchor like a feed row (main.js rowAt): reading the middle of a tall card, the place is kept by the
       // card itself; without it rows changing above moved the card (the page jumped up, then down)
@@ -227,7 +232,7 @@ export function ownerCards(s) {
       const k = c.dataset.key.slice(5);
       b.setAttribute("aria-pressed", mine ? "true" : "false");
       c.__aim = () => aim(s, k);
-      c.__done = () => { if (S.cardAim?.key === k) { S.cardAim = null; render(); } };   // its own buttons answered it
+      c.__done = () => { if (S.cardAim?.key === k) { S.cardAim = null; renderPane(); } };   // its own buttons answered it
     }
   }
   return cards;
@@ -253,15 +258,15 @@ export function refreshTodosAndStatus(dockEl, s) {
   const live = !["closed", "failed"].includes(s.state);
   // left: the model and effort (buttons for a live session, text for a closed one), the folder (the name; the path on
   // hover) and the last turn's summary; right: the limits
-  const stat = el("span", "stat-main", live ? "" : [info.model, info.effort].filter(Boolean).join(" · "));
+  const stat = el("span", "stat-main", live ? "" : [info.model, info.effort].filter(Boolean).join(", "));
   // the last turn's summary is not in the line but in the tooltip (owner decision: hide it)
   const last = u && u.duration_ms ? t("web.dock.last_turn", { seconds: Math.round(u.duration_ms / 1000) }) + (u.turns ? t("web.dock.steps", { count: u.turns }) : "")
     + (u.tokens_in || u.tokens_out ? t("web.dock.tokens", { input: kTok(u.tokens_in), output: kTok(u.tokens_out) }) : "") : "";
   stat.title = [s.cwd, last].filter(Boolean).join("\n");
   const left = el("span", "stat-left");
-  // the model by its full name, a click opens the model menu; outside stat-left, like the workers chip: that one
-  // clips its edges and the upward menu would not fit; next to it is the reasoning level, built the same way
-  const mod = live ? modelControl(s) : null, eff = live ? effortControl(s) : null;
+  // the model by its full name and its level, a click opens the menu of both (d3193556); outside stat-left, like the
+  // workers chip: that one clips its edges and the upward menu would not fit
+  const mod = live ? modelControl(s) : null;
   left.append(stat);   // empty (no effort) — hidden by the style, the tooltip with the folder and the turn summary stays
   // the conversation is being compacted (the core's /compact or Claude Code's own at its threshold): nothing else shows
   // it, and a message or a wake-up looks like a hang for the minute it takes
@@ -276,7 +281,7 @@ export function refreshTodosAndStatus(dockEl, s) {
     a.replaceChildren(el("span", "dir-long", segs.length > 3 ? `${segs[0] === "~" ? "~/" : "/"}…/${segs.slice(-2).join("/")}` : home),
       el("span", "dir-short", segs[segs.length - 1] || home));   // narrow (phone) — only the folder name
     // when narrow, the model, effort and turn summary are not in the line — they are in the folder's tooltip
-    a.title = [t("web.dock.open_in_files", { path: s.cwd }), [(s.model || info.model) && modelLabel(s), (s.effort || info.effort) && effortLabel(s)].filter(Boolean).join(" · "), last].filter(Boolean).join("\n");
+    a.title = [t("web.dock.open_in_files", { path: s.cwd }), [(s.model || info.model) && modelLabel(s), (s.effort || info.effort) && effortLabel(s)].filter(Boolean).join(", "), last].filter(Boolean).join("\n");
     left.append(a);
   }
   const ctx = contextMeter(s);
@@ -286,7 +291,7 @@ export function refreshTodosAndStatus(dockEl, s) {
   const spec = s.specs_on ? el("span", "stat-spec", t("web.dock.specs_on")) : null;
   if (spec) spec.title = t("web.dock.specs_on_title");
   const lim = limitsLine();   // right: .status pushes the edges apart
-  placeBuilt(status, [...[par, spec, mod, eff].filter(Boolean), left, ...(lim ? [lim] : [])]);
+  placeBuilt(status, [...[par, spec, mod].filter(Boolean), left, ...(lim ? [lim] : [])]);
 }
 
 // tasks and the status line are built anew on every snapshot, mostly the same: the page is changed only when the built
@@ -409,8 +414,8 @@ function composerProps(s) {
     const on = q ? t("web.dock.quoted", { text: `${q.slice(0, 80)}${q.length > 80 ? "…" : ""}` }) : "";
     const other = target.session !== s.name ? t("web.dock.reply_other", { session: sessionName(target.session) }) : "";
     // a quote is a card in the field (the quote itself, up to two lines); without one — the line as before
-    reply = q ? { quote: q.length > 400 ? q.slice(0, 400) + "…" : q, title: other, cancel: () => { S.replyTarget = null; render(); } }
-      : { text: other || t("web.dock.reply_here", { quote: on }), cancel: () => { S.replyTarget = null; render(); } };
+    reply = q ? { quote: q.length > 400 ? q.slice(0, 400) + "…" : q, title: other, cancel: () => { S.replyTarget = null; renderPane(); } }
+      : { text: other || t("web.dock.reply_here", { quote: on }), cancel: () => { S.replyTarget = null; renderPane(); } };
   }
   // aimed at a question card: the bar over the field names the card and its marked option, "Cancel" takes the aim off
   const aimed = aimOf(s), stale = !aimed && staleAim(s);
@@ -418,7 +423,7 @@ function composerProps(s) {
   if (aimed) {
     const label = aimLabel(askKeys(s).find(([k]) => k === aimed)[1]), pick = picksOf(aimed);
     reply = { text: pick ? t("web.dock.aim_chip_pick", { label, pick }) : t("web.dock.aim_chip", { label }), cancel: () => aim(s, aimed) };
-  } else if (stale) reply = { text: t("web.dock.aim_gone"), cancel: () => { S.cardAim = null; render(); } };
+  } else if (stale) reply = { text: t("web.dock.aim_gone"), cancel: () => { S.cardAim = null; renderPane(); } };
   return {
     // aimed at a card: the words go as its answer (cards.js __comment — the card collapses and delivers by itself);
     // files have no place in an answer — their paths follow the words
@@ -433,7 +438,7 @@ function composerProps(s) {
         S.drafts[s.name] = text + (S.drafts[s.name] ? "\n" + S.drafts[s.name] : "");
         S.errors[s.name] = why;
         if (open && !S.cardAim && !replyIn(s.name)) S.cardAim = { view: s.name, key: k };
-        render();
+        renderPane();
       };
       // the card collapses and takes the aim off itself (__done, with a render); a refusal here leaves the aim on, with
       // the words back in the field
@@ -441,16 +446,21 @@ function composerProps(s) {
       return {};
     } : stale ? () => {
       S.cardAim = null;   // said once: the next Enter sends the words as a plain message
-      render();
+      renderPane();
       return { receipt: "refused", error: t("web.dock.aim_gone") };
     } : null,
     holdLinks: true,   // a hub bus link in the words of an answer reaches the session too
     key: s.name, id: "msg", hotkey: true, to: hub ? t("web.dock.hub") : s.name, commands: s.name,
     label: hub ? t("web.dock.label_hub") : t("web.dock.label_session", { name: sessionName(s.name) }),
     placeholder: (aimed || stale ? t("web.dock.aim_ph") : target ? t("web.dock.reply_ph", { session: sessionName(target.session) }) : hub ? t("web.dock.hub_ph")
-      : relay ? t("web.dock.relay_ph", { name: sessionName(s.relay) }) : t("web.dock.message_ph")) + spaceHint(),   // the session's name is in the header
-    hint: aimed || stale ? "" : relay ? t(STOPPABLE.includes(s.state) ? "web.dock.relay_stop" : "web.dock.relay", { name: sessionName(s.relay) })
+      : relay ? t(rolesOn() ? "web.roles.task_ph" : "web.dock.relay_ph", { name: sessionName(s.relay) }) : t("web.dock.message_ph")) + spaceHint(),   // the session's name is in the header
+    hint: aimed || stale ? "" : relay ? t(STOPPABLE.includes(s.state) ? (rolesOn() ? "web.roles.relay_stop" : "web.dock.relay_stop")
+      : rolesOn() ? "web.roles.relay" : "web.dock.relay", { name: sessionName(s.relay) })
+      // by roles (roles.js) the words "executor" and "asleep" are not on the screen: a handed-in or stopped task is continued
+      : dormant(s) && rolesOn() ? (s.stopped ? (s.stopped.by === "owner" ? t("web.roles.dock_stopped") : t("web.roles.dock_stopped_by", { name: sessionName(s.stopped.by) }))
+        : t("web.roles.dock_done"))
       : dormant(s) ? (s.stopped ? (s.stopped.by === "owner" ? STOPPED : t("web.dock.stopped_by", { name: sessionName(s.stopped.by) })) : DORMANT)
+      : s.state === "asleep" && rolesOn() ? t("web.roles.dock_asleep")
       : HINTS[s.state] || t("web.dock.hint_default"),
     reply,
     // what a message is addressed with right now. A voice message takes it when "send" is pressed and keeps it while
@@ -480,13 +490,13 @@ function composerProps(s) {
       if (usedTarget.has(body)) dropReply(s.name);
       if (riding.has(body)) clearPicks(s.name);
       if (pressed && answering.has(body) && S.cardAim?.key === answering.get(body)) S.cardAim = null;
-      render();
+      renderPane();
     },
     // a target or an aim the owner has set since stays: it is his newer choice
     failed: (body) => {
       if (usedTarget.has(body) && !replyIn(s.name) && !S.cardAim) S.replyTarget = usedTarget.get(body);
       if (answering.has(body) && !S.cardAim && !replyIn(s.name)) S.cardAim = { view: s.name, key: answering.get(body) };
-      render();
+      renderPane();
     },
     restore: (body) => { if (riding.has(body)) restorePicks(s.name, riding.get(body)); },
     tray: direction ? pickTray(s.name) : null,

@@ -1,13 +1,16 @@
 // Markdown of model replies: marked -> DOMPurify. Without the libraries — plain text.
 import { el, icon } from "./dom.js";
 import { S, renderLive } from "./state.js";
+import { filesOrigin } from "./origin.js";
 import { highlightMd } from "./code.js";
 import { t, bare } from "./i18n.js";
+import { onlyDoubleTilde } from "./mdtilde.js";
 
 /* global marked, DOMPurify, hljs */
 const ok = typeof marked !== "undefined" && typeof DOMPurify !== "undefined";
 if (ok) {
   marked.setOptions({ gfm: true, breaks: true });
+  marked.use(onlyDoubleTilde);   // "~6 000 … (~$2)" is not a strikethrough: only ~~text~~ is
   // [plan](file:///abs/plan.md): the sanitizer drops a file: href (an http page cannot follow it anyway), so its address
   // is kept aside here and linkHrefPaths treats it like an absolute path; where nothing does (Files, boards) the link
   // stays without an address, as before
@@ -51,7 +54,7 @@ const ABS_CODE = new RegExp(String.raw`^~?(?:\/${SPACED}){2,}$`);
 export function fileLink(path, cwd, line, session) {
   const a = document.createElement("a");
   const from = path.startsWith("/") || path.startsWith("~") ? "" : `&cwd=${encodeURIComponent(cwd)}`;
-  a.href = `${location.protocol}//${location.hostname}:${S.snap?.files_port || 8788}/open?path=${encodeURIComponent(path)}${from}`
+  a.href = `${filesOrigin()}/open?path=${encodeURIComponent(path)}${from}`
     + (line ? `&line=${line}` : "") + (session ? `&session=${encodeURIComponent(session)}` : "");  // `file:89` — to line 89
   a.target = "_blank";
   a.rel = "noopener";
@@ -71,7 +74,7 @@ function filesHref(hash, line, session) {
   // "155-166" (a range in the text) — open at its start, not the whole range, which Files does not understand
   const at = line ? String(line).split("-")[0] : "";
   const q = [at ? `line=${at}` : "", session ? `session=${encodeURIComponent(session)}` : ""].filter(Boolean);
-  return `${location.protocol}//${location.hostname}:${S.snap?.files_port || 8788}/${hash}${q.length ? "?" + q.join("&") : ""}`;
+  return `${filesOrigin()}/${hash}${q.length ? "?" + q.join("&") : ""}`;
 }
 function refLink(got, data) {
   if (!got.open && !got.web && !got.file) return null;
@@ -293,7 +296,7 @@ export function linkCards(root) {
       a.href = `#/s/${encodeURIComponent(c.session)}/${m[0]}`;
       a.dataset.card = m[0];
       a.textContent = cardLabel(m[0], c);
-      a.title = `${m[0]} · ${cardState(c)}`;
+      a.title = `${m[0]}, ${cardState(c)}`;
       parts.push(a);
       last = m.index + m[0].length;
     }

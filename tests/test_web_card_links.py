@@ -102,8 +102,8 @@ class CardLinks(PageInChrome):
         links = {c: (text, title, href) for c, text, title, href in got[3]["eval"]}
         self.assertEqual(set(links), {self.live, self.done}, got)   # gone and unknown: text
         # the number stays visible beside the title, as in Telegram: a phone has no tooltip
-        self.assertEqual(links[self.live], (f"{self.HEAD} ({self.live})", f"{self.live} · {self.tr('web.cardref.open')}", f"#/s/a/{self.live}"), got)
-        self.assertEqual(links[self.done], (f"Road ({self.done})", f"{self.done} · {self.tr('web.cardref.answered_as', answer='Northern')}",
+        self.assertEqual(links[self.live], (f"{self.HEAD} ({self.live})", f"{self.live}, {self.tr('web.cardref.open')}", f"#/s/a/{self.live}"), got)
+        self.assertEqual(links[self.done], (f"Road ({self.done})", f"{self.done}, {self.tr('web.cardref.answered_as', answer='Northern')}",
                                             f"#/s/a/{self.done}"), got)
         self.assertEqual(got[4]["eval"], [[self.live, False]], got)   # code stays code
         text = got[5]["eval"][0]
@@ -309,11 +309,11 @@ class CardLinksSetting(PageInChrome):
     def test_the_setting_has_its_own_heading_on_the_look_tab(self):
         """The days the hub keeps a card's link are not an option of the feed: they sit under their own heading, after the
         feed's group and outside its "Advanced"."""
-        title, label = (i18n.tr("en", k) for k in ("web.settings.card_links_title", "web.settings.question_links_days"))
-        found = r"""(() => { const h = [...document.querySelectorAll('.settings-sec > h3')].find((x) => x.textContent === %s);
-          const sec = h?.closest('.settings-sec');
+        title, label = (i18n.tr("en", k) for k in ("web.settings.card_links_title", "web.settings.card_links_label"))
+        found = r"""(() => { const h = [...document.querySelectorAll('.sp-group > .sp-gh > h3')].find((x) => x.textContent === %s);
+          const sec = h?.closest('.sp-group');
           return !sec ? null : {row: sec.textContent.includes(%s), advanced: !!h.closest('details'), input: !!sec.querySelector('input'),
-            after: !!document.querySelector('.settings-sec details.set-more') && !!(sec.compareDocumentPosition(document.querySelector('.settings-sec details.set-more')) & Node.DOCUMENT_POSITION_PRECEDING)}; })()""" % (json.dumps(title), json.dumps(label))
+            after: !!document.querySelector('main details.sp-fold') && !!(sec.compareDocumentPosition(document.querySelector('main details.sp-fold')) & Node.DOCUMENT_POSITION_PRECEDING)}; })()""" % (json.dumps(title), json.dumps(label))
         got = self.page({"local": {"hub.settingsTab": "theme"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
                         {"until": f"!!({found})", "ms": 8000}, {"eval": found})
         self.assertEqual(got[-1]["eval"], {"row": True, "advanced": False, "input": True, "after": True}, got)

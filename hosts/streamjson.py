@@ -21,7 +21,7 @@ import time
 
 import platforms
 from core import backbone as _backbone
-from core import execprofile, forms, journal, lessons, profcap
+from core import execprofile, forms, journal, lessons, ownclaude, profcap
 from core import catalog, coretext, kit, perms, redact
 from core.catalog import MCP_TIMEOUT, user_env
 from core.coretext import T
@@ -677,6 +677,7 @@ def _close(proc):
 
 class StreamHost(Trees):
     screen_dialogs = False
+    critics = True   # runs a critic's reading-only session (core/critic.py; CodexHost inherits it, tmux has none)
     compact_for = {}   # session name -> its own compaction threshold (compact_idle.min_tokens_for), set by hubd (load_catalog)
 
     def __init__(self, state_dir, claude=("claude",), env=None, default_mode=DEFAULT_MODE):
@@ -699,6 +700,7 @@ class StreamHost(Trees):
         self._fresh = None  # whether claude knows --system-prompt-snapshot (fresh_prompt)
         self.prompt_changes = {}   # session -> what modules changed in the suffix of its launch (command -> spawn: note_prompt)
         self.profile_used = {}     # session -> which agent profile went to the executor (core/execprofile; hubd: in host.done)
+        self.claude_used = {}      # session -> the Claude Code version of the file the process was started from (hubd: in host.done)
         self.conversation_lost = set()   # sessions whose --resume found no conversation: started anew (hubd: in host.done)
         self.tool_flags = lambda **_: []  # hubd plugs in the catalog: the session's set -> --plugin-dir / --mcp-config
         self.refusal_cut = {}  # name -> the last raise after Opus's filter cut the conversation (True) or not: host.done
@@ -1052,6 +1054,7 @@ class StreamHost(Trees):
             named.append(("progress", PROGRESS))
         own = None   # the text of the agent's profile in the suffix; None means its whole CLAUDE.md
         self.profile_used.pop(name, None)   # from the previous launch, if it did not start
+        self.claude_used.pop(name, None)    # likewise
         if executor_of:   # a specialist's executor: not the specialist itself (owner decision 2026-10-05)
             from core.executors import EXECUTOR_NOTE, EXECUTOR_SHORT
             text = EXECUTOR_NOTE.format(agent=executor_of)
@@ -1090,7 +1093,7 @@ class StreamHost(Trees):
             named.append(("lost_conversation", LOST_NOTE.format(session_id=session_id)))
         if agents:
             named.append(("roster", ROSTER + "\n".join(f"- {n} — {a or NO_PROFILE}" for n, a in agents)))
-        from modules.critic import critic
+        from core import critic
         cfg = self.hub_config()
         rules = [str(r).strip() for r in cfg.get("rules") or [] if str(r).strip()]
         if rules:   # the owner's rules for all sessions (hub.json: rules): next to the agent list (2026-10-08)
@@ -1132,6 +1135,27 @@ class StreamHost(Trees):
                               self.spec_settings() if spec and spec.get("open") else self.settings,
                               "--permission-prompt-tool", "stdio",
                               "--permission-mode", mode or self.default_mode, *extra]
+
+    def critic_command(self, name, session_id, resume=False, dirs=(), model=None, effort=None):
+        """A critic's command line (core/critic.py, spec d3173829 §5): the core's profile alone as the prompt, reading only
+        (--tools and dontAsk, plus its guard in its settings), no settings of the user or the project (their hooks would
+        run code), no MCP; the folders of the draft and the evidence outside its own (--add-dir); its model and effort
+        always explicit."""
+        from core import catalog, critic
+        tools = ",".join(critic.TOOLS)
+        cmd = self.claude + ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                             "--include-hook-events", "--replay-user-messages",
+                             "--resume" if resume else "--session-id", session_id, "-n", name,
+                             "--settings", self.critic_settings(), "--setting-sources", "", "--strict-mcp-config",
+                             "--tools", tools, "--allowedTools", tools,
+                             "--permission-prompt-tool", "stdio", "--permission-mode", "dontAsk",
+                             "--append-system-prompt-file", self.write_prompt(name, critic.profile() + "\n")]
+        if self.fresh_prompt:
+            cmd += ["--system-prompt-snapshot", "off"]
+        cmd += catalog.model_flags({}, model) + catalog.effort_flags({}, effort or critic.EFFORT, model)
+        for d in dirs:   # last: --add-dir takes every argument after it up to the next flag
+            cmd += ["--add-dir", d]
+        return cmd
 
     def liaison_settings(self):
         """The liaison's settings: the core's hooks plus its guard (hooks/liaison_guard.py), written at its launch."""
@@ -1404,7 +1428,8 @@ class StreamHost(Trees):
     def spawn(self, name, session_id, resume=False, cwd=None, mode=None, tools=(), project="all", kind="work",
               profile=None, about=None, agents=(), effort=None, model=None, executor_of=None,
               account=None, lang=None, account_gen=None, minihub=False, uncommitted=None, bus=None, gateway=None,
-              ui_lang=None, liaison=False, spec=None, spec_boss=False, resume_at=None, back_model=None, **_):
+              ui_lang=None, liaison=False, spec=None, spec_boss=False, resume_at=None, back_model=None, critic=False,
+              critic_dirs=(), **_):
         if self.alive(name):
             return "already running"
         if name in self.procs:
@@ -1436,6 +1461,24 @@ class StreamHost(Trees):
                                     "resume": bool(resume)}, gateway=gateway)
         if self.ask_login is not None and self.ask_login() and not self.signed_in(env, cwd):
             raise NoLogin(f"Claude Code has no sign-in — {name} starts after the sign-in")
+        if critic:   # a critic (core/critic.py): its own short line — reading only; no tools, MCP or modules' flags
+            cmd = self.critic_command(name, session_id, resume=resume, dirs=critic_dirs, model=model, effort=effort)
+            cut, flags, deny = None, [], ()
+        else:
+            cmd, flags, deny = self.session_command(name, session_id, resume, mode, agent_file, agents, executor_of,
+                                                    cwd, lang, minihub, uncommitted, bus, liaison, spec, spec_boss, lost,
+                                                    tools, kind, project, effort, model)
+            # claude arguments from modules (launch.env) go last: a dangling module flag will not eat a core flag
+            # (--setting-sources), it will only fail the launch; the module's first word is a flag (it will not stick to
+            # the core's --mcp-config)
+            cmd += (["--resume-session-at", cut] if cut else []) + flags + extra
+        env.update(self.nested(name, flags, env, deny))
+        return self._launch(name, session_id, cmd, cwd, env, kind, project, account, account_gen, gateway, resume,
+                            back_model, cut)
+
+    def session_command(self, name, session_id, resume, mode, agent_file, agents, executor_of, cwd, lang, minihub,
+                        uncommitted, bus, liaison, spec, spec_boss, lost, tools, kind, project, effort, model):
+        """(command, tool flags, deny) of a working session: the core's suffix and the set of tools."""
         cmd = self.command(name, session_id, resume=resume, mode=mode, agent_file=agent_file,
                            agents=agents, executor_of=executor_of, cwd=cwd, lang=lang, minihub=minihub,
                            uncommitted=uncommitted, bus=bus, liaison=liaison, spec=spec, spec_boss=spec_boss,
@@ -1449,10 +1492,11 @@ class StreamHost(Trees):
             deny = DENY
         flags = self.tool_flags(name=name, tools=tools, kind=kind, cwd=cwd, project=project, effort=effort, model=model,
                                 **({"deny": deny} if deny else {}))
-        # claude arguments from modules (launch.env) go last: a dangling module flag will not eat a core flag
-        # (--setting-sources), it will only fail the launch; the module's first word is a flag (it will not stick to the core's --mcp-config)
-        cmd += (["--resume-session-at", cut] if cut else []) + flags + extra
-        env.update(self.nested(name, flags, env, deny))
+        return cmd, flags, deny
+
+    def _launch(self, name, session_id, cmd, cwd, env, kind, project, account, account_gen, gateway, resume, back_model,
+                cut):
+        """The claude process of a session with its command line and environment, its reader thread and records."""
         err = open(os.path.join(self.logs, f"{name}.stderr.log"), "a")
         # session files in projects get the user's umask, not the hub's closed one (core/perms.py)
         popen = subprocess.Popen(platforms.current.below_hub(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True,
@@ -1460,6 +1504,7 @@ class StreamHost(Trees):
                                  **platforms.current.background())   # below the hub parts (macOS: below_hub, Windows: background)
         err.close()
         platforms.current.oom_first(popen.pid, OOM_SESSION)
+        self.claude_used[name] = ownclaude.launched(cmd[0])   # a wake with no turn gives no init: the file is what is known
         self.procs[name] = StreamProcess(popen)
         self.procs[name].session_id = session_id
         self.procs[name].mcp_launched = self.launched_servers(cmd)   # the core's set, the project's, a module's

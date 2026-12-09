@@ -75,7 +75,7 @@ export default function register(hub, core = {}) {
     for (const b of bar.children) {
       const badge = b.querySelector(".c-n");
       if (badge) { if (!counts) b.replaceChildren(document.createTextNode(b.firstChild?.textContent || "")); continue; }
-      const m = /^(.*?)\s*·\s*(\d+)$/.exec(b.textContent || "");
+      const m = /^(.*?)\s+(\d+)$/.exec(b.textContent || "");
       if (!m) continue;
       if (!counts) { b.replaceChildren(document.createTextNode(m[1])); continue; }
       const n = document.createElement("span");
@@ -155,8 +155,8 @@ export default function register(hub, core = {}) {
     box.append(x);
   };
   // hide/show the list with an icon button (as in ChatGPT and Claude): next to search, and for a hidden list — in the page
-  // corner. The hiding itself is native: the core hides the list with the .grip.left divider strip (click or Enter), remembers the choice
-  // in localStorage hub.leftFolded and keeps a "›" strip by the hidden list; the button presses that strip
+  // corner. The hiding itself is native: the core hides the list with the .grip.left divider handle (click or Enter), remembers the choice
+  // in localStorage hub.leftFolded and keeps the handle on the edge of the hidden list; the button presses it
   const FOLD = { hide: T("web.clean.hide_list", "Hide the session list"), show: T("web.clean.show_list", "Show the session list") };
   const toggleList = (e) => {
     const g = document.querySelector(".grip.left");
@@ -273,6 +273,16 @@ export default function register(hub, core = {}) {
       putTile(av, dirTile(d, who));
       if (av.classList.contains("kit-img")) { setKit(av, url); continue; }
       putFace(av, url);
+    }
+    // "task of hub-dev" in the header: the glyph in the chip is the character of the session that raised this one, in colour, as the
+    // list shows it (a direction with no head of its own, or a name that is not a session's, keeps the core's glyph)
+    for (const c of document.querySelectorAll("main > .head .chip.task-of")) {
+      const g = c.querySelector(":scope > .chip-glyph");
+      if (!g) continue;
+      let name = "";
+      try { name = decodeURIComponent(c.hash.slice(4)); } catch { /* a broken link keeps the core's glyph */ }
+      const d = name ? directionOf(name, dirs) : null, s = sessionOf(name);
+      putFace(g, !s ? "" : d ? dirFace(d) : characterFor(name));
     }
     // "hub-dev replied to your message": the name in bold, the replier's face in the left column instead of ●. The name is the
     // first word only where it is a session's name (the order of the words is the language's)
@@ -487,7 +497,11 @@ export default function register(hub, core = {}) {
   // field placeholders — shorter, as in the mockup: "Find…", "A task or a question for the hub…" (the space-to-record hint is in the mic
   // tooltip); the previous ones are kept in data-clean-ph, to restore them without the theme
   const FIND = T("web.clean.find", "Find…");
-  const shortHint = (ph) => { const h = ph.split(" · ")[0].trim(); return h && !h.endsWith("…") ? h + "…" : h; };
+  const shortHint = (ph) => {   // the core adds " (hold Space to record)" to the placeholder; the theme keeps the phrase before it
+    const tail = ` (${T("web.voice.space_hint", "hold Space to record")})`;
+    const h = (ph.endsWith(tail) ? ph.slice(0, -tail.length) : ph).trim();
+    return h && !h.endsWith("…") ? h + "…" : h;
+  };
   const placeholders = () => {
     const f = document.getElementById("filter");
     // an open plugin view holds the field with its own placeholder (data-view, Plugin API 1.39): not shortened
@@ -504,22 +518,22 @@ export default function register(hub, core = {}) {
       delete i.dataset.cleanPh;
     }
   };
-  // "·" between parts of a line — as a separate mark (gray 28%, 6 apart), the words — 55%: in the "working" row the core writes
-  // " · 9 min 12 s" at the start of a part (and rewrites it every second), under the field — "73k tokens · " at the end
-  const sep = () => hub.el("span", "clean-sep", "·");
+  // the comma between parts of a line — as a separate mark (a thin line, gray 28%, 6 apart), the words — 55%: in the "working" row the
+  // core writes ", 9 min 12 s" at the start of a part (and rewrites it every second), under the field — "73k tokens, " at the end
+  const sep = () => hub.el("span", "clean-sep");
   const separators = () => {
     for (const part of document.querySelectorAll(".row.working > .b > span.muted")) {
       const t = part.textContent;
-      if (!t.startsWith(" · ")) continue;
+      if (!t.startsWith(", ")) continue;
       const tn = part.firstChild;   // the text node keeps its place (main.js tick): no tree change for the :has() rules
-      if (tn?.nodeType === 3 && !tn.nextSibling) tn.nodeValue = t.slice(3); else part.textContent = t.slice(3);
+      if (tn?.nodeType === 3 && !tn.nextSibling) tn.nodeValue = t.slice(2); else part.textContent = t.slice(2);
       if (!part.previousElementSibling?.classList.contains("clean-sep") || part.previousSibling !== part.previousElementSibling) part.before(sep());
     }
     for (const tok of document.querySelectorAll(".stat-ctx-tok:not([data-clean])")) {
       const t = tok.textContent;
-      if (!t.endsWith(" · ")) continue;
+      if (!t.endsWith(", ")) continue;
       tok.dataset.clean = "";
-      tok.replaceChildren(document.createTextNode(t.slice(0, -3)), sep());
+      tok.replaceChildren(document.createTextNode(t.slice(0, -2)), sep());
     }
   };
   // "Counts in the list" (Look): the executors badge "2 ›" — its room is held by an invisible double of the row, it needs only the number
@@ -539,7 +553,7 @@ export default function register(hub, core = {}) {
       b.append(bars);
     }
   };
-  // "Reply" and "Reaction" as icons: the words go to the tooltip; the " · " before it in "replied to your message" — a mark the theme hides.
+  // "Reply" and "Reaction" as icons: the words go to the tooltip; the ", " before it in "replied to your message" — a mark the theme hides.
   // An expanded conversation: what is left of the core's button is a chevron — labelled "Collapse". A group menu without a heading — a name
   // for screen readers
   const COLLAPSE = T("web.clean.collapse", "Collapse");
@@ -548,7 +562,7 @@ export default function register(hub, core = {}) {
       b.title = b.textContent.trim();
       let dot = b.previousSibling;
       if (dot?.nodeType === 1 && dot.matches(".copy-btn")) dot = dot.previousSibling;   // "Copy" stands between the dot and "Reply"
-      if (b.parentElement.matches(".reply-box > .meta") && dot?.nodeType === 3 && dot.nodeValue === " · ") dot.replaceWith(hub.el("span", "clean-dot", " · "));
+      if (b.parentElement.matches(".reply-box > .meta") && dot?.nodeType === 3 && dot.nodeValue === ", ") dot.replaceWith(hub.el("span", "clean-dot", ", "));
     }
     for (const h of document.querySelectorAll('.chat-head[aria-expanded="true"]:not([data-clean-label])')) {
       h.dataset.cleanLabel = "";
@@ -683,7 +697,7 @@ export default function register(hub, core = {}) {
   // every paused session of one account resumes at the same moment. The marks go with the next redraw after it
   const pauseMarks = () => {
     const ix = sessions(), firstRow = document.querySelector("#list .sgroup.bare .srow");
-    const paused = T("web.clean.paused", PAUSE.paused), tip = `${paused} · ${T("web.clean.pause_why", PAUSE.why)}`;
+    const paused = T("web.clean.paused", PAUSE.paused), tip = `${paused}: ${T("web.clean.pause_why", PAUSE.why)}`;
     for (const r of document.querySelectorAll("#list .srow:not(.nav, .queued)")) {
       const s = rowSession(r, ix, firstRow), m = pausedByLimit(s), had = "cleanPause" in r.dataset;
       put(r, "cleanPause", m && paused); put(r, "cleanPauseTip", m && tip); put(r, "cleanPausePlain", m && s.state === "idle" && s.label);
@@ -884,6 +898,18 @@ export default function register(hub, core = {}) {
     });
   });
   watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  // Two blocks the theme builds out of the core's rows are made in the same microtask as the core's redraw, not in the frame sweep above:
+  // the core redraws the strip and the board body on every snapshot, and for the one frame before the sweep the rows stood as
+  // the core made them (the strip rows wrapped, 116 px instead of 32; the board without its summary line, 44 px) — the field and
+  // the columns jumped there and back at every snapshot. A microtask runs before the frame is drawn
+  const early = new MutationObserver(() => {
+    if (!on()) return;
+    const strip = document.querySelector(".strip-host > .strip > .strip-row"), board = document.querySelector("main > .boards-body");
+    if (strip) queuePlate();
+    if (board) boardRecap();
+    if (strip || board) early.takeRecords();   // its own edits: the sweep still comes for the core's changes, as before
+  });
+  early.observe(document.body, { childList: true, subtree: true });
 
   // limits at the bottom of the sidebar (the sidebar.footer place): by default the text line "work  5 h 10%  week 1%" (limitsLine);
   // with "Usage bars" on — the window bars as in the native app (usageDraw, usage.js)
@@ -893,7 +919,7 @@ export default function register(hub, core = {}) {
   const SHORT = { five_hour: ["web.limits.short_five_hour", "5 h"], seven_day: ["web.limits.short_week", "week"],
     seven_day_opus: ["web.limits.short_week_opus", "Opus"], seven_day_sonnet: ["web.limits.short_week_sonnet", "Sonnet"] };
   const FULL = { five_hour: ["web.limits.name_five_hour", "5 hours"], seven_day: ["web.limits.name_week", "Week"],
-    seven_day_opus: ["web.limits.name_week_opus", "Week · Opus"], seven_day_sonnet: ["web.limits.name_week_sonnet", "Week · Sonnet"] };
+    seven_day_opus: ["web.limits.name_week_opus", "Week (Opus)"], seven_day_sonnet: ["web.limits.name_week_sonnet", "Week (Sonnet)"] };
   const limitsLine = (root, snap) => {
     const wins = on() ? Object.entries(snap?.limits?.windows || {}).filter(([name, w]) => name in SHORT && typeof w.used === "number") : [];
     if (!wins.length) { root.replaceChildren(); return; }
@@ -909,18 +935,8 @@ export default function register(hub, core = {}) {
     const tone = (u) => eco ? "eco" : stopped || u >= 95 ? "high" : u >= 80 ? "warn" : "ok";
     // Codex counts down, as its /status: the line says "47%", the tooltip "47% left" (the colour still follows the share used)
     const down = countsDown(snap?.limits), left = T("web.limits.left", USAGE_WORDS.left);
-    for (const [name, w] of wins) {
-      const used = w.resets && w.resets < now ? 0 : Math.round(w.used * 100);
-      const seg = hub.el("span", "limseg");
-      seg.dataset.tone = tone(used);
-      const reset = w.resets && w.resets > now ? clock(w.resets, hub.locale, { day: "numeric", month: "short" }) : "";
-      seg.dataset.full = `${T(...FULL[name])} ${pctText(used, down, left)}`;
-      seg.title = seg.dataset.full + (reset ? ` · ${reset}` : "");   // short names in the line; the full name and reset — in the tooltip
-      const [k, fb] = SHORT[name];
-      seg.append(hub.el("span", "limname", T(k, fb)), hub.el("span", "limpct", pctNum(used, down)));
-      line.append(seg);
-    }
-    line.title = [...line.querySelectorAll(".limseg[data-full]")].map((x) => x.dataset.full).join(" · ");
+    for (const [name, w] of wins) line.append(winSeg(name, w, now, down, left, tone));
+    line.title = [...line.querySelectorAll(".limseg[data-full]")].map((x) => x.dataset.full).join(", ");
     if (acc) {   // accounts are on: a click shows the limits of all accounts
       line.classList.add("limlink");
       line.tabIndex = 0;
@@ -930,6 +946,52 @@ export default function register(hub, core = {}) {
       line.addEventListener("keydown", (e) => { if (e.key === "Enter") open(); });
     }
     root.replaceChildren(line);
+  };
+  // one window of the line: the short name and the percent, the full name and the reset in the tooltip
+  const winSeg = (name, w, now, down, left, tone) => {
+    const used = w.resets && w.resets < now ? 0 : Math.round(w.used * 100);
+    const seg = hub.el("span", "limseg");
+    seg.dataset.tone = tone(used);
+    const reset = w.resets && w.resets > now ? clock(w.resets, hub.locale, { day: "numeric", month: "short" }) : "";
+    seg.dataset.full = `${T(...FULL[name])} ${pctText(used, down, left)}`;
+    seg.title = seg.dataset.full + (reset ? `, ${reset}` : "");   // short names in the line; the full name and reset — in the tooltip
+    const [k, fb] = SHORT[name];
+    seg.append(hub.el("span", "limname", T(k, fb)), hub.el("span", "limpct", pctNum(used, down)));
+    return seg;
+  };
+  // a hub with two engines (spec d3155086 §7; snap.engines): a text line per engine, its name first and the share used on
+  // both ("Claude 5 h 40% week 12%", "Codex 5 h 63%"), in place of the one line or the usage bars; one engine — as before
+  const engineRows = (snap) => (Array.isArray(snap?.engines) ? snap.engines : []);
+  // the engines that get a line: the ones turned on (js/engines.js limitEngines is the same rule); fewer than two — the one line as before
+  const lineEngines = (snap) => engineRows(snap).filter((e) => e.allowed);
+  const hasEngineLines = (snap) => lineEngines(snap).length > 1;   // not the page's "two engines" (js/engines.js twoEngines: the badges, the model menu)
+  const engineLines = (root, snap) => {
+    const now = Date.now() / 1000, lines = [];
+    for (const e of lineEngines(snap)) {
+      const short = e.id === "codex" ? "Codex" : "Claude";   // the products' names, alike in every language
+      const stopped = e.limits?.status === "rejected", eco = snap?.budget?.mode === "economy" && snap.budget.engine === e.label;
+      const tone = (u) => eco ? "eco" : stopped || u >= 95 ? "high" : u >= 80 ? "warn" : "ok";
+      const line = hub.el("span", "clean-lim clean-lim-eng");
+      line.dataset.engine = e.id;
+      // a click goes where the one line's click went: «Settings → Accounts», each engine's sign-in and pool under its row
+      line.classList.add("limlink");
+      line.tabIndex = 0;
+      line.setAttribute("role", "link");
+      const open = () => hub.openSettings?.("accounts");
+      line.addEventListener("click", open);
+      line.addEventListener("keydown", (ev) => { if (ev.key === "Enter") open(); });
+      line.append(hub.el("span", "limseg limeng", short));
+      const wins = Object.entries(e.limits?.windows || {}).filter(([name, w]) => name in SHORT && typeof w.used === "number");
+      const order = Object.keys(SHORT);
+      wins.sort(([a], [b]) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
+      for (const [name, w] of wins) line.append(winSeg(name, w, now, false, "", tone));
+      if (!wins.length) line.append(hub.el("span", "limseg", "—"));
+      line.title = [e.label, ...[...line.querySelectorAll(".limseg[data-full]")].map((x) => x.dataset.full)].join(", ");
+      lines.push(line);
+    }
+    const box = hub.el("span", "clean-lim-engines");   // one under the other
+    box.append(...lines);
+    root.replaceChildren(box);
   };
 
   // The usage bars — as LimitsBlock in the native app; data — usage.js.
@@ -977,7 +1039,7 @@ export default function register(hub, core = {}) {
       const shown = usage.peek === w.id && (host.classList.contains("cu-bar") || (!m.stale && !w.lapsed));
       tip.hidden = !shown;
       if (!shown) continue;
-      tip.textContent = host.classList.contains("cu-row") ? ` · ${captionText(m, w)}` : captionText(m, w);
+      tip.textContent = host.classList.contains("cu-row") ? `, ${captionText(m, w)}` : captionText(m, w);
       if (!host.classList.contains("cu-bar")) continue;
       // placed after layout: over the filled part or over the mark, measured from the bar's start edge
       const r = host.querySelector(".cu-track").getBoundingClientRect(), base = tip.offsetParent?.getBoundingClientRect() || r;
@@ -1226,6 +1288,7 @@ export default function register(hub, core = {}) {
   hub.addSlot("sidebar.footer", {
     id: "clean-limits",
     render(root, snap) {
+      if (on() && hasEngineLines(snap)) { usage.ro?.disconnect(); usage.root = null; usage.box = null; usage.key = ""; engineLines(root, snap); return; }
       if (!usageBars()) { usage.ro?.disconnect(); usage.root = null; usage.box = null; usage.key = ""; limitsLine(root, snap); return; }
       if (snap !== usage.snap) { usage.snap = snap; usage.at = snap ? Date.now() : 0; }
       usage.root = root;

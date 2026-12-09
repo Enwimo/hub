@@ -87,7 +87,7 @@ function facts(m) {
     m.file_license ? t("web.voicehelp.two_licenses", { author: m.license, file: m.file_license }) : m.license,
   ];
   if (m.memory) parts.push(t("web.voicehelp.memory", { n: num(Math.round(m.memory / 1e8) / 10) }));
-  return parts.filter(Boolean).join(" · ");
+  return parts.filter(Boolean).join(", ");
 }
 
 function rows(sec) {
@@ -201,6 +201,10 @@ function builtIn(sec) {
     "btn small primary"));
   }
   if ((j.state === "failed" && !busy) || local?.error) box.append(el("p", "hint warn", local?.error || j.text || j.why || ""));
+  // voice is on and ffmpeg did not come back (the hub's start brings it — server voice_local): that step again
+  if (local?.on && j.step === "ffmpeg" && j.state === "failed") {
+    box.append(button(t("web.voicehelp.again"), () => act(sec, { ffmpeg: true }), "btn small primary"));
+  }
   if (Array.isArray(local?.models) && local.models.length) {
     box.append(rows(sec), el("p", "hint", t("web.voicehelp.numbers")));
   }

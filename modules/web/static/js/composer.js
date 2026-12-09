@@ -4,7 +4,7 @@
 // and focus and the caret are not lost. Attachments and voice ask to redraw the field by draft key via boxes.
 // Voice (actionButton, recStrip) uses ready-made nodes from voice.js: rebuilt only when the mode changes (modeSig).
 import { el, icon, kit, lookSig } from "./dom.js";
-import { S, render, sessionName } from "./state.js";
+import { S, renderPane, sessionName } from "./state.js";
 import { awaitDecision, newClientId, receiptOf, sendMessage } from "./api.js";
 import { hold as holdLock, isKept, keep, orphan, sending, unsent } from "./drafts.js";
 import { addFiles, chipNodes, droppedFiles, longPaste, pasteTile, pickFiles, withoutMark } from "./attachments.js";
@@ -86,7 +86,7 @@ async function recoverPass(later) {
     S.errors[v.key] = got.receipt === "unknown" ? t("web.composer.send_cut")
       : t("web.composer.send_failed", { error: sentence(String(got.error || t("web.api.rejected"))) });
     boxes.get(v.key)?.refresh();
-    render();
+    renderPane();
   }
 }
 setTimeout(recoverSends, 0);   // after the modules that import each other in a circle have loaded
@@ -200,16 +200,27 @@ export function buildComposer(props) {
   // measuring forces a layout of the whole page, and draw() runs on every snapshot: measure only when the text, the window
   // height or the field width (ResizeObserver below) changed; a theme's own layout (--composer-wrap) measures every time
   const textLayout = composerLayout(form, ta, attach, bar);
-  let sized = "";
+  // sized — what the height was last measured for; the field's height is set by `auto` and a read of the whole page's layout, so
+  // a text that only continues the measured one (typing at the end) is checked by one read of the field alone: it can
+  // stay as high or grow, never shrink. Anything else (a deletion, a paste over the text, a clear, a new window height) is measured whole
+  let sized = "", measuredText = null, measuredAt = 0, shown = 0;
   const grow = (force) => {
-    if (!ta.isConnected) { sized = ""; return; }
+    if (!ta.isConnected) { sized = ""; measuredText = null; return; }
     const measured = textLayout.measure(() => grow(true));
-    if (measured !== null) { sized = ""; ta.style.height = measured + "px"; return; }
+    if (measured !== null) { sized = ""; measuredText = null; ta.style.height = measured + "px"; return; }
     const sig = ta.value + "\0" + innerHeight;
     if (force !== true && sig === sized) return;
     sized = sig;
+    if (force !== true && measuredText !== null && measuredAt === innerHeight && ta.value.startsWith(measuredText)) {
+      measuredText = ta.value;
+      const need = Math.min(ta.scrollHeight, innerHeight * 0.4);
+      if (need > shown) { shown = need; ta.style.height = need + "px"; }
+      return;
+    }
     ta.style.height = "auto";
-    ta.style.height = Math.min(ta.scrollHeight, innerHeight * 0.4) + "px";
+    shown = Math.min(ta.scrollHeight, innerHeight * 0.4);
+    ta.style.height = shown + "px";
+    measuredText = ta.value; measuredAt = innerHeight;
   };
 
   // the message at the right of the hint ("Sent …"), the highlight and the text for screen readers: all clear themselves
@@ -514,7 +525,7 @@ export function buildComposer(props) {
     grow();
     // the field may have been rebuilt (another session and back; a voice message that waited for its files) — the visible
     // one takes the draft and error from S
-    if (late || !ta.isConnected) render();
+    if (late || !ta.isConnected) renderPane();
   }
 
   // Receipt after queued: ask less and less often until the core decides. Refusal — the text goes back into the field

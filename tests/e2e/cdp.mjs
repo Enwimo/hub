@@ -14,6 +14,9 @@
 //   value, no error: the test checks it); use instead of sleep when waiting for the page to act by itself
 //   {"shot": "<file.png>", "width": 1300, "height": 900, "full": true, "theme": "dark"} — screenshot; "clip": [x, y, w, h],
 //   "scale": 2 — only that rectangle (page coordinates), enlarged
+//   {"size": [w, h], "fold": {"orientation": "vertical"|"horizontal", "offset": px, "maskLength": px}} — the window size of a
+//   foldable (and its hinge: Chrome then reports two viewport segments), "scheme": "dark" — the system theme too; a "shot"
+//   without "width" keeps this window
 //   {"wheel": -120, "times": 1, "every": 30} — a real mouse wheel over the feed (negative — up); "over": "held" — where
 //   the mouse is currently held (after a drag with keep); "on": "<css>" — over this element (the session list, say)
 //   {"key": "ArrowDown"} — a real key press into the focused element (Tab, Enter, Escape, " ", arrows, letters);
@@ -30,6 +33,8 @@
 //   {"tap": "<css>"} — the same with a finger tap (touch stays on, as after "press")
 //   {"rclick": "<css>"} — right click   {"press": "<css>", "ms": 650} — long finger press (touch)
 //   {"touch": true} — the page as on a touch screen (pointer: coarse, hover: none); false — the mouse again
+//   {"swipe": [x0, y0, x1, y1]} — a finger drag from one point to another (touch stays on); the same point twice — a tap there
+//   {"safe": {"top": 47, "bottom": 34}} — the safe area of a phone with a notch (env(safe-area-inset-*)); {"safe": null} — none
 //   {"cpu": 6} — the page's CPU 6 times slower (as under machine load); 1 — normal, at the end of the steps — by itself
 // Prints a JSON list of results; a step error — exit code 1. A CDP call with no answer within CALL_MS (40 s times
 // HUB_TEST_SLOW above 1; env HUB_TEST_CDP_CALL_MS — another limit) is an error "timed out waiting for <method>" — exit
@@ -99,7 +104,7 @@ const text = async () => (await js("document.querySelector('main') ? document.qu
 const spot = (sel, f = 0.5, show = false) => js(`(() => { const n = document.querySelector(${JSON.stringify(sel)}); if (!n) return null;
   ${show ? "n.scrollIntoView({ block: 'nearest' });" : ""} const r = n.getBoundingClientRect(); return [r.left + Math.min(40, r.width / 2), r.top + r.height * ${f}]; })()`);
 const fail = (what) => { out.push({ ...what, ok: false }); console.log(JSON.stringify(out)); process.exit(1); };
-let held = null;
+let held = null, window_ = null;   // window_: what a "size" step set
 for (const [n, s] of JSON.parse(stepsJson).entries()) {
   at = `step ${n + 1}: ${JSON.stringify(s).slice(0, 160)}`;
   if (s.sleep) {
@@ -124,8 +129,14 @@ for (const [n, s] of JSON.parse(stepsJson).entries()) {
     await send("Page.addScriptToEvaluateOnNewDocument", { source: Object.entries(s.local).map(([k, v]) =>
       `try { localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)}) } catch {}`).join(";") });
     out.push({ local: Object.keys(s.local) });
+  } else if (s.size) {   // {"size": [951, 669], "fold": {"orientation": "vertical", "offset": 456, "maskLength": 40}}
+    window_ = { width: s.size[0], height: s.size[1], deviceScaleFactor: 1, mobile: false, ...(s.fold ? { displayFeature: s.fold } : {}) };
+    await send("Emulation.setDeviceMetricsOverride", window_);
+    if (s.scheme) await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.scheme }] });   // "dark" | "light"
+    out.push({ size: s.size });
   } else if (s.shot) {
-    await send("Emulation.setDeviceMetricsOverride", { width: s.width || 1300, height: s.height || 900, deviceScaleFactor: 1, mobile: (s.width || 1300) < 600 });
+    if (!s.width && window_) await send("Emulation.setDeviceMetricsOverride", window_);   // the window a "size" step set
+    else await send("Emulation.setDeviceMetricsOverride", { width: s.width || 1300, height: s.height || 900, deviceScaleFactor: 1, mobile: (s.width || 1300) < 600 });
     if (s.theme) await send("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-color-scheme", value: s.theme }],
     });
@@ -139,6 +150,7 @@ for (const [n, s] of JSON.parse(stepsJson).entries()) {
     const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: !!s.full,
       ...(s.clip ? { clip: { x: s.clip[0], y: s.clip[1], width: s.clip[2], height: s.clip[3], scale: s.scale || 1 } } : {}) });
     (await import("node:fs")).writeFileSync(s.shot, Buffer.from(r.result.data, "base64"));
+    if (window_) await send("Emulation.setDeviceMetricsOverride", window_);   // a shot of its own size ends only itself, not the "size" window
     out.push({ shot: s.shot });
   } else if (s.go) {
     await send("Page.enable");
@@ -269,6 +281,21 @@ for (const [n, s] of JSON.parse(stepsJson).entries()) {
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await sleep(80);
     out.push({ press: s.press });
+  } else if (s.swipe) {
+    const [x0, y0, x1, y1] = s.swipe;
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y: y0 }] });
+    for (let k = 1; k <= 6; k++) {
+      await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + (x1 - x0) * k / 6, y: y0 + (y1 - y0) * k / 6 }] });
+      await sleep(16);
+    }
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(120);
+    out.push({ swipe: s.swipe });
+  } else if (s.safe !== undefined) {
+    const k = s.safe || {};
+    await send("Emulation.setSafeAreaInsetsOverride", { insets: { top: k.top || 0, bottom: k.bottom || 0, left: k.left || 0, right: k.right || 0 } });
+    out.push({ safe: s.safe });
   } else if (s.touch !== undefined) {
     await send("Emulation.setTouchEmulationEnabled", { enabled: !!s.touch, maxTouchPoints: 1 });
     out.push({ touch: !!s.touch });

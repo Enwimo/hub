@@ -150,7 +150,13 @@ Be clear-eyed about these. If your threat needs one of them to hold, the hub is 
   the hub's folder (the macOS Keychain, a DPAPI-sealed file on Windows, a file `0600` in the settings folder on Linux —
   so a backup of your whole home on Linux carries both). An agent uses a value without getting it back: into a password
   field on the sites you named (`hub secret fill`), or into a command's environment for secrets you allowed into
-  commands, with the value masked in the output (`hub secret exec`). The page shows no value in the list or in the edit
+  commands, with the value masked in the output (`hub secret exec`). A filled value stays in the page, so every answer
+  of the agents' browser tool (`browser:<name>`) is masked too before the session reads it — a field read back by a
+  script, a sign-in request's body (as is, JSON-escaped, url-encoded, in an HTTP Basic header): the session's process
+  sends the answer's text to the hub's page process, which alone opens the vault, and an answer that could not be
+  checked is refused, not shown. A changed value stays masked while the vault keeps it among the last three, a removed
+  one until the page process restarts; HTTP Basic is masked with the login the secret keeps; screenshots are pictures
+  and are not checked. The page shows no value in the list or in the edit
   form; its "Copy" hands the value to your browser (each copy is recorded in the journal, without the value), from this
   machine or through the tailnet only — through Cloudflare Access the page neither sends nor receives a value. Whoever
   reaches the page as you (see the page's sign-in above) can copy any value. This keeps values out of agents'
@@ -204,8 +210,20 @@ Be clear-eyed about these. If your threat needs one of them to hold, the hub is 
   can read. On a hub nobody sits at, `hub bus mode remote` (yours alone to set) makes the linked hubs whose pair code
   was checked give the hub session tasks as you would; the gates that need your own word (risky tools, installs, the bus
   settings) stay closed to them.
-- **Off by default.** Telegram, voice, the hub bus, Tailscale access, Cloudflare remote access and usage statistics are
-  off until you turn them on. On from the start: the update check and the daily refresh of the plugin catalogs from
+- **The phone through hub-connect** (Settings → General → Phone; off until the first "Pair a phone"). The hub keeps an
+  outgoing connection to a hub-connect server; your phone's app reaches the hub through it with TLS 1.3 that ends on the
+  hub itself, never on the server. What the server sees: that your hub is online (its route — a fingerprint of its key,
+  no name), the addresses of the hub and the phone, when connections open and how many bytes they carry, the push
+  token. What it does not see: the page, your messages and answers, cookies, the page's password, the text of pushes (it
+  is sealed for the phone's own key). A server that wanted to be your hub fails the app's check of the hub's key from the
+  QR code; it cannot be your phone either — the hub lets in only a certificate it signed at pairing, for a key that never
+  leaves the phone. A paired phone has your rights on the hub (the page's password, if set, still applies). Pairing
+  needs a one-time code from the QR (ten minutes, five wrong tries close it for ten minutes), and every pairing is
+  announced on the page and in Telegram with "Unpair". A lost phone: "Unpair" on the page, `/devices` in Telegram or
+  `hub remote connect revoke <device>` — its open connections close within two seconds. Secret values are not given out
+  this way (Settings → Secrets copies them only on this machine or through the tailnet).
+- **Off by default.** Telegram, voice, the hub bus, Tailscale access, Cloudflare remote access, the phone through
+  hub-connect and usage statistics are off until you turn them on. On from the start: the update check and the daily refresh of the plugin catalogs from
   GitHub (see "A catalog pins code" below; `hub marketplace remove <name>` takes one off for good).
 - **No telemetry unless you switch it on.** The hub does not report usage or anything about you anywhere by default.
 

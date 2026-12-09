@@ -590,6 +590,195 @@ class Mask(unittest.TestCase):
         self.assertEqual(self.run_mask([("secret", "secret")], [b"a secret b", b" secret"]),
                          b"a [secret:secret] b [secret:secret]")
 
+    def test_url_encoded_form_is_masked_too(self):
+        # `curl -d` echoing its request, a debug line with the form's body: the value goes url-encoded
+        out = self.run_mask([("x", "a&b c/é9")], [b"body: user=k&password=a%26b+c%2F%C3%A99 done"])
+        self.assertEqual(out, b"body: user=k&password=[secret:x] done")
+
+
+# A value in the agents' browser after `hub secret fill`: a script reads the field back (evaluate_script), the sign-in
+# request carries it in its body (get_network_request) — in the forms a page has them
+FILLED = 'Fk3$q&Lm"x9+Wz/é'
+SHOWN = {
+    "as is": FILLED,
+    "a script's JSON result": 'Script ran on page and returned:\n```json\n"Fk3$q&Lm\\"x9+Wz/é"\n```',
+    "JSON with \\u escapes": json.dumps({"password": FILLED}),
+    "a form body, UTF-8": "user=kim%40example.com&password=Fk3%24q%26Lm%22x9%2BWz%2F%C3%A9",
+    "a form body, a page without a charset": "user=kim%40example.com&password=Fk3%24q%26Lm%22x9%2BWz%2F%E9",
+    "encodeURIComponent": "?p=Fk3%24q%26Lm%22x9%2BWz%2F%C3%A9",
+    "lower-case hex": "password=Fk3%24q%26Lm%22x9%2bWz%2f%c3%a9",
+    "HTML": "<input value=\"Fk3$q&amp;Lm&quot;x9+Wz/é\">",
+}
+
+
+class MaskText(unittest.TestCase):
+    def test_every_form_a_page_shows_is_masked(self):
+        from modules.secrets import mask
+        text = mask.Text([("demo", FILLED)])
+        for what, shown in SHOWN.items():
+            out = text(shown)
+            self.assertIn("[secret:demo]", out, what)
+            for form in mask.text_forms(FILLED):
+                self.assertNotIn(form, out, what)
+
+    def test_a_space_goes_as_plus_or_percent_20(self):
+        from modules.secrets import mask
+        text = mask.Text([("s", "two words")])
+        self.assertEqual(text("a=two+words&b=two%20words"), "a=[secret:s]&b=[secret:s]")
+
+    def test_text_without_a_value_is_the_same_text(self):
+        from modules.secrets import mask
+        self.assertEqual(mask.Text([("demo", FILLED)])("nothing here"), "nothing here")
+        self.assertEqual(mask.Text([])("nothing here"), "nothing here")
+
+
+def answer_line(text, id=7, image=None):
+    content = [{"type": "text", "text": text}] + ([{"type": "image", "mimeType": "image/png", "data": image}]
+                                                  if image else [])
+    return (json.dumps({"jsonrpc": "2.0", "id": id, "result": {"content": content}}) + "\n").encode()
+
+
+@needs_lib
+class PageMask(Folders):
+    """POST /api/secrets/mask in the page process: the vault's passwords, opened once per change of its file."""
+
+    def test_the_texts_come_back_masked_and_a_changed_value_is_followed(self):
+        from modules.secrets import mask
+        self.put(password=FILLED)
+        m = mask.Vaulted(self.state)
+        code, out = m.answer({"texts": list(SHOWN.values()) + ["plain"]})
+        self.assertEqual(code, 200)
+        self.assertNotIn("Fk3", json.dumps(out))
+        self.assertEqual(out["texts"][-1], "plain")
+        self.put(password="n3w-pass-probe")   # the owner changed it: the mask follows the file
+        code, out = m.answer({"texts": [f"a {FILLED} b n3w-pass-probe"]})
+        # the old value may still be in a field or a request of the agents' Chrome: it stays masked
+        self.assertEqual(out["texts"], ["a [secret:npm] b [secret:npm]"])
+        vault.remove(self.state, "npm")
+        code, out = m.answer({"texts": ["n3w-pass-probe"]})
+        self.assertEqual(out["texts"], ["[secret:npm]"])
+        # a page process started later knows the previous values the vault keeps, not the removed ones
+        third, fourth = "third-value-probe", "fourth-value-probe"
+        self.put(password=third)
+        self.put(password=fourth)
+        code, out = mask.Vaulted(self.state).answer({"texts": [f"{third} {fourth}"]})
+        self.assertEqual(out["texts"], ["[secret:npm] [secret:npm]"])
+
+    def test_http_basic_sign_in_is_masked(self):
+        import base64
+        from modules.secrets import mask
+        self.put()
+        header = "Authorization: Basic " + base64.b64encode(f"{LOGIN}:{VALUE}".encode()).decode()
+        code, out = mask.Vaulted(self.state).answer({"texts": [header]})
+        self.assertEqual(out["texts"], ["Authorization: Basic [secret:npm]"])
+
+    def test_the_vault_is_opened_once_per_change_not_per_answer(self):
+        from modules.secrets import mask
+        self.put()
+        m = mask.Vaulted(self.state)
+        with mock.patch.object(vault, "passwords", wraps=vault.passwords) as opened:
+            for _ in range(5):
+                m.answer({"texts": [VALUE]})
+        self.assertEqual(opened.call_count, 1)
+
+    def test_while_one_answer_opens_the_vault_the_others_use_the_mask_as_it_was(self):
+        # a Keychain prompt after a change holds the opening: the other answers must not wait out their timeout
+        from modules.secrets import mask
+        self.put()
+        m = mask.Vaulted(self.state)
+        m.current()
+        self.put(password="n3xt-value-probe")
+        with m.lock:   # the opening in progress
+            self.assertEqual(m.answer({"texts": [VALUE]}), (200, {"texts": ["[secret:npm]"]}))
+        self.assertEqual(m.answer({"texts": ["n3xt-value-probe"]})[1]["texts"], ["[secret:npm]"])
+
+    def test_a_login_is_no_secret_and_is_not_masked(self):
+        from modules.secrets import mask
+        self.put()
+        code, out = mask.Vaulted(self.state).answer({"texts": [f"{LOGIN} {VALUE}"]})
+        self.assertEqual(out["texts"], [f"{LOGIN} [secret:npm]"])
+
+    def test_a_key_store_that_refuses_is_a_502_without_a_value(self):
+        from modules.secrets import mask
+        self.put()
+        with mock.patch.object(platforms.current, "secret_key", side_effect=OSError("locked")):
+            code, out = mask.Vaulted(self.state).answer({"texts": [VALUE]})
+        self.assertEqual(code, 502)
+        self.assertNotIn(VALUE, json.dumps(out))
+
+    def test_a_body_that_is_not_a_list_of_texts_is_a_400(self):
+        from modules.secrets import mask
+        for body in ({}, {"texts": "x"}, {"texts": [1]}, []):
+            self.assertEqual(mask.Vaulted(self.state).answer(body)[0], 400, body)
+
+
+@needs_lib
+class BrowserMaskClient(Folders):
+    """In `hub-browser mcp`: a line of chrome-devtools-mcp before the session reads it."""
+
+    def client(self, answer=None):
+        from modules.secrets import mask
+        sent = []
+
+        def send(body, path, timeout):
+            sent.append((path, body))
+            if answer:
+                return answer
+            return mask.Vaulted(self.state).answer(body)
+        return mask.Client(self.state, send=send), sent
+
+    def test_a_hub_that_never_kept_a_secret_does_not_ask_the_page(self):
+        c, sent = self.client()
+        line = answer_line(VALUE)
+        self.assertIs(c.line(line), line)
+        self.assertEqual(sent, [])
+        self.put()
+        vault.remove(self.state, "npm")   # removed, its value may still be in the page: the page is asked
+        c.line(line)
+        self.assertEqual(len(sent), 1)
+
+    def test_a_value_anywhere_in_the_message_is_masked_the_screenshot_is_not_sent(self):
+        self.put(password=FILLED)
+        c, sent = self.client()
+        image = "iVBORw0KGgo" + "A" * 100
+        nested = {"jsonrpc": "2.0", "id": 3, "result": {"content": [{"type": "text", "text": SHOWN["a form body, UTF-8"]},
+                                                                   {"type": "image", "mimeType": "image/png", "data": image}],
+                                                       "structuredContent": {FILLED: [SHOWN["as is"]]}}}
+        out = c.line((json.dumps(nested) + "\n").encode())
+        self.assertTrue(out.endswith(b"\n"))
+        got = json.loads(out)
+        self.assertNotIn("Fk3", json.dumps(got, ensure_ascii=False))
+        self.assertEqual(got["result"]["content"][1]["data"], image)
+        self.assertEqual(got["result"]["structuredContent"], {"[secret:npm]": ["[secret:npm]"]})
+        self.assertEqual(sent[0][0], "/api/secrets/mask")
+        self.assertNotIn(image, json.dumps(sent))
+
+    def test_an_answer_without_a_value_comes_as_the_same_bytes(self):
+        self.put()
+        c, _ = self.client()
+        line = answer_line("## Pages\n1: about:blank [selected]")
+        self.assertIs(c.line(line), line)
+
+    def test_a_page_that_does_not_mask_is_unmasked_not_a_pass(self):
+        from modules.secrets import mask
+        self.put()
+        for answer in ((503, {"error": "down"}), (200, {"texts": []}), (200, {"texts": [1]}), (200, {})):
+            c, _ = self.client(answer)
+            with self.assertRaises(mask.Unmasked, msg=answer):
+                c.line(answer_line(f"x {VALUE}"))
+
+    def test_a_page_that_is_down_holds_back_nothing_when_the_vault_keeps_no_value(self):
+        self.put()
+        vault.remove(self.state, "npm")   # the file stays, with no value in it
+        c, _ = self.client((503, {"error": "down"}))
+        line = answer_line("## Pages\n1: about:blank [selected]")
+        self.assertIs(c.line(line), line)
+
+    def test_a_line_that_is_not_json_is_one_text(self):
+        self.put()
+        c, _ = self.client()
+        self.assertEqual(c.line(f"debug {VALUE}\n".encode()), b"debug [secret:npm]\n")
+
 
 @needs_lib
 class Cli(Folders):
@@ -631,9 +820,11 @@ class Cli(Folders):
         self.assertEqual(self.run_cli(["list"])[0], 0)
 
     def test_wrong_usage_is_exit_code_2(self):
-        for argv in ([], ["fill"], ["fill", "npm", "otp"], ["get", "npm", "password"], ["exec"],
+        # a field is any key of the secret's own (spec d3178582): only a word that cannot be one is wrong usage
+        for argv in ([], ["fill"], ["fill", "npm", "Otp"], ["fill", "npm", "o/tp"], ["get", "npm", "password"], ["exec"],
                      ["exec", "--env", "T=npm"], ["exec", "--env", "T=npm", "--"], ["exec", "--env", "1T=npm", "--", "x"],
-                     ["exec", "--env", "T=npm:pass", "--", "x"], ["exec", "--env", "T=../x", "--", "x"]):
+                     ["exec", "--env", "T=npm:Pass", "--", "x"], ["exec", "--env", "T=npm:", "--", "x"],
+                     ["exec", "--env", "T=../x", "--", "x"]):
             self.assertEqual(self.run_cli(argv)[0], 2, argv)
 
     def exec_python(self, code_text, name="tok"):
@@ -1002,7 +1193,7 @@ class Tab(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertNotIn("ab\"", data.decode())
         self.assertEqual(self.add(sites=["javascript:alert(1)"])[0], 400)
-        self.assertEqual(self.h.req("POST", "/api/secrets/copy", {"name": "none"})[0], 400)
+        self.assertEqual(self.h.req("POST", "/api/secrets/copy", {"name": "none"})[0], 404)
 
     def test_values_only_from_this_machine_or_the_tailnet(self):
         from modules.web import secretsweb
@@ -1196,6 +1387,395 @@ class SessionRule(Folders):
         with open(vault.path(self.state), "w") as f:
             f.write("not json")
         self.assertNotIn(streamjson.SECRETS, self.prompt())
+
+
+# --- fields of a secret's own (spec d3178582) --------------------------------------------------------------------------
+
+KEY32 = "JBSWY3DPEHPK3PXPJBSWY3DP"   # a made-up key of sign-in codes (base32)
+ACCOUNT = "acct-4711-probe"
+SECOND = "s3cond-key-probe"
+
+
+class Totp(unittest.TestCase):
+    def test_the_codes_of_rfc_6238(self):
+        import base64
+        from modules.secrets import totp
+        for alg, seed, want in (("SHA1", b"12345678901234567890", "94287082"),
+                                ("SHA256", b"12345678901234567890123456789012", "46119246"),
+                                ("SHA512", b"1234567890123456789012345678901234567890123456789012345678901234", "90693936")):
+            key = base64.b32encode(seed).decode().rstrip("=")
+            got = totp.parse(f"otpauth://totp/x:y?secret={key}&digits=8&algorithm={alg}")
+            self.assertEqual(totp.code(got, 59), (want, 1), alg)
+
+    def test_a_pasted_key_and_a_link(self):
+        from modules.secrets import totp
+        self.assertEqual(totp.parse("jbsw y3dp ehpk 3pxp")["key"], "JBSWY3DPEHPK3PXP")
+        got = totp.parse("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=60&digits=8")
+        self.assertEqual((got["period"], got["digits"]), (60, 8))
+        for bad in ("", "short", "JBSWY3DPEHPK3PX1", "otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP",
+                    "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7", "otpauth://totp/x"):
+            with self.assertRaises(totp.Bad, msg=bad):
+                totp.parse(bad)
+
+
+@needs_lib
+class Fields(Folders):
+    def aws(self):
+        self.put("aws", sites=(ORIGIN,), commands=True)
+        return vault.save(self.state, "aws", fields=[
+            {"key": "account", "label": "Account ID", "kind": "text", "value": ACCOUNT},
+            {"key": "key2", "kind": "secret", "value": SECOND},
+            {"key": "otp", "label": "Sign-in code", "kind": "totp", "value": KEY32}])
+
+    def test_fields_are_sealed_on_disk_named_in_the_list_and_come_out_one_by_one(self):
+        self.assertEqual(self.aws(), ["field:account", "field:key2", "field:otp", "fields"])
+        with open(vault.path(self.state), encoding="utf-8") as f:
+            raw = f.read()
+        for v in (ACCOUNT, SECOND, KEY32):
+            self.assertNotIn(v, raw)
+        m = vault.items(self.state)["aws"]
+        self.assertEqual([(f["key"], f["kind"], f["value"]) for f in m["fields"]],
+                         [("username", "text", True), ("password", "secret", True), ("account", "text", True),
+                          ("key2", "secret", True), ("otp", "totp", True)])
+        self.assertNotIn(ACCOUNT, json.dumps(m))
+        self.assertEqual(vault.value(self.state, "aws", "account"), ACCOUNT)
+        self.assertEqual(vault.value(self.state, "aws", "login"), LOGIN)
+        from modules.secrets import totp
+        self.assertEqual(vault.value(self.state, "aws", "otp", now=1000), totp.code(totp.parse(KEY32), 1000)[0])
+        with self.assertRaises(vault.Error) as e:
+            vault.value(self.state, "aws", "nope")
+        self.assertEqual((e.exception.key, e.exception.params["fields"]), ("cli.secrets.no_field",
+                                                                           "username, password, account, key2, otp"))
+
+    def test_a_box_moved_to_another_field_does_not_open(self):
+        self.aws()
+        data = vault.load(self.state)
+        fields = data["items"]["aws"]["fields"]
+        fields[0]["box"], fields[1]["box"] = fields[1]["box"], fields[0]["box"]
+        vault._write(self.state, data)
+        with self.assertRaises(vault.Error):
+            vault.value(self.state, "aws", "account")
+
+    def test_a_code_near_the_end_of_its_step_waits_for_the_next(self):
+        self.aws()
+        from modules.secrets import totp
+        slept = []
+        got = vault.value(self.state, "aws", "otp", now=1048, fresh=5, sleep=slept.append)   # 2 s left of 1020..1050
+        self.assertEqual((slept, got), ([2.0], totp.code(totp.parse(KEY32), 1050)[0]))
+        self.assertEqual(vault.value(self.state, "aws", "otp", now=1030, fresh=5, sleep=slept.append),
+                         totp.code(totp.parse(KEY32), 1030)[0])
+        self.assertEqual(slept, [2.0])
+
+    def test_a_window_opened_before_a_sessions_field_does_not_drop_it(self):
+        self.put("aws")
+        rev = vault.items(self.state)["aws"]["rev"]
+        vault.save(self.state, "aws", fields=[{"key": "client-id", "kind": "text", "value": ACCOUNT}], owners_parts=True,
+                   by={"who": "maps", "source": "/home/x/maps/.env"})
+        with self.assertRaises(vault.Error) as e:
+            vault.save(self.state, "aws", note="changed in the window", rev=rev)
+        self.assertEqual(e.exception.key, "cli.secrets.changed_meanwhile")
+        m = vault.items(self.state)["aws"]
+        self.assertEqual(([f["key"] for f in m["fields"]][-1], m["note"]), ("client-id", "web sign-in"))
+        self.assertEqual(vault.save(self.state, "aws", note="changed in the window", rev=m["rev"]), ["note"])
+
+    def test_a_session_adds_fields_and_values_but_kind_label_name_and_removal_are_the_owners(self):
+        self.aws()
+        by = {"who": "maps", "source": "/home/x/maps/.env"}
+        self.assertEqual(vault.save(self.state, "aws", fields=[{"key": "account", "value": "acct-9999-probe"}],
+                                    owners_parts=True, by=by), ["field:account"])
+        self.assertEqual(vault.save(self.state, "aws", fields=[{"key": "region", "kind": "text", "value": "eu"}],
+                                    owners_parts=True, by=by), ["field:region", "fields"])
+        for change in ({"fields": [{"key": "account", "kind": "secret"}]},
+                       {"fields": [{"key": "account", "label": "Other", "value": "x-y-z-w"}]},
+                       {"remove": ["account"]}, {"renamed": {"account": "acct"}}, {"labels": {"password": "Key"}}):
+            with self.assertRaises(vault.Error, msg=change) as e:
+                vault.save(self.state, "aws", owners_parts=True, by=by, **change)
+            self.assertEqual(e.exception.key, "cli.secrets.field_owner_parts", change)
+        self.assertEqual(vault.value(self.state, "aws", "account"), "acct-9999-probe")
+
+    def test_return_brings_back_a_removed_renamed_or_retyped_field_whole(self):
+        self.aws()
+        before = vault.items(self.state)["aws"]["fields"]
+        vault.save(self.state, "aws", remove=["key2"])
+        vault.save(self.state, "aws", renamed={"account": "acct"})
+        vault.save(self.state, "aws", fields=[{"key": "otp", "kind": "secret", "value": SECOND + "-new"}])
+        self.assertEqual([f["key"] for f in vault.items(self.state)["aws"]["fields"]],
+                         ["username", "password", "acct", "otp"])
+        self.assertEqual(vault.value(self.state, "aws", "acct"), ACCOUNT)   # sealed again under its new name
+        oldest = vault.items(self.state)["aws"]["prev"][-1]["id"]   # the version before the removal
+        self.assertTrue(vault.restore(self.state, "aws", oldest))
+        m = vault.items(self.state)["aws"]
+        self.assertEqual([(f["key"], f["kind"], f["label"]) for f in m["fields"]],
+                         [(f["key"], f["kind"], f["label"]) for f in before])
+        self.assertEqual((vault.value(self.state, "aws", "key2"), vault.value(self.state, "aws", "account")),
+                         (SECOND, ACCOUNT))
+        self.assertTrue(vault.restore(self.state, "aws", m["prev"][0]["id"]))   # a return can be returned
+        self.assertEqual(vault.items(self.state)["aws"]["fields"][-1]["kind"], "secret")
+
+    def test_a_label_alone_is_no_version(self):
+        self.aws()
+        prev = len(vault.items(self.state)["aws"]["prev"])
+        self.assertEqual(vault.save(self.state, "aws", fields=[{"key": "account", "label": "Account"}],
+                                    labels={"password": "API key"}), ["fields"])
+        m = vault.items(self.state)["aws"]
+        self.assertEqual((len(m["prev"]), m["labels"], m["fields"][2]["label"]), (prev, {"password": "API key"}, "Account"))
+
+    def test_another_kind_keeps_a_value_only_where_it_fits(self):
+        self.aws()
+        self.assertEqual(vault.save(self.state, "aws", fields=[{"key": "account", "kind": "secret"}]), ["fields"])
+        self.assertEqual(vault.value(self.state, "aws", "account"), ACCOUNT)
+        for key_, kind in (("otp", "secret"), ("key2", "totp")):
+            with self.assertRaises(vault.Error) as e:
+                vault.save(self.state, "aws", fields=[{"key": key_, "kind": kind}])
+            self.assertEqual(e.exception.key, "cli.secrets.kind_needs_value")
+
+    def test_the_mask_holds_hidden_fields_and_code_keys_of_every_version_not_open_ones(self):
+        self.aws()
+        vault.save(self.state, "aws", fields=[{"key": "key2", "kind": "text"}])   # made open: its hidden past stays masked
+        vault.save(self.state, "aws", fields=[{"key": "key2", "value": "open-now-probe"}])
+        got = {v for _, v, _ in vault.passwords(self.state)}
+        self.assertTrue({VALUE, SECOND, KEY32, KEY32.lower()} <= got, got)
+        self.assertFalse({ACCOUNT, "open-now-probe"} & got)
+
+    def test_a_secret_of_fields_alone(self):
+        self.assertEqual(vault.save(self.state, "site-2fa", sites=[ORIGIN],
+                                    fields=[{"key": "otp", "kind": "totp", "value": KEY32}]),
+                         ["new", "field:otp", "fields", "sites"])
+        m = vault.items(self.state)["site-2fa"]
+        self.assertEqual((m["value"], [f["key"] for f in m["fields"]]), (False, ["otp"]))
+        with self.assertRaises(vault.Error) as e:
+            vault.value(self.state, "site-2fa", "password")
+        self.assertEqual(e.exception.key, "cli.secrets.no_field")
+        self.assertEqual(vault.status(self.state), "ok")
+        with self.assertRaises(vault.Error):
+            vault.save(self.state, "empty", fields=[{"key": "otp", "kind": "totp"}])   # a new field needs a value
+
+    def test_a_field_added_takes_no_place_of_the_previous_passwords_nor_the_secrets_author(self):
+        self.put("x", password="pass1234")
+        vault.save(self.state, "x", password="pass5678")
+        by = {"who": "maps", "source": "/home/x/maps/.env"}
+        for n in range(3):
+            was = {}
+            self.assertEqual(vault.save(self.state, "x", fields=[{"key": f"c{n}", "kind": "text", "value": "v"}],
+                                        owners_parts=True, by=by, replaced=was), [f"field:c{n}", "fields"])
+            self.assertEqual(was, {})   # nothing was replaced: the session's answer says so
+        m = vault.items(self.state)["x"]
+        self.assertEqual((len(m["prev"]), m["by"]["who"]), (1, ""))   # the owner set the password, still
+        self.assertEqual(m["fields"][-1]["by"]["who"], "maps")
+        oldest = m["prev"][0]["id"]
+        # a field's value replaced: a version, and the answer names whose it was
+        was = {}
+        vault.save(self.state, "x", fields=[{"key": "c0", "value": "w"}], replaced=was)
+        self.assertEqual(was["who"], "maps")
+        self.assertTrue(vault.restore(self.state, "x", oldest))   # the first password is still there to return
+        self.assertEqual(vault.value(self.state, "x", "password"), "pass1234")
+
+    def test_names_of_fields_swap_in_one_save(self):
+        self.aws()
+        self.assertEqual(vault.save(self.state, "aws", renamed={"account": "key2", "key2": "account"}), ["fields"])
+        self.assertEqual((vault.value(self.state, "aws", "key2"), vault.value(self.state, "aws", "account")),
+                         (ACCOUNT, SECOND))
+        with self.assertRaises(vault.Error) as e:
+            vault.save(self.state, "aws", renamed={"account": "otp"})
+        self.assertEqual(e.exception.key, "cli.secrets.field_exists")
+
+    def test_an_open_fields_bad_value_is_said_as_a_fields(self):
+        self.aws()
+        with self.assertRaises(vault.Error) as e:
+            vault.save(self.state, "aws", fields=[{"key": "account", "value": ""}])
+        self.assertEqual(e.exception.key, "cli.secrets.bad_field_value")
+
+    def test_a_field_takes_the_name_of_one_removed_in_the_same_save(self):
+        self.aws()
+        self.assertEqual(vault.save(self.state, "aws", remove=["account"], renamed={"key2": "account"}), ["fields"])
+        self.assertEqual(vault.value(self.state, "aws", "account"), SECOND)
+
+    def test_a_login_without_a_password_says_where_to_keep_it(self):
+        vault.save(self.state, "site-2fa", fields=[{"key": "otp", "kind": "totp", "value": KEY32}])
+        for name, extra in (("site-2fa", {}), ("new-one", {"fields": [{"key": "id", "kind": "text", "value": "x"}]})):
+            with self.assertRaises(vault.Error) as e:
+                vault.save(self.state, name, login="me@example.com", **extra)
+            self.assertEqual(e.exception.key, "cli.secrets.login_needs_password", name)
+
+    def test_start_over_keeps_the_fields_names_without_values(self):
+        self.aws()
+        vault.start_over(self.state)
+        m = vault.items(self.state)["aws"]
+        self.assertEqual([(f["key"], f["value"]) for f in m["fields"]],
+                         [("account", False), ("key2", False), ("otp", False)])
+
+    def test_an_earlier_core_keeps_the_fields_when_it_writes(self):
+        import importlib.util
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        try:
+            tag = subprocess.run(["git", "-C", root, "describe", "--tags", "--abbrev=0", "--match", "v*"],
+                                 capture_output=True, text=True, timeout=30).stdout.strip()
+            src = subprocess.run(["git", "-C", root, "show", f"{tag}:modules/secrets/vault.py"], capture_output=True,
+                                 text=True, timeout=30)
+        except OSError:
+            self.skipTest("no git")
+        if not tag or src.returncode or "def save" not in src.stdout:
+            self.skipTest("no released vault.py to compare with (a tree without its history)")
+        path = os.path.join(self.dir, "old_vault.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(src.stdout)
+        spec = importlib.util.spec_from_file_location("old_vault", path)
+        old = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+        self.aws()
+        self.assertEqual(old.value(self.state, "aws", "password"), VALUE)   # it reads the login and the password
+        old.save(self.state, "aws", password="changed-on-the-old-core", note="old")
+        self.assertEqual((vault.value(self.state, "aws", "account"), vault.value(self.state, "aws", "key2")),
+                         (ACCOUNT, SECOND))
+        self.assertEqual(vault.value(self.state, "aws", "password"), "changed-on-the-old-core")
+        # its version in the history has no fields: returning it gives back the password, the fields stay current
+        self.assertTrue(vault.restore(self.state, "aws", vault.items(self.state)["aws"]["prev"][0]["id"]))
+        self.assertEqual((vault.value(self.state, "aws", "password"), vault.value(self.state, "aws", "account")),
+                         (VALUE, ACCOUNT))
+
+
+@needs_lib
+class FillField(Folders):
+    def make(self, type_):
+        self.put("aws", login=LOGIN, sites=(ORIGIN,))
+        vault.save(self.state, "aws", fields=[{"key": "account", "kind": "text", "value": ACCOUNT},
+                                              {"key": "key2", "kind": "secret", "value": SECOND},
+                                              {"key": "otp", "kind": "totp", "value": KEY32}])
+        self.page, self.facts = FakePage(type=type_), []
+        return engine.Engine(cfg, lambda kind, entity, data: self.facts.append((kind, data)), store=engine.Vault(self.state),
+                             targets=lambda url: [self.page.target], connect=lambda ws: self.page)
+
+    def test_an_open_field_into_a_text_field_a_hidden_one_only_into_a_password_field(self):
+        e = self.make("text")
+        self.assertEqual(e.fill("maps", "aws", "account")[0], 200)
+        self.assertEqual(self.page.typed, [ACCOUNT])
+        code, out = e.fill("maps", "aws", "key2")
+        self.assertEqual((code, out["key"]), (403, "cli.secrets.cursor_password"))
+        self.assertEqual(self.facts[-1][1]["field"], "key2")
+
+    def test_a_code_field_types_its_current_code_and_says_how_long_it_is_good(self):
+        e = self.make("tel")
+        with mock.patch.object(vault.time, "time", return_value=1030.0):
+            code, out = e.fill("maps", "aws", "otp")
+        from modules.secrets import totp
+        self.assertEqual((code, out["key"], out["params"]["seconds"]), (200, "cli.secrets.filled_code", 20))
+        self.assertEqual(self.page.typed, [totp.code(totp.parse(KEY32), 1030)[0]])
+        self.assertNotIn(KEY32, json.dumps([out, self.facts]))
+
+    def test_a_field_it_does_not_have_is_named_in_the_refusal(self):
+        e = self.make("text")
+        code, out = e.fill("maps", "aws", "region")
+        self.assertEqual((code, out["key"]), (403, "cli.secrets.no_field"))
+        self.assertIn("otp", out["params"]["fields"])
+
+
+@needs_lib
+class CliFields(Folders):
+    run_cli = Cli.run_cli
+
+    def test_list_names_the_fields_and_their_kind_not_their_values(self):
+        self.put("aws", commands=True)
+        vault.save(self.state, "aws", fields=[{"key": "account", "kind": "text", "value": ACCOUNT},
+                                              {"key": "otp", "kind": "totp", "value": KEY32}])
+        vault.save(self.state, "site-2fa", fields=[{"key": "otp", "kind": "totp", "value": KEY32}])
+        code, out, _, _ = self.run_cli(["list"])
+        aws, two = (next(line for line in out.splitlines() if line.startswith(n + ":")) for n in ("aws", "site-2fa"))
+        self.assertIn("account (", aws)
+        self.assertIn("otp (", aws)
+        self.assertIn("otp (", two)
+        self.assertNotIn(cli.i18n.t("cli.secrets.no_value"), two)
+        self.assertNotIn(ACCOUNT, out)
+        self.assertNotIn(KEY32, out)
+
+    def test_list_of_a_secret_with_no_value_left_reads_as_before(self):
+        self.put("npm", login="")
+        vault.start_over(self.state)
+        out = self.run_cli(["list"])[1]
+        self.assertTrue(out.startswith("npm: " + cli.i18n.t("cli.secrets.what_value") + " — "), out)
+
+    def test_exec_gives_fields_and_masks_only_the_hidden_ones(self):
+        self.put("aws", login="", sites=(), commands=True)
+        vault.save(self.state, "aws", fields=[{"key": "account", "kind": "text", "value": ACCOUNT},
+                                              {"key": "key2", "kind": "secret", "value": SECOND},
+                                              {"key": "otp", "kind": "totp", "value": KEY32}])
+        out, err, facts = io.BytesIO(), io.BytesIO(), []
+        o, e = (io.TextIOWrapper(b, encoding="utf-8", write_through=True) for b in (out, err))
+        self.addCleanup(lambda: (o.detach(), e.detach()))
+        with mock.patch.object(sys, "stdout", o), mock.patch.object(sys, "stderr", e):
+            code = cli.run_with(["--env", "A=aws:account", "--env", "K=aws:key2", "--env", "C=aws:otp", "--",
+                                 sys.executable, "-c", "import os; print(os.environ['A'], os.environ['K'], len(os.environ['C']))"],
+                                self.state, "pkg-helper", lambda kind, who, data, **kw: facts.append((kind, data)))
+        self.assertEqual((code, out.getvalue().strip()), (0, f"{ACCOUNT} [secret:aws] 6".encode()))
+        self.assertEqual([d["field"] for k, d in facts if k == "secret.used"], ["account", "key2", "otp"])
+
+    def test_add_field_goes_its_own_way_with_its_kind_and_label(self):
+        path = os.path.join(self.dir, ".env")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"CLIENT_ID={ACCOUNT}\n")
+        sent = []
+        from contextlib import redirect_stdout
+        with redirect_stdout(io.StringIO()):
+            code = cli.main(["add", "crm", "--from-file", path, "--key", "CLIENT_ID", "--field", "client-id", "--kind", "text",
+                             "--label", "Client ID"], {}, "maps",
+                            lambda body, **kw: sent.append((body, kw)) or (200, {"ok": True, "changed": ["field:client-id"]}),
+                            state=self.state)
+        self.assertEqual(code, 0)
+        body, kw = sent[0]
+        self.assertEqual(kw["path"], "/api/secrets/field")
+        self.assertEqual((body["field"], body["kind"], body["label"], body["value"]), ("client-id", "text", "Client ID", ACCOUNT))
+        self.assertNotIn("password", body)
+        for argv in (["--field", "Bad"], ["--field", "x", "--kind", "url"], ["--kind", "text"], ["--field", "x", "--login", "u"]):
+            self.assertIsNone(cli.parse_add(["crm", "--from-file", path, *argv]), argv)
+
+
+@needs_lib
+class TabFields(unittest.TestCase):
+    setUp, get, facts, add = Tab.setUp, Tab.get, Tab.facts, Tab.add
+
+    def test_the_server_says_it_knows_fields_and_lists_them_without_values(self):
+        self.add()
+        got = self.get()
+        self.assertEqual(got["fields"], 1)
+        self.assertEqual([f["key"] for f in got["items"][0]["fields"]], ["username", "password"])
+
+    def test_the_window_saves_changes_and_a_stale_one_is_a_409(self):
+        self.add()
+        rev = self.get()["items"][0]["rev"]
+        code, _ = self.h.req("POST", "/api/secrets/save", {"name": "npm", "rev": rev, "fields": [
+            {"key": "account", "label": "Account", "kind": "text", "value": ACCOUNT}]})
+        self.assertEqual(code, 200)
+        code, data = self.h.req("POST", "/api/secrets/save", {"name": "npm", "rev": rev, "note": "stale"})
+        self.assertEqual((code, json.loads(data)["key"]), (409, "cli.secrets.changed_meanwhile"))
+        code, data = self.h.req("POST", "/api/secrets/copy", {"name": "npm", "field": "account"})
+        self.assertEqual((code, json.loads(data)["value"]), (200, ACCOUNT))
+        code, data = self.h.req("POST", "/api/secrets/copy", {"name": "npm", "field": "nope"})
+        self.assertEqual(code, 404)
+        self.assertNotIn(VALUE, data.decode())
+        saved = [d for k, d in self.facts() if k == "secret.saved"]
+        self.assertEqual(saved[-1]["changed"], ["field:account", "fields"])
+        self.assertNotIn(ACCOUNT, json.dumps(self.facts()))
+
+    def test_a_field_value_does_not_travel_through_a_remote_way(self):
+        from modules.web import secretsweb
+        self.add()
+        with mock.patch.object(secretsweb, "via", return_value="cloudflare"):
+            code, _ = self.h.req("POST", "/api/secrets/save", {"name": "npm", "fields": [
+                {"key": "account", "kind": "text", "value": ACCOUNT}]})
+            self.assertEqual(code, 403)
+            code, _ = self.h.req("POST", "/api/secrets/save", {"name": "npm", "labels": {"password": "API key"}})
+            self.assertEqual(code, 200)
+
+    def test_a_sessions_field_comes_by_its_own_path(self):
+        self.add()
+        body = {"session": "maps", "name": "npm", "value": ACCOUNT, "field": "account", "kind": "text",
+                "source": "/home/x/maps/.env"}
+        code, data = self.h.req("POST", "/api/secrets/field", body)
+        self.assertEqual(code, 200, data)
+        self.assertEqual(json.loads(data)["changed"], ["field:account", "fields"])
+        code, data = self.h.req("POST", "/api/secrets/field", {**body, "kind": "secret"})
+        self.assertEqual((code, json.loads(data)["key"]), (409, "cli.secrets.field_owner_parts"))
+        from core import pagepass
+        self.assertIn("/api/secrets/field", pagepass.LOCAL_PATHS)
 
 
 def free_port():

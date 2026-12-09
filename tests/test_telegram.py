@@ -612,7 +612,7 @@ class TelegramTest(unittest.TestCase):
         texts = [(s["text"], s.get("reply_parameters", {}).get("message_id")) for s in self.fake.sent()]
         self.assertIn(("<b>w</b> replies:\nwaiting for the agent", 5), texts)
         # the result after it is the same session message but without a quote: one quote, for the first reply (25.10)
-        self.assertIn(("<b>w</b> · on the task “fix the site map”:\ndone: MR !31", None), texts)
+        self.assertIn(("<b>w</b>, on the task “fix the site map”:\ndone: MR !31", None), texts)
 
     def task_for_owner_message(self, text="shall we finish the rest on sqlalchemy?"):
         """His message (m3, Telegram 5) -> the hub created a task for session w with --for m3 (like a mini-hub's on 25.10)."""
@@ -642,7 +642,7 @@ class TelegramTest(unittest.TestCase):
         self.assertEqual([t.split("\n")[1] for t, _ in sent[1:]], ["report 0", "report 1", "report 2"])
         for text, quoted in sent[1:]:
             self.assertEqual(quoted, None, text)
-            self.assertTrue(text.startswith("<b>w</b> · on the task “shall we finish the rest on sqlalchemy?”:\n"), text)
+            self.assertTrue(text.startswith("<b>w</b>, on the task “shall we finish the rest on sqlalchemy?”:\n"), text)
         reacted = [b for m, b in self.fake.calls if m == "setMessageReaction"]
         self.assertEqual([b["message_id"] for b in reacted], [5])   # 👍 once, on the first reply
         # the owner's reply to any of them goes by the task, as before
@@ -1395,7 +1395,7 @@ class TelegramTest(unittest.TestCase):
         self.bot.register_commands()
         (cmds,) = self.fake.sent("setMyCommands")
         self.assertEqual([c["command"] for c in cmds["commands"]], ["status", "away", "back", "stop", "spec", "page",
-                                                                         "link"])
+                                                                         "link"])   # /devices: tests.test_connect_quiet
         self.assertTrue(all(c["description"] for c in cmds["commands"]))   # /stop's description is from the catalog
 
     def test_monitor_notify_goes_to_owner(self):
@@ -1852,6 +1852,15 @@ class TelegramTest(unittest.TestCase):
         self.bot.drain_voice()
         self.assertEqual(self.spooled()[-1]["data"]["text"], VOICE + "slow")
         self.assertEqual(len(replies()), 1)
+
+    def test_single_tildes_are_not_a_strikethrough(self):
+        """A lone "~" is "about" (~6 000 photos, ~$2): only ~~text~~ is struck through, as on the page."""
+        text = "wants ~6 000 photos of kids, a trial on 32 photos (~$2): cost ~$0.08-0.13, about ~5 days"
+        out = fmt.render_text(text)
+        self.assertNotIn("<s>", out)
+        self.assertEqual(out, html.escape(text, quote=False))
+        self.assertEqual(fmt.render_text("keep ~~this~~ out, about ~6"), "keep <s>this</s> out, about ~6")
+        self.assertEqual(fmt.to_messages(text)[0], html.escape(text, quote=False))
 
     def test_text_paths_become_links(self):
         """30.09: a path to a plan in a session's question — "open in the browser"; we do not touch a/code/pre."""

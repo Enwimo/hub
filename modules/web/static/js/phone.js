@@ -1,0 +1,184 @@
+// "Settings -> General -> Phone" (modules/connect/web.py, spec d3121692 §4.4): the Hub app on a phone reaches this hub
+// through a hub-connect server. "Pair a phone" turns the channel on when it is off and shows a QR code with a one-time
+// code (two minutes, keys.PAIR_FOR; the QR goes when it expires); the paired phones are listed with "Unpair", each with
+// its path now (directly at home or through the server) and "this device" for the phone the page is open on; "At home,
+// directly" opens or closes the direct port. The QR is drawn here from the vendored library
+// (/vendor/qrcode.js, loaded only when a code is shown) as plain SVG rectangles — no markup string from it reaches the
+// page. A page server without this part (older, before its restart) answers 404 — no block; a hub with no server
+// known, no phone and the channel off answers `available: false` — no block either.
+import { el } from "./dom.js";
+import { post } from "./api.js";
+import { locale, t } from "./i18n.js";
+import { confirmDlg } from "./dialogs.js";
+import { group, row, rowButton, band } from "./setrows.js";
+import { clock } from "./clock.js";
+
+const AGAIN = 10000;   // the tab is drawn on every snapshot: the state is asked again no more often than this
+let root = null, info = null, asked = 0, shown = null, error = "", busy = false, directWait = 0;
+
+async function load(force = false) {
+  if (!force && Date.now() - asked < AGAIN) return;
+  asked = Date.now();
+  try {
+    const r = await fetch("/api/connect", { headers: { "X-Hub": "1" } });
+    info = r.ok ? await r.json() : null;
+  } catch {
+    info = null;
+  }
+  draw();
+}
+
+let lib = null;
+function loadLib() {
+  lib ||= new Promise((ok, bad) => {
+    if (window.qrcode) return ok(window.qrcode);
+    const s = document.createElement("script");
+    s.src = "/vendor/qrcode.js";
+    s.onload = () => ok(window.qrcode);
+    s.onerror = () => { lib = null; bad(new Error("qrcode")); };
+    document.head.append(s);
+  });
+  return lib;
+}
+
+// the QR of `text` as an <svg> of dark squares (error correction M, the smallest version that fits)
+function qrSvg(make, text) {
+  const q = make(0, "M");
+  q.addData(text, "Byte");
+  q.make();
+  const n = q.getModuleCount(), pad = 4, size = n + pad * 2;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+  svg.setAttribute("class", "phone-qr-svg");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", t("web.connect.scan"));
+  svg.setAttribute("shape-rendering", "crispEdges");
+  const bg = document.createElementNS(NS, "rect");
+  bg.setAttribute("width", size); bg.setAttribute("height", size); bg.setAttribute("fill", "#fff");
+  let d = "";
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x + pad} ${y + pad}h1v1h-1z`;
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", d); path.setAttribute("fill", "#000");
+  svg.append(bg, path);
+  return svg;
+}
+
+async function pair() {
+  if (busy) return;
+  busy = true; error = ""; draw();
+  const r = await post("/api/connect/pair", {});
+  busy = false;
+  if (r.error) { error = r.error; if (r.data?.status) info = r.data.status; return draw(); }
+  info = r.data.status;
+  try {
+    const make = await loadLib();
+    // the code's end on this browser's clock, which may be minutes off the hub's (`left`; a page server before it has
+    // only the hub's `until`)
+    const left = typeof r.data.left === "number" ? r.data.left * 1000 : r.data.until * 1000 - Date.now();
+    shown = { svg: qrSvg(make, r.data.link), until: Date.now() + left };
+    // a code lives two minutes: its QR leaves the screen when it stops pairing, not at the next look at the section
+    const gone = shown;
+    setTimeout(() => { if (shown === gone) draw(); }, Math.max(0, shown.until - Date.now()) + 200);
+  } catch {
+    error = t("web.markdown.lib_not_loaded");
+  }
+  draw();
+}
+
+async function act(path, body = {}) {
+  const r = await post(path, body);
+  error = r.error || "";
+  if (r.data?.status) info = r.data.status;
+  if (path === "/api/connect/off") shown = null;
+  draw();
+}
+
+const when = (s) => (s ? new Date(s * 1000).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" }) : "");
+
+function stateText() {
+  if (!info.enabled) return t("web.connect.off");
+  const page = info.page || {};
+  if (page.online) return t("web.connect.online");
+  // no word of the page's link yet (it has just been turned on), or it has nothing to say — still connecting
+  return page.error && page.error !== "off" ? t("web.connect.offline", { why: page.error }) : t("web.connect.connecting");
+}
+
+// the direct path at home (modules/connect/direct.py, spec d3212826 §4.6): the switch, and where the hub listens
+function directRows() {
+  const d = info.direct;
+  if (!d || !info.enabled || !(info.devices || []).length) return [];   // an older page server, or nothing to reach it
+  const sw = el("input", "switch");
+  sw.type = "checkbox";
+  sw.checked = !!d.on;
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-label", t("web.connect.direct"));
+  sw.addEventListener("change", async () => {
+    sw.disabled = true;
+    directWait = Date.now() + 8000;
+    await act("/api/connect/direct", { on: sw.checked });
+    // the processes open or close their port within a second or two (a slow lookup of the machine's name — longer):
+    // asked again until the state settles, then the usual pace
+    for (const ms of [1500, 3500, 7000]) {
+      setTimeout(() => { if (info?.direct?.state !== "listening" || Date.now() < directWait) load(true); }, ms);
+    }
+  });
+  // just switched on, the processes have not opened their port yet: no "not listening" for those seconds
+  // the firewalls of Windows and macOS allow a program, not a port: the advice names the hub's Python there
+  const where = d.state === "listening"
+    ? t({ windows: "web.connect.direct_where_win", mac: "web.connect.direct_where_mac" }[d.os] || "web.connect.direct_where",
+      { addrs: d.addrs.join(", "), ports: (d.ports || []).join(", "), program: d.program || "Python" })
+    : d.state === "not_listening" && Date.now() > directWait ? t("web.connect.direct_none") : "";
+  // where it listens is the row's second line, under its explanation — part of the row, not a row of its own
+  const hint = document.createDocumentFragment();
+  hint.append(el("span", "sp-h", t("web.connect.direct_about")), ...(where ? [el("span", "sp-h phone-direct-where", where)] : []));
+  return [row({ label: t("web.connect.direct"), hint, actions: [sw], cls: "phone-direct" })];
+}
+
+function deviceRow(d) {
+  const name = d.name || d.model || d.id.slice(0, 8);
+  const path = d.path === "direct" ? t("web.connect.path_direct") : d.path === "relay" ? t("web.connect.path_relay") : "";
+  const hint = [d.me ? t("web.connect.this_device") : "", path, d.model, d.os,
+    d.paired ? t("web.connect.paired_at", { date: when(d.paired) }) : ""].filter(Boolean).join(", ");
+  return row({ label: name, hint, cls: "phone-dev",
+    actions: [rowButton(t("web.connect.revoke"), () => confirmDlg(t("web.connect.revoke"), t("web.connect.revoke_confirm", { name }),
+      t("web.connect.revoke"), () => act("/api/connect/revoke", { device: d.id })), "quiet")] });
+}
+
+function draw() {
+  if (!root) return;
+  // nothing to show on a hub that knows no hub-connect server, has no phone and is off (most hubs): no section at all
+  if (!info || !info.available) return void root.replaceChildren();
+  if (shown && Date.now() > shown.until) shown = null;   // the code expired: no stale QR on the screen
+  const rows = [];
+  if (!info.lib) {
+    rows.push(band(t("web.connect.no_lib"), "", [rowButton(t("web.connect.install"), () => act("/api/connect/install"))]));
+  }
+  const pairBtn = rowButton(t("web.connect.pair"), pair);   // a plain button: the white fill of "primary" in a dark theme stood out of the Settings rows
+  pairBtn.disabled = busy || !info.lib;
+  // the name of the row is what it is; the state is its value on the right, like the other rows of Settings
+  rows.push(row({ label: t("web.connect.access"), hint: t("web.connect.about"), value: stateText(), cls: "phone-state",
+    actions: [pairBtn, ...(info.enabled ? [rowButton(t("web.connect.turn_off"), () => act("/api/connect/off"), "quiet")] : [])] }));
+  rows.push(...directRows());
+  if (error) rows.push(el("p", "hint warn", error));
+  if (shown) {
+    const box = el("div", "phone-qr");
+    const until = clock(shown.until / 1000, locale);
+    box.append(shown.svg, el("p", "sp-h", t("web.connect.scan")), el("p", "sp-h", t("web.connect.until", { time: until })));
+    rows.push(box);
+  }
+  const devs = info.devices || [];
+  // the paired phones are a group of their own, as the groups of the other sections
+  root.replaceChildren(group(t("web.connect.title"), rows, { cls: "phone" }),
+    group(t("web.connect.devices"), devs.length ? devs.map(deviceRow) : [row({ label: el("span", "sp-h", t("web.connect.no_devices")) })], { cls: "phone-devs" }));
+}
+
+export function phoneSection() {
+  root = el("div", "phone-wrap");
+  load(true);
+  return root;
+}
+
+export function refreshPhone() {
+  if (!(root && root.contains(document.activeElement))) load();
+}

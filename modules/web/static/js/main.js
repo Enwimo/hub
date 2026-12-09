@@ -1,6 +1,6 @@
 // Entry point: the address, session rendering (header, feed, bottom), keys, the spinner and the turn stopwatch.
 import { $, el, icon, kit, elapsed, SPIN, ago, avatarNode, dayTime, lookSig, placeNodes, stepText, unticked, OWN } from "./dom.js";
-import { S, isRunner, resting, onRender, render, renderLive, setCompact, setScroll, ownerScrolled, crewOf, crewNote, notDelivered, sessionLabel, sessionName } from "./state.js";
+import { S, isRunner, resting, onRender, render, renderPane, renderLive, setCompact, setScroll, ownerScrolled, crewOf, crewNote, notDelivered, sessionLabel, sessionName } from "./state.js";
 import { isFolded, unfold } from "./askfold.js";
 import { banner, caughtUp, connect, post } from "./api.js";
 import { adopt, foldTall, item as feedItem, items as feedItems, jump, keyOf, textBlock, textsIn } from "./feed.js";
@@ -26,8 +26,10 @@ import { showWait } from "./backoff.js";
 import { moreMenu } from "./menu.js";
 import { claim, stand } from "./reconcile.js";
 import { toAsk } from "./strip.js";
+import { agentWord, labelOf, rolesOn, stopTaskLabel, taskOf, taskStatus, taskWord, TASK_LOOK } from "./roles.js";
 import { modelTitle } from "./modelpicker.js";
 import { t, dir as pageDir } from "./i18n.js";
+import { book } from "./hinge.js";   // the fold of a foldable screen: writes html[data-hub-fold] (css/hinge.css lays the page out by it)
 import { iconButton } from "./groups.js";
 import { bindModuleViews } from "./modview.js";
 import { mcpBar, renderMcp } from "./mcpwait.js";
@@ -82,7 +84,7 @@ function directionRecap(s, dir) {
   if (dir.working) parts.push(t("web.main.dir_working", { count: dir.working }));
   if (dir.unsorted) parts.push(t("web.main.dir_unsorted", { count: dir.unsorted }));
   if (dir.doing.length) parts.push(t("web.main.dir_doing", { list: dir.doing.join("; ") }));
-  box.append(el("span", "dir-board", t("web.main.dir_board", { parts: parts.join(" · ") })));
+  box.append(el("span", "dir-board", t("web.main.dir_board", { parts: parts.join(", ") })));
   const ask = (label, to, text, done) => {
     const key = `${s.name}|${label}`, was = recapAsked.get(key);
     const b = el("button", "btn quiet small", was?.text || label);
@@ -142,7 +144,7 @@ function head(s) {
   back.addEventListener("click", () => { location.hash = "#/sessions"; });
   // idle while its executors work — shown in the "working" color; a mini-hub already writes "waiting for executors · N" (core)
   const crewN = crewOf(s).length;
-  const pill = el("span", "pill", (s.label || "") + crewNote(s, crewN));
+  const pill = el("span", "pill", (labelOf(s) || "") + crewNote(s, crewN));
   pill.dataset.s = crewN ? "busy" : s.state;
   if (s.stopped && s.state === "asleep") {   // stopped at once (owner, hub): not "handed in", and not an error
     pill.textContent = s.stopped.by === "owner" ? t("web.main.stopped_you", { at: dayTime(s.stopped.ts) })
@@ -150,6 +152,15 @@ function head(s) {
     pill.dataset.s = "stopped";
   }
   if (s.compacting && ["idle", "busy"].includes(s.state)) { pill.textContent = t("web.sidebar.compacting"); pill.dataset.s = "busy"; }   // not "idle": its conversation is being compacted
+  // by roles (roles.js): an executor is a task of whoever raised it — its status from the task's outcome, and a chip
+  // "task of <agent>" that opens the agent; an agent is never "asleep" here, it is free
+  const of = taskOf(s), ofS = of && (S.snap.sessions || []).find((x) => x.name === of);
+  if (of) {
+    const k = taskStatus(s, crewN);
+    pill.textContent = taskWord(k);
+    pill.dataset.s = TASK_LOOK[k];
+    pill.dataset.task = k;
+  } else if (rolesOn() && s.status === "asleep" && !s.stopped) { pill.textContent = agentWord(s); pill.dataset.s = "idle"; }
   const title = el("h2", null, sessionLabel(s));
   title.title = s.name;
   // the session icon (as in the list: its own, the previous one or the kind's) sits next to the name; a click opens the palette (js/groups.js)
@@ -158,6 +169,15 @@ function head(s) {
   // plugin nodes before the name (1.35): after "back" (a narrow screen) and before the title in the markup, so Tab
   // follows the visible order
   h.append(back, ...slotNodes("session.header.start", { session: s }).map(stand), title, pill);
+  if (of) {
+    const c = el("a", "chip task-of");
+    const ai = ofS && avatar(ofS);
+    if (ai) c.append(avatarNode(ai, "chip-glyph"), document.createTextNode(" "));
+    c.append(document.createTextNode(t("web.roles.task_of", { name: ofS ? sessionLabel(ofS) : of })));
+    c.href = "#/s/" + encodeURIComponent(of);
+    c.title = s.about || "";
+    h.append(c);
+  }
   // away: the list with its strip is a screen away on a phone, so the mark is in the header too (base.css hides it where the list is beside)
   const away = S.snap.owner || {};
   if (away.state === "away") h.append(Object.assign(el("span", "chip away warn", t("web.main.away_chip")), { title: awayTitle(away) }));
@@ -190,7 +210,7 @@ function head(s) {
   if (jobs.length) {
     const tasks = new Set(jobs.map((j) => j.group || j.id)).size;
     const next = Math.min(...jobs.map((j) => j.next || Infinity));
-    const text = t("web.main.sched_tasks", { count: tasks }) + (Number.isFinite(next) ? ` · ${inTime(next)}` : "");
+    const text = t("web.main.sched_tasks", { count: tasks }) + (Number.isFinite(next) ? `, ${inTime(next)}` : "");
     const c = el("a", "chip sched" + (jobs.some((j) => j.state === "paused") ? " warn" : ""));
     // ⏰ as the theme's image if it has one (avatars: the page's glyphs are treated like session emoji)
     c.append(avatarNode("⏰", "chip-glyph"), document.createTextNode(` ${text}`));
@@ -217,7 +237,7 @@ function head(s) {
     b.type = "button";
     b.title = title;
     b.setAttribute("aria-pressed", String(S.compact === on));
-    b.addEventListener("click", () => { setCompact(on); render(); });
+    b.addEventListener("click", () => { setCompact(on); renderPane(); });
     seg.append(b);
   }
   h.append(seg);
@@ -241,7 +261,7 @@ function head(s) {
   if (runner && STOPPABLE.includes(s.state)) {
     // stop the executor now (the core kills its process tree, even mid-step); it wakes by the owner's message
     const asked = stoppingExecutor(s);
-    btn("danger stop-exec", asked ? t("web.main.stopping") : t("web.main.stop_executor"), t("web.main.stop_executor_hint"),
+    btn("danger stop-exec", asked ? t("web.main.stopping") : stopTaskLabel(), t("web.main.stop_executor_hint"),
       () => { stopExecutor(s); render(); }, "stop");
     if (asked) h.lastChild.disabled = true;
   } else stoppedExecutor(s);   // asleep: a woken one gets a working button at once
@@ -278,7 +298,7 @@ function head(s) {
   // "Brief | Detailed" and "Feed | Board" are in the menu too: on a phone the switches leave the header for it (CSS shows these
   // items there and hides them elsewhere); with nothing else in the menu the button itself is only for the phone
   const views = [[t("web.main.view_brief"), t("web.main.view_brief_tip"), true], [t("web.main.view_full"), t("web.main.view_full_hint"), false]]
-    .map(([label, title, on]) => ({ label, title, checked: S.compact === on, cls: "head-fold head-fold-view", onClick: () => { setCompact(on); render(); } }));
+    .map(([label, title, on]) => ({ label, title, checked: S.compact === on, cls: "head-fold head-fold-view", onClick: () => { setCompact(on); renderPane(); } }));
   const openTasks = (S.snap.direction_tasks || {})[s.name]?.open || 0;
   const boards = (S.snap.directions || []).includes(s.name) ? boardChoices(s.name)
     .map((c) => ({ label: c.board && openTasks ? `${c.label} ${openTasks}` : c.label, title: c.title, checked: c.on, cls: "head-fold head-fold-board", onClick: c.pick })) : [];
@@ -309,21 +329,21 @@ function head(s) {
     const line = el("span", "bg-line"), what = (b) => { const p = { title: b.title || b.id, elapsed: elapsed(b.since) }; return b.kind === "agent" ? t("web.main.bg_agent", p) : t("web.main.bg_command", p); };
     line.append(el("b", null, (bgs.length > 1 ? t("web.main.bg_many", { count: bgs.length }) : t("web.main.bg_one")) + " "), document.createTextNode(bgs.map(what).join("; ")));
     const one = bgs.length === 1 ? bgs[0] : null;
-    if (one?.out_at) line.append(el("span", "muted", ` · ${t("web.main.bg_output", { ago: ago(one.out_at) })} `), el("code", null, one.out || "—"));
-    if (dir) meta.append(el("span", "sep", "·"));
+    if (one?.out_at) line.append(el("span", "muted", `, ${t("web.main.bg_output", { ago: ago(one.out_at) })} `), el("code", null, one.out || "—"));
+    if (dir) meta.append(el("span", "sep"));
     meta.append(line);
-    tip.push(...bgs.map((b) => `${t("web.main.bg_one")} ${what(b)}${b.out_at ? ` · ${t("web.main.bg_output", { ago: ago(b.out_at) })} ${b.out || "—"}` : ""}`));
+    tip.push(...bgs.map((b) => `${t("web.main.bg_one")} ${what(b)}${b.out_at ? `, ${t("web.main.bg_output", { ago: ago(b.out_at) })} ${b.out || "—"}` : ""}`));
   }
   // will become a mini-hub after the current task (core/minihub.py) — until then it works the old way, on its own
   if (s.minihub_pending) {
-    if (meta.childNodes.length) meta.append(el("span", "sep", "·"));
+    if (meta.childNodes.length) meta.append(el("span", "sep"));
     const line = el("span", "muted", s.minihub_pending[0].toUpperCase() + s.minihub_pending.slice(1));
     meta.append(line);
     tip.push(t("web.main.pending_general_tip", { text: line.textContent }));
   }
   // a mini-hub with uncommitted changes in its folder: executors do not see them — it hands the sorting to them (core/minihub.py)
   if (s.minihub_dirty) {
-    if (meta.childNodes.length) meta.append(el("span", "sep", "·"));
+    if (meta.childNodes.length) meta.append(el("span", "sep"));
     const line = el("span", "muted", s.minihub_dirty[0].toUpperCase() + s.minihub_dirty.slice(1));
     meta.append(line);
     tip.push(t("web.main.dirty_tip", { text: line.textContent }));
@@ -371,7 +391,7 @@ function stopsLine(a) {
   if (a.alarm === "failed") return t("web.main.stops_failed", { code: String(a.check) });
   if (a.alarm === "skipped") return t("web.main.stops_skipped", { count: days(a.asked) });
   const last = a.done ? t("web.main.stops_last", { count: days(a.done) }) : t("web.main.stops_never");
-  return a.asked ? last + " · " + t("web.main.stops_asked", { count: days(a.asked) }) : last;
+  return a.asked ? last + ", " + t("web.main.stops_asked", { count: days(a.asked) }) : last;
 }
 
 function empty(title, text) {
@@ -901,13 +921,13 @@ function feed(s, live) {
   if (["busy", "starting"].includes(s.state)) {
     const w = el("div", "row working"), sp = el("span", "g spin", SPIN[0]), txt = el("span", "b");
     sp.setAttribute("aria-hidden", "true");
-    const tm = el("span", "muted elapsed", ` · ${elapsed(s.since)}`);
+    const tm = el("span", "muted elapsed", `, ${elapsed(s.since)}`);
     tm.dataset.since = s.since;
     // recap — what it is working on now, like the line next to the spinner in Claude Code
     const recap = s.state === "busy" && s.recap && s.recap.ts >= s.since ? s.recap.text : "";
     txt.append(document.createTextNode(recap || (s.state === "starting" ? t("web.main.starting") : t("web.main.working"))), tm,
       el("span", "muted", s.state !== "busy" ? "" : (s.pending || []).some((r) => r.tool === "AskUserQuestion")
-        ? ` · ${t("web.main.esc_close")}` : ` · ${t("web.main.esc_stop")}`));   // Esc closes an open question first
+        ? `, ${t("web.main.esc_close")}` : `, ${t("web.main.esc_stop")}`));   // Esc closes an open question first
     w.append(sp, txt);
     inner.append(w);
   }
@@ -915,7 +935,7 @@ function feed(s, live) {
   for (const b of s.background || []) {
     const w = el("div", "row working bg"), sp = el("span", "g spin", SPIN[0]), txt = el("span", "b");
     sp.setAttribute("aria-hidden", "true");
-    const tm = el("span", "muted elapsed", ` · ${elapsed(b.since)}`);
+    const tm = el("span", "muted elapsed", `, ${elapsed(b.since)}`);
     tm.dataset.since = b.since;
     txt.append(el("span", "muted", (b.kind === "agent" ? t("web.main.bg_row_agent") : t("web.main.bg_row_command")) + " "),
       document.createTextNode(b.title || b.id), tm);
@@ -1065,8 +1085,11 @@ const pinned = () => (topRow.parentNode === $("main") ? [topRow] : []);
 const side = el("section", "side");
 side.setAttribute("aria-label", t("web.main.session_panel"));
 side.hidden = true;
-const narrow = matchMedia("(max-width: 760px)");
-narrow.addEventListener("change", () => render());
+// the panel is "narrow" also in a book fold (hinge.js): the chat there is one half of the screen, so the panel opens over
+// it by a button, with no dividers, as on a phone
+const narrowQuery = matchMedia("(max-width: 760px)");
+const narrow = { get matches() { return narrowQuery.matches || book(); } };
+narrowQuery.addEventListener("change", () => render());
 let sideWide = localStorage.getItem("hub.side") !== "closed";
 let sideSheet = null;   // narrow screen: the session whose panel is open over the feed
 let sideNow = { title: "", open: false };
@@ -1078,17 +1101,20 @@ function setSide(name, open) {
   render();
 }
 // dividers beside the list on the left and the panel on the right (both sidebars can be moved, collapsed and pulled
-// out): dragging sets the width; dragging to the edge folds (closes, for the right one); dragging from the edge pulls it
+// out): dragging sets the width; dragging to the edge folds (closes, for the right one; the list stops at its minimum and
+// folds only a little further, see LEFT); dragging from the edge pulls it
 // out; a click folds or unfolds; the keyboard arrows change the width. Widths are remembered in the browser; a narrow
 // screen has no dividers — there the panels open with buttons, as before
-const LEFT = { min: 200, max: 520, def: 272, fold: 140 }, RIGHT = { min: 300, max: 760, fold: 220 };
+// the list: dragged left it stops at min; 48 px further (fold) it pales and, released there, folds like the "Hide" button
+const LEFT = { min: 200, max: 520, def: 272, fold: 152 }, RIGHT = { min: 300, max: 760, fold: 220 };
 let leftW = Number(localStorage.getItem("hub.leftW")) || 0;   // 0 — responsive theme default until the owner resizes
 if (leftW === LEFT.def) leftW = 0;   // earlier versions wrote the default width on every fold or unfold: that is not a chosen width
 let leftFolded = localStorage.getItem("hub.leftFolded") === "1";
 let rightW = Number(localStorage.getItem("hub.rightW")) || 0;   // 0 — the default, from CSS
 const clampW = (w, k) => Math.round(Math.min(k.max, Math.max(k.min, w)));
 // Settings keep the side column open: their sections are there (a folded column is not unfolded for good)
-function applyWidths(left = leftFolded && S.selected !== ":settings" ? 0 : leftW || null, right = rightW) {
+// (in a book fold the list is the left half of the screen and stays: it is never folded there)
+function applyWidths(left = leftFolded && S.selected !== ":settings" && !book() ? 0 : leftW || null, right = rightW) {
   const a = $("app");
   a.style.setProperty("--left-w", left === null ? `var(--sidebar-default-width, ${LEFT.def}px)` : `${left}px`);
   if (right) a.style.setProperty("--right-w", `${right}px`); else a.style.removeProperty("--right-w");
@@ -1125,51 +1151,91 @@ function grip(which) {
   g.setAttribute("aria-label", left ? t("web.main.grip_left") : t("web.main.grip_right"));
   g.tabIndex = 0;
   g.title = left ? t("web.main.grip_left_hint") : t("web.main.grip_right_hint");
+  // the list's handle has a tip of its own: "release to hide" while a drag is past the fold line, "drag or click to show"
+  // on a folded list (there the native title would be a second tip)
+  const tip = left ? el("span", "grip-tip") : null;
+  if (tip) { tip.setAttribute("aria-hidden", "true"); g.append(tip); }
+  const tipNow = (folding) => {
+    if (!tip) return;
+    tip.textContent = folding ? t("web.main.grip_left_release") : leftFolded ? t("web.main.grip_left_show") : "";   // open and not dragged: nothing to say
+    g.title = leftFolded || folding ? "" : t("web.main.grip_left_hint");
+  };
+  if (left) {   // .hot — a mouse is over the handle (a finger's tap leaves no stuck hover, and no hover media query is needed)
+    g.addEventListener("pointerenter", (e) => { tipNow(false); g.classList.toggle("hot", e.pointerType === "mouse"); });
+    g.addEventListener("pointerleave", () => g.classList.remove("hot"));
+    g.addEventListener("focus", () => tipNow(false));
+    // the text follows the list however it was folded (the Clean button, a plugin's request, a page opened folded)
+    addEventListener("hub-sidebar-changed", () => tipNow(g.classList.contains("folding")));
+    tipNow(false);
+  }
   const fromLeft = left !== (pageDir === "rtl");   // a right-to-left page has the session list on the right
   const widthAt = (x) => (fromLeft ? x : innerWidth - x);
   const now = () => (left ? (leftFolded ? 0 : $("app").querySelector("aside").getBoundingClientRect().width) : sideNow.open ? $("app").querySelector(".side").getBoundingClientRect().width : 0);
-  const toggle = () => (left ? setLeft(leftW, !leftFolded) : setSide(sideNow.name, !sideNow.open));
+  const toggle = () => { if (left) { setLeft(leftW, !leftFolded); tipNow(false); } else setSide(sideNow.name, !sideNow.open); };
   let drag = null;
   const move = (e) => {
     if (!drag) return;
     drag.moved = drag.moved || Math.abs(e.clientX - drag.x) > 3;
     if (!drag.moved) return;
-    const w = Math.max(0, widthAt(e.clientX));
-    if (left) applyWidths(Math.min(LEFT.max, w), rightW);
-    else if (sideNow.open) applyWidths(leftFolded ? 0 : leftW || null, Math.min(RIGHT.max, Math.max(RIGHT.fold, w)));
-    g.classList.toggle("folding", w < (left ? LEFT.fold : RIGHT.fold));
+    // a list pulled out of the fold is not "about to hide": it stays hidden when let go short of the line, with no warning
+    const w = Math.max(0, widthAt(e.clientX)), folding = w < (left ? LEFT.fold : RIGHT.fold) && !(left && drag.wasFolded);
+    if (left) {   // not narrower than the minimum: past it the list stands still and only pales before it folds
+      applyWidths(clampW(w, LEFT), rightW);
+      $("app").classList.toggle("left-folding", folding);
+      if (folding !== g.classList.contains("folding")) tipNow(folding);
+    } else if (sideNow.open) applyWidths(leftFolded ? 0 : leftW || null, Math.min(RIGHT.max, Math.max(RIGHT.fold, w)));
+    g.classList.toggle("folding", folding);
   };
-  const up = (e) => {
+  const stop = () => {
     document.removeEventListener("pointermove", move);
     document.removeEventListener("pointerup", up);
+    document.removeEventListener("pointercancel", cancel);
     document.body.classList.remove("resizing");
     g.classList.remove("dragging", "folding");
+    if (left) $("app").classList.remove("left-folding");
+  };
+  const cancel = () => {   // the browser took the pointer (a touch or pen gesture, the window lost focus): back to what was set
+    stop();
+    drag = null;
+    applyWidths();
+    tipNow(false);
+  };
+  const up = (e) => {
+    stop();
     const d = drag;
     drag = null;
     if (!d) return;
     if (!d.moved) return toggle();
     const w = widthAt(e.clientX);
-    if (left) setLeft(w, w < LEFT.fold);
-    else setRight(w);
+    if (left) { setLeft(w, w < LEFT.fold); tipNow(false); } else setRight(w);
   };
   g.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    drag = { x: e.clientX, moved: false };
+    drag = { x: e.clientX, moved: false, wasFolded: left && leftFolded };
     g.classList.add("dragging");
     document.body.classList.add("resizing");
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", cancel);
   });
   g.addEventListener("keydown", (e) => {
     const step = e.shiftKey ? 64 : 16, dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (dir) { e.preventDefault(); const w = now() + (fromLeft ? dir : -dir) * step; return left ? setLeft(w, w < LEFT.fold) : setRight(w); }
+    if (dir && left) {   // ← at the minimum folds the list like the button, → on a folded list shows it at its width
+      e.preventDefault();
+      const d = fromLeft ? dir : -dir, w = now();
+      if (leftFolded) { if (d > 0) toggle(); return; }
+      if (d < 0 && w <= LEFT.min) return e.repeat ? undefined : toggle();   // a held key shrinks the list to the minimum and stops there
+      return setLeft(w + d * step, false);
+    }
+    if (dir) { e.preventDefault(); return setRight(now() + (fromLeft ? dir : -dir) * step); }
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
   });
   return g;
 }
 const grips = { left: grip("left"), right: grip("right") };
 applyWidths();
+addEventListener("hub-fold", () => { applyWidths(); render(); });   // a fold appeared, went or changed its kind
 
 // whether the panel is open for this session (it shows when a plugin fills it): the core's own choice, not the markup
 const sideOpen = (name) => (narrow.matches ? sideSheet === name : sideWide);
@@ -1306,12 +1372,27 @@ function savedScroll() {
 }
 let restore = savedScroll();   // {name, gap, ts}: waits until the feed gains height (the snapshot arrives in parts)
 if (restore) restore.until = Date.now() + 10000;
-function rememberScroll(f, name) {
+// the place goes to the storage (synchronous, slow in a phone's WebView) not on every scroll event: what each feed said last is
+// kept here and written once in a while, and at once when the page is left (the reload that restores it comes after that)
+const scrollNote = new Map();   // name -> {gap, away}: the last reading of that feed, in the order the feeds spoke
+let scrollTimer = 0;
+function flushScroll() {
+  clearTimeout(scrollTimer); scrollTimer = 0;
+  const notes = [...scrollNote];
+  scrollNote.clear();
   try {
-    const gap = f.scrollHeight - f.scrollTop - f.clientHeight;
-    if (away[name] && gap > 4) sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ name, gap: Math.round(gap), ts: Date.now() }));
-    else if (savedScroll()?.name === name) sessionStorage.removeItem(SCROLL_KEY);
+    for (const [name, n] of notes) {
+      if (n.away && n.gap > 4) sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ name, gap: Math.round(n.gap), ts: Date.now() }));
+      else if (savedScroll()?.name === name) sessionStorage.removeItem(SCROLL_KEY);
+    }
   } catch { /* storage is unavailable — no restoring */ }
+}
+addEventListener("pagehide", flushScroll);
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushScroll(); });
+function rememberScroll(f, name, gap = f.scrollHeight - f.scrollTop - f.clientHeight) {
+  scrollNote.delete(name);   // the latest speaks last
+  scrollNote.set(name, { gap, away: !!away[name] });
+  if (!scrollTimer) scrollTimer = setTimeout(flushScroll, 250);
 }
 // whether the feed is pinned to the bottom — kept on the node itself: it lives across redraws, and there is a single scroll listener on it
 function follow(f, pinned, name) {
@@ -1345,7 +1426,7 @@ function follow(f, pinned, name) {
     // before the next frame — the scroll event comes before ResizeObserver and saw the gap (otherwise the owner would
     // have to scroll down to the last message on coming back to a session)
     f.__pinned = !away[name] && !newMark[name]?.hold && (f.__pinned || gap < NEAR);
-    if (!f.dataset.restoring) rememberScroll(f, name);
+    if (!f.dataset.restoring) rememberScroll(f, name, gap);
     syncNew(f, name);
     // the place the reader is at, once a frame; the page's own scroll that puts the row back keeps it, any other page scroll
     // (a jump to a message, a search hit, a redraw to another place) is a new place: the row is taken again
@@ -1533,7 +1614,7 @@ function renderMain0() {
   }
 }
 
-onRender(() => { renderMain(); renderList(); busNews(); landCard(); });
+onRender(() => { renderMain(); renderList(); busNews(); landCard(); }, () => renderMain());
 // a card link in the text (markdown.js:linkCards) at the address the page is already at: no hashchange, land on it anew;
 // a plugin that opened the card itself (hub.cardAt) has stopped the press: the page does not go there
 document.addEventListener("click", (e) => {
@@ -1553,7 +1634,13 @@ function swap(fn, changed) {
   if (!changed || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return fn();
   const root = document.documentElement;
   root.classList.add("vt-pane");
-  const t = document.startViewTransition(fn);
+  const screen = $("app").dataset.view;
+  const t = document.startViewTransition(() => {
+    fn();
+    // a phone moving between the list and a page: main was not on the screen (or leaves it), so its dissolve is a blank screen
+    // for its first frames; the new screen simply comes instead
+    if (narrow.matches && $("app").dataset.view !== screen) root.classList.remove("vt-pane");
+  });
   t.finished.finally(() => { if (root.__vt === t) root.classList.remove("vt-pane"); }).catch(() => {});
   t.ready.catch(() => {});             // interrupted by a new transition: "Transition was skipped" is not a page error
   t.updateCallbackDone.catch(() => {});
@@ -1565,9 +1652,13 @@ window.addEventListener("hashchange", () => {
   rememberBeforeSettings(lastHash);
   S.selected = readHash();   // the "Reply" target stays with its own thread (drafts.js)
   lastHash = location.hash;   // after readHash: a #/theme/<id> link has become #/settings/theme there
-  inSettings();
-  if ((prev === ":settings") !== (S.selected === ":settings")) applyWidths();
-  swap(() => { render(); sync(S.cur?.name || S.selected); }, prev !== S.selected);
+  // the Settings frame (the side column, the widths) changes in the same step as the pane: a view transition runs its callback
+  // a few frames later, and with the frame switched first the column stood empty (only the foot) until the page came
+  swap(() => {
+    inSettings();
+    if ((prev === ":settings") !== (S.selected === ":settings")) applyWidths();
+    render(); sync(S.cur?.name || S.selected);
+  }, prev !== S.selected);
 });
 S.selected = readHash();
 lastHash = location.hash;
@@ -1623,7 +1714,7 @@ const tick = (n, v) => {
 setInterval(() => {
   for (const n of document.querySelectorAll(`.elapsed${OWN}`)) {
     const v = elapsed(Number(n.dataset.since));
-    if (n.textContent.replace(/^ · /, "") !== v) tick(n, ` · ${v}`);
+    if (n.textContent.replace(/^, /, "") !== v) tick(n, `, ${v}`);
   }
   for (const n of document.querySelectorAll(`.step-run[data-since]${OWN}`)) tick(n, stepText(n.dataset.tool, Number(n.dataset.since), !!n.dataset.head));
   for (const n of document.querySelectorAll(`[data-next]${OWN}`)) tick(n, inTime(Number(n.dataset.next)));
