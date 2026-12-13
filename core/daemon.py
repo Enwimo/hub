@@ -3807,7 +3807,9 @@ class Hub:
         if not hasattr(self, "netprobes"):
             self.netprobes = {}
         if route not in self.netprobes:
-            env = lambda: {**platforms.current.owner_env(os.environ), **catalog.user_env()}  # noqa: E731
+            from core import proxy
+            def env():
+                return proxy.apply({**platforms.current.owner_env(os.environ), **catalog.user_env()}, engines.CLAUDE)
             self.netprobes[route] = netprobe.Prober(env, probe=netprobe.allowed) if route else netprobe.Prober(env)
         return self.netprobes[route].up()
 

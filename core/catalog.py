@@ -742,7 +742,7 @@ def _declared(path):
     return manifest, plugin, found
 
 
-def plugin_servers(path, key=None):
+def plugin_servers(path, key=None, network=None):
     """The MCP a plugin brings: --strict-mcp-config drops such servers, and the session is left without the tools
     (Atlassian). We pass them ourselves under the name `plugin:<plugin>:<server>`: Claude Code stores the login (OAuth)
     under it, so the server connects without a new login. Which servers — declared_servers. key (`<name>@<set>`) is
@@ -759,6 +759,9 @@ def plugin_servers(path, key=None):
         if isinstance(spec, dict) and options.get(name) is None and spec.get("default") is not None:
             options = {**options, name: spec["default"]}   # an option never entered takes the default of plugin.json
     session_vars = {**platforms.current.owner_env(os.environ), **user_env()}
+    if network:
+        from core import proxy
+        session_vars = proxy.merge(session_vars, network)
     ref = re.compile(r"\$\{(?:user_config\.([^}]*)|([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?)\}")
     # a non-string option goes as JSON; null in the settings is the same as no value
     text = lambda x: x if isinstance(x, str) else json.dumps(x)  # noqa: E731
@@ -871,7 +874,7 @@ def write_private(path, data):
         raise
 
 
-def expand_server_env(server):
+def expand_server_env(server, network=None):
     """The env of an MCP server from the settings (hub.json -> mcp) may refer to itself from the hub environment, like
     browser.env (modules/browser/browsers.py:env()): "$PATH" is expanded to the real PATH rather than going into the
     session's mcp.json as a literal string (2026-10-13: an MCP server without system paths in PATH failed with
@@ -879,10 +882,23 @@ def expand_server_env(server):
     env = server.get("env")
     if not isinstance(env, dict):
         return server
-    return {**server, "env": expand_self_ref(env, os.environ)}
+    base = os.environ
+    if network:
+        from core import proxy
+        base = proxy.merge(base, network)
+    return {**server, "env": expand_self_ref(env, base)}
 
 
-def project_mcp_file(path, cwd, state_dir, name):
+def _unsafe_servers(servers, network):
+    """Names only. Protect a login the session inherited in Auto as well as an explicit route."""
+    if not servers:
+        return set()
+    from core import proxy
+    env = network or {**os.environ, **user_env()}
+    return {k for k, v in servers.items() if proxy.exposes(k, v, env)}
+
+
+def project_mcp_file(path, cwd, state_dir, name, network=None):
     """The project's .mcp.json for --mcp-config. claude takes that file whole, so the servers the project switched off
     (`disabledMcpjsonServers`, core/mcplogin.rejected) would come up all the same: without them it is a copy in the
     session's folder (in the state folder, outside the project's git tree, 0600: the env of the servers may hold keys; a copy that cannot be written fails the launch, as
@@ -896,6 +912,8 @@ def project_mcp_file(path, cwd, state_dir, name):
         return path
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     off = mcplogin.rejected(cwd) & set(servers) if isinstance(servers, dict) else None
+    if off is not None:
+        off.update(_unsafe_servers(servers, network))
     d = os.path.join(state_dir, "sessions", name)
     copy = os.path.join(d, "project-mcp.json")
     if not off:
@@ -947,7 +965,8 @@ def repo_tools(tools, catalog, cfg, cwd, project):
     return have
 
 
-def launch_flags(tools, cfg, catalog, kind, cwd, project, state_dir, name, effort=None, model=None, deny=()):
+def launch_flags(tools, cfg, catalog, kind, cwd, project, state_dir, name, effort=None, model=None, deny=(),
+                 engine=engines.CLAUDE):
     """`claude` flags for a session's set: plugins (--plugin-dir), MCP (--mcp-config), connector isolation; deny is
     further session prohibitions (mini-hub: edits in its own folder, core/minihub.deny)."""
     flags = ["--setting-sources", cfg.get("setting_sources") or "project,local"]
@@ -955,14 +974,16 @@ def launch_flags(tools, cfg, catalog, kind, cwd, project, state_dir, name, effor
     # SendMessage/ListAgents send through Claude Code sockets bypassing the core: not in the journal, no queue and no
     # receipts (32 of them in a day)
     flags += ["--disallowedTools", *NO_TOOLS, *deny] + effort_flags(cfg, effort, model) + model_flags(cfg, model)
-    dirs, servers = _set_of(tools, cfg, catalog, kind)
+    from core import proxy
+    network = proxy.variables(engine)
+    dirs, servers = _set_of(tools, cfg, catalog, kind, network)
     flags += dirs
     if not cfg.get("connectors"):
         flags.append("--strict-mcp-config")  # only what the core passed
         project_mcp = project_mcp_path(cfg, cwd, project)
         if project_mcp:
             # project MCP (owner decision 2026-09-29: load everything a project brings) - except what its owner switched off
-            flags += ["--mcp-config", project_mcp_file(project_mcp, cwd, state_dir, name)]
+            flags += ["--mcp-config", project_mcp_file(project_mcp, cwd, state_dir, name, network)]
     if servers:
         d = os.path.join(state_dir, "sessions", name)
         os.makedirs(d, exist_ok=True)
@@ -972,14 +993,15 @@ def launch_flags(tools, cfg, catalog, kind, cwd, project, state_dir, name, effor
     return flags
 
 
-def session_servers(tools, cfg, catalog, kind, **_):
+def session_servers(tools, cfg, catalog, kind, engine=engines.CLAUDE, **_):
     """The MCP servers of a session's set, as launch_flags puts them in the session's own --mcp-config (the project's
     .mcp.json aside), with nothing written: a tool granted mid-turn is connected to the running process with them
     (hosts/streamjson.mcp_set)."""
-    return _set_of(tools, cfg, catalog, kind)[1]
+    from core import proxy
+    return _set_of(tools, cfg, catalog, kind, proxy.variables(engine))[1]
 
 
-def _set_of(tools, cfg, catalog, kind):
+def _set_of(tools, cfg, catalog, kind, network):
     """(--plugin-dir flags, MCP servers) of a session's set: base, the hub's own, granted, and what each brings."""
     ids = list(cfg.get("base") or []) + (list(cfg.get("hub_tools") or []) if kind == "hub" else []) + list(tools)
     ids = [RENAMED.get(tid, tid) if tid not in catalog else tid for tid in ids]
@@ -993,7 +1015,7 @@ def _set_of(tools, cfg, catalog, kind):
             continue
         if t["kind"] == "plugin":
             flags += ["--plugin-dir", t["path"]]
-            own = plugin_servers(t["path"], tid)
+            own = plugin_servers(t["path"], tid, network)
             servers.update(own)
             plugins_own.update(own)
         elif t["kind"] == "mcp":
@@ -1002,7 +1024,7 @@ def _set_of(tools, cfg, catalog, kind):
                 sys.stderr.write(f"catalog: mcp {tid!r:.60}: as={key!r:.80} is a plugin's server name — connected "
                                  "under its id\n")
                 key = tid
-            servers[key] = expand_server_env(t["server"])
+            servers[key] = expand_server_env(t["server"], network)
             plugins_own.discard(key)   # a catalog id that is itself plugin:<p>:<s> replaced the plugin's server
     for n in cfg.get("mcp_deny") or ():   # a plugin server the owner switched off on this machine
         # only what a plugin brought (not a catalog server); a stray entry (a list, a number) is skipped
@@ -1016,6 +1038,8 @@ def _set_of(tools, cfg, catalog, kind):
                 (catalog.get(k.rsplit(":", 1)[-1]) or {}).get("kind") == "mcp"]:
         sys.stderr.write(f"catalog: {key} — the same server is granted from the catalog ({key.rsplit(':', 1)[-1]}), one "
                          "connection comes up: the catalog's\n")
+        del servers[key]
+    for key in _unsafe_servers(servers, network):
         del servers[key]
     return flags, servers
 
@@ -1089,7 +1113,8 @@ def service_env(base=None):
     sessions sent them all to another model (2026-10-27: `modelcall model=haiku` answered from opus). Sessions and
     executors keep user_env with it. A person's own provider in this environment (own_provider) keeps the names: there
     they are how the person names the provider's models."""
-    env = {**(base or {}), **user_env()}
+    from core import proxy
+    env = proxy.apply({**(base or {}), **user_env()}, engines.CLAUDE)
     return env if own_provider(env) else {k: v for k, v in env.items() if not model_remap(k)}
 
 

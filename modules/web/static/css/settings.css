@@ -442,6 +442,14 @@ main > .head.set-head { display: none; }
 .engines .eng-block .ac { max-width: none; }
 .engines .eng-code { display: flex; gap: var(--space-2); padding-bottom: var(--space-3); }
 .engines .eng-code input { flex: 1; min-width: 0; }
+.eng-proxy .sp-row, .eng-proxy .proxy-form { flex-wrap: wrap; }
+.eng-proxy .sp-l { flex: 1 1 15em; }
+.eng-proxy .proxy-info { padding-top: var(--space-3); }
+.eng-proxy .proxy-form { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; }
+.eng-proxy .proxy-form .sp-r { margin-inline-start: auto; }
+.eng-proxy .proxy-form .proxy-fields { display: grid; flex: 1 1 18em; min-width: 0; padding: 0; }
+.eng-proxy .proxy-form .proxy-fields:empty, .eng-proxy .proxy-form .sp-h:empty { display: none; }
+.eng-proxy .proxy-form > .sp-h { flex-basis: 100%; }
 .engines .eng-how { margin: 0; }
 .engines a.btn { text-decoration: none; }   /* «Sign in to Claude» is a link to Anthropic's page drawn as a button */
 .engines .eng-block .ac-note:empty { display: none; }

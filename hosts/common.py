@@ -23,7 +23,7 @@ DENY = [f"Bash({path}{tool}:*)" for tool in ("pkill", "killall") for path in (""
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def write_hook_settings(path, python=None, liaison=False, spec=False, critic=False):
+def write_hook_settings(path, python=None, liaison=False, spec=False, critic=False, network=None):
     """The core's hooks for four moments, the DENY ban and a refusal with a hint (hooks/deny_hint.py), nothing else.
     Python is the same as the core's (there is no `python3` on Windows). liaison — the settings of the bus's liaison
     only: its guard (hooks/liaison_guard.py) on every tool call closes the shell down to `hub …` commands. spec — an
@@ -52,10 +52,12 @@ def write_hook_settings(path, python=None, liaison=False, spec=False, critic=Fal
     # the PowerShell tool (Claude Code on Windows): Stop-Process -Name gets the same refusal, there are no `if` rules for it
     hooks["PreToolUse"].append({"matcher": "PowerShell", "hooks": [{**hint, "timeout": 10}]})
     settings = {"hooks": hooks, "permissions": {"deny": DENY}}
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=1)
-    platforms.current.replace(tmp, path)
+    # Claude can load user or project settings after the process environment. Its --settings file
+    # takes precedence. Keep credentials off argv and give even the temporary file private permissions.
+    from core import catalog
+    if network:
+        settings["env"] = network
+    catalog.write_private(path, settings)
     return path
 
 
@@ -71,9 +73,16 @@ class Trees:
     kept_told = None  # (pid, marker) already put there: once per process
     orphans = False  # hub.json -> tree.end_orphans: the servers a claude that is gone left behind are stopped (end_orphans)
 
-    def spec_settings(self):
-        """An executor in spec mode: the core's hooks plus its guard on the file edits (hooks/spec_guard.py)."""
-        return write_hook_settings(os.path.join(self.state_dir, "hooks-settings-spec.json"), spec=True)
+    def launch_settings(self, spec=False):
+        """Refresh the shared file when the proxy is set, replaced or cleared. A spec keeps its own guard."""
+        from core import engines, proxy
+        network = proxy.variables(engines.CLAUDE)
+        if spec:
+            return write_hook_settings(os.path.join(self.state_dir, "hooks-settings-spec.json"), spec=True, network=network)
+        if network or getattr(self, "_had_proxy", False):
+            write_hook_settings(self.settings, network=network)
+            self._had_proxy = bool(network)
+        return self.settings
 
     def critic_settings(self):
         """A critic session (core/critic.py): the core's hooks plus its guard — only reading (hooks/critic_guard.py)."""

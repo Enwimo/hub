@@ -2298,7 +2298,7 @@ class Web:
                  "pool": bool((cx.get("pool") or {}).get("on")) if e == engines.CODEX else bool(claude_pool)}
                 for e in engines.ENGINES]
 
-    def engines_detail(self, local=False):
+    def engines_detail(self, local=False, values=False):
         """GET /api/engines — «Settings → Accounts»: the rows of snap.engines with each engine's program and sign-in as
         «Setup» checks them (modules/setup: the version, the hub's own copy, an install or a sign-in under way, the
         account); its probes are cached there (a minute; a sign-in five). An engine that is off has no sign-in row.
@@ -2329,7 +2329,21 @@ class Web:
             rows.append({**row, "program": prog, "sign_in": login})
         whole = bool(((self.tail.reader.state.get("engines") or {}).get("codex_only_host")))
         here = bool(local and hasattr(s, "has_screen") and s.has_screen(True) is not False)
-        return 200, {"engines": rows, "codex_only_host": whole, "here": here}
+        from core import proxy
+        return 200, {"engines": rows, "codex_only_host": whole, "here": here, "proxy": proxy.view(cfg, values)}
+
+    def proxy_set(self, body):
+        """One private setting, no event with its contents and no exception text in a response."""
+        from core import proxy
+        try:
+            proxy.save(body)
+        except proxy.Conflict:
+            return 409, {"error": self.t("web.proxy.stale")}
+        except (ValueError, RecursionError):
+            return 400, {"error": self.t("web.proxy.invalid")}
+        except OSError:
+            return 500, {"error": self.t("web.proxy.write_error")}
+        return 200, {"ok": True}
 
     def engines_set(self, body):
         """POST /api/engines {do: allow | deny | main, engine, move?} — «Settings → Accounts», the owner's word as
@@ -3761,7 +3775,9 @@ class Web:
                     code, out = web.voice_local()
                     return self.send(code, json.dumps(out, ensure_ascii=False))
                 if urlparse(self.path).path == "/api/engines":   # «Settings → Accounts»: each engine's program and sign-in
-                    code, out = web.engines_detail(access.local(self.headers.get("Host"), self.client_address[0], headers=self.headers))
+                    from modules.web import secretsweb
+                    via = secretsweb.via(web, self)
+                    code, out = web.engines_detail(via == "local", via in secretsweb.VALUES_VIA)
                     return self.send(code, json.dumps(out, ensure_ascii=False))
                 if urlparse(self.path).path == "/api/setup":   # Settings -> Setup: the checklist of a new hub
                     full = (parse_qs(urlparse(self.path).query).get("full") or ["1"])[0] != "0"
@@ -4079,6 +4095,13 @@ class Web:
                     return web.setup_bundle(self)
                 if self.path == "/api/secrets/fill":   # `hub secret fill` (modules/secrets): the value goes into the agents' Chrome
                     return self.send(*web.secret_fill(body))
+                if self.path == "/api/engines" and body.get("do") == "proxy":
+                    from modules.web import secretsweb
+                    via = secretsweb.via(web, self)
+                    if via not in secretsweb.VALUES_VIA:
+                        return self.send(*secretsweb.refused(web, via))
+                    code, out = web.proxy_set(body)
+                    return self.send(code, json.dumps(out, ensure_ascii=False))
                 if self.path == "/api/secrets/mask":   # `hub-browser mcp`: a browser tool's answer, the values masked
                     return self.send(*web.secret_mask(body))
                 if self.path.startswith("/api/secrets/"):   # Settings -> Secrets: the owner's vault (modules/web/secretsweb.py)

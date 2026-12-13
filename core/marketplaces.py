@@ -1094,7 +1094,8 @@ def kick(state_dir, proc, now=None):
         return None
     if not isinstance(cfg, dict) or not due(cfg, time.time() if now is None else now):
         return None
-    env = {k: v for k, v in os.environ.items() if k not in ("HUB_SESSION", "HUB_EXTENSION", "HUB_MODULE")}
+    from core import proxy
+    env = {k: v for k, v in proxy.apply(os.environ).items() if k not in ("HUB_SESSION", "HUB_EXTENSION", "HUB_MODULE")}
     env["HUB_STATE_DIR"] = state_dir
     os.makedirs(os.path.join(state_dir, "logs"), exist_ok=True)
     with open(os.path.join(state_dir, "logs", LOG), "a", encoding="utf-8") as log:

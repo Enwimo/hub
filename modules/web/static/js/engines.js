@@ -14,6 +14,7 @@ import { codexBlock } from "./codex.js";
 import { accountsSection, probeSig } from "./accounts.js";
 import { confirmDlg } from "./dialogs.js";
 import { criticSection, refreshCritic } from "./critic.js";
+import { proxySection } from "./proxy.js";
 
 export const engineRows = () => (Array.isArray(S.snap?.engines) ? S.snap.engines : []);
 const rowOf = (id) => engineRows().find((e) => e.id === id);
@@ -349,5 +350,16 @@ export function refreshEngines(wrap) {
     u.append(...[group(null, engineRow(e, by.get(e.id)), { cls: "eng-sec" }), engineBlock(e, by.get(e.id))].filter(Boolean));
     return u;
   };
-  wrap.replaceChildren(group(null, [mainRow()]), ...engineRows().map(unit), note, ...(criticBox ? [criticBox] : []));
+  // Keep the draft in its input while the rest of Accounts refreshes. The server checks its original revision.
+  const editing = wrap.querySelector(".eng-proxy form");
+  const routes = editing?.closest(".eng-proxy") || proxySection(detail?.proxy, engineRows(), async body => {
+    const result = await post("/api/engines", body);
+    if (!result.error || result.status === 409) {
+      delete wrap.dataset.sig;   // the last refresh may already have seen a newer version while editing
+      banner(result.error || t("web.proxy.saved"));
+      drop();
+    }
+    return result;
+  });
+  wrap.replaceChildren(...[group(null, [mainRow()]), ...engineRows().map(unit), note, routes, criticBox].filter(Boolean));
 }

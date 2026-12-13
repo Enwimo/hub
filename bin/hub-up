@@ -84,7 +84,7 @@ else:
 perms.private()   # hub files are for its user only; hubd, the page and modules inherit it (core/perms.py)
 from platforms import TREE_ENV, current as plat  # noqa: E402
 UTF8 = ["-X", "utf8"] if sys.flags.utf8_mode else []   # parts start in UTF-8 at once, without a second launch (utf8_mode)
-from core import appcode, marketplaces, migrate, modlaunch, modrun, shellnext  # noqa: E402
+from core import appcode, engines, marketplaces, migrate, modlaunch, modrun, proxy, shellnext  # noqa: E402
 from core import lock  # noqa: E402
 from core.restart import CHILD, FLAG, HELD, RESTARTED, STOP, UP  # noqa: E402
 
@@ -166,6 +166,11 @@ def net_env(name=None):
     if name == "telegram":
         out.update(telegram_proxy())
     return out
+
+
+def part_env(name):
+    """An explicit route wins over telegram.proxy too. The gateway makes Claude's upstream requests."""
+    return proxy.apply({**os.environ, **net_env(name)}, engines.CLAUDE if name == "gateway" else None)
 
 
 STEADY = 300   # s of work after which a part's exit is not one more in a crash loop (the pause starts from 2 s again)
@@ -261,7 +266,9 @@ def main(argv):
         if name in handles:  # the part's previous life crashed on its own: its handle is no longer needed
             plat.stop_part(procs[name], handles.pop(name))
         # asked: a restart by `hub restart <part>`, not a hub start or a crash: the browser then stops its own Chrome too
-        env = {**os.environ, **net_env(name), **({"HUB_RESTART_ASKED": "1"} if asked else {})}
+        env = part_env(name)
+        if asked:
+            env["HUB_RESTART_ASKED"] = "1"
         if name == "hubd":
             core_life["id"] = env[modrun.CORE_ENV] = uuid.uuid4().hex
         if name in mods:  # core module: port, secret and launch file are in core/modrun.launch
@@ -584,7 +591,7 @@ def start_setup():
         return None
     try:
         return subprocess.Popen([sys.executable, *UTF8, os.path.join(REPO, "modules", "setup", "auto.py"),
-                                 default_state_dir()], stdin=subprocess.DEVNULL, **plat.apart())
+                                 default_state_dir()], env=proxy.apply(os.environ), stdin=subprocess.DEVNULL, **plat.apart())
     except OSError as e:
         say(f"setup: the steps did not start — {e}")
         return None

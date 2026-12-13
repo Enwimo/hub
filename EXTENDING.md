@@ -2370,6 +2370,8 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   page drops them (and Cloudflare Access's `CF_<…>`) from what it passes to a module behind it (`/mod/…`,
   `/api/mod/…`) and from a module's `Set-Cookie` — a module names its own cookies otherwise. `GET/POST /api/page-key`
   and the hint about other accounts of the machine are gone.
+- [Proxy routing](#proxy-routing) (API 1.48, Settings → Accounts) uses the `proxy` field of `GET /api/engines`
+  and `POST /api/engines` with `do: "proxy"`. A server without the field has no such control.
 - The hubs of this machine (API 1.36, "Settings → General → Hubs on this computer", `modules/web/instancesweb.py`):
   `GET /api/instances` — `{hubs: [{name, title, main, me, command, port, running, gone, port_busy, engine, claude,
   signin, password_ok}], add, engines, engine, codex_found, job, unprotected}`: `name` is `""` for the main hub, `me` — the hub of this page, `claude` —
@@ -2528,6 +2530,45 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   A session without `place` is in the group by kind; an executor is under whoever brought it up. To change it, use `POST /api/layout` `{layout, base}` (the whole layout and the `rev` it was computed from; the response is `{seq}`, the new
   `rev`; someone else's `base` is 409 with a reason). `own_icon` on a session is the owner's own icon (the same as in
   `icon`), `POST /api/session/icon` `{session, icon}` (empty removes it).
+
+## Proxy routing
+
+In [Settings → Accounts → Proxy](media/engine-proxy.png) the hub has **Auto**, **Direct** and **Custom proxy**.
+Every registered engine, even one currently off, has **Inherit**, **Direct** and **Custom proxy**. The choice
+belongs to the engine id, so changing the main engine leaves both routes in place.
+
+- **Auto** with **Inherit** keeps each caller's launch environment. Sessions merge the allowed Claude Code user
+  variables into it, including HTTP and HTTPS proxies, even for Codex. Codex service calls use the process environment.
+  The supervisor takes only the bypass list from Claude settings, plus the HTTP and HTTPS proxies for Telegram alone
+  when `telegram.proxy` is true.
+- An explicit engine route wins over the hub route, which wins over those earlier settings. The hub route applies to
+  the parts the supervisor starts (including modules, extensions, updates and Telegram), setup, automatic catalog
+  updates and jobs. An engine route covers its sessions and service calls, including the built-in Claude gateway's
+  upstream connection. This sets environment variables. A program with its own transport may ignore them.
+- **Direct** removes all spellings of `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` and sets `NO_PROXY=*`.
+  **Custom proxy** sets those three to one HTTP or HTTPS URL and replaces the bypass list with the supplied
+  comma-separated hosts plus `127.0.0.1`, `localhost` and `::1`. Lowercase and uppercase agree. Percent-encode
+  special characters in credentials. Each process using the proxy and its children can read the credentials.
+- Pass a proxy to an MCP server through its environment. A server that would put a proxy login in `command`,
+  `args`, `url` or `headers` is skipped with the server name and field in the log. This also protects inherited
+  logins. Other servers and references to a proxy without credentials keep working.
+- Restart the hub after changing its route or to switch all running processes. New engine launches read their own
+  choice immediately. Return an engine to **Inherit** and the hub to **Auto** to remove their saved routes.
+
+The private `proxy.json` in the hub's settings folder holds `hub`, `engines` (by id) and a revision. Absent entries
+mean Auto or Inherit. Each saved entry is `{"mode":"direct"}` or `{"mode":"custom","url":…,"no_proxy":…}`.
+As with an MCP server's environment, values are local plaintext in owner-only files, including Claude's private
+`--settings` file when needed to override user or project settings. Keep these files private. A clean install or a
+hub export does not carry the proxy choices to another machine.
+
+API 1.48 adds `proxy: {rev, values, hub: {mode}, engines: {<id>: {mode, source}}, telegram}` to `GET /api/engines`.
+`source` is `own`, `hub`, or, for inherited Auto, where session variables come from (`claude`, `environment` or
+`both`). `telegram` marks the earlier exception. An unreadable file gives `{broken: true}`. No addresses or bypass
+lists are returned. Only where `values` is true (local, tailnet or a paired phone, as for Secrets) can the owner
+send `POST /api/engines {do: "proxy", rev, engine?, mode, url?, no_proxy?}`. Omit `engine` for the hub. Modes
+are `auto` (hub), `inherit` (engine), `direct` or `custom` (both). Custom always replaces the complete URL and
+optional bypass list together. Success gives `{ok: true}`. A stale revision gives 409, a bad entry 400, an
+unsupported connection 403 and a write failure 500.
 
 ## Session processes after claude exits: `hub.json` → `tree`
 

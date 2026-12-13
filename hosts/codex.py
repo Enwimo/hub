@@ -66,7 +66,7 @@ import time
 import uuid
 
 import platforms
-from core import codexcli, i18n, perms
+from core import codexcli, engines, i18n, perms, proxy
 from hosts import (codex_cmds, codex_items, codex_liaison, codex_life, codex_limits, codex_mcp, codex_rules,
                    codex_set)
 from hosts.codex_items import TOOL_NAMES, answer as _answer, tool as _tool, tool_result as _tool_result  # noqa: F401
@@ -128,7 +128,7 @@ def is_codex(model):
 
 def codex_env(env):
     """The environment of the codex process: without Claude Code's sign-in and gateway."""
-    return {k: v for k, v in env.items() if not k.startswith(CLAUDE_ENV)}
+    return proxy.apply({k: v for k, v in env.items() if not k.startswith(CLAUDE_ENV)}, engines.CODEX)
 
 
 # the mark of a Codex session for the hook (hooks/deny_hint.on_codex): its CODEX_HOME may be an account folder of the pool
@@ -445,7 +445,7 @@ class CodexHost(StreamHost):
             roots, mcp = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins",
                                        "hub-base", "skills")], {}
             flags = self.tool_flags(name=name, tools=tools, kind=kind, cwd=cwd, project=project, effort=effort,
-                                    model=None)
+                                    model=None, engine=engines.CODEX)
         # the liaison reads another hub's words, a critic a repo it must not run: no repo of its folder — neither its
         # hooks and skills nor its rules
         extra = codex_set.collect(flags, roots, mcp, env, cwd=None if liaison or critic else cwd,
@@ -616,7 +616,7 @@ class CodexHost(StreamHost):
             err = (turn.get("error") or {}).get("message") if isinstance(turn.get("error"), dict) else None
             facts.append(("turn.stopped", name, {}))
             facts.append(("turn.result", name, {
-                **codex_items.result_text(proc, status, err),
+                **codex_items.result_text(proc, status, proxy.scrub(err)),
                 "subtype": "success" if status == "completed" else f"error_{status}",
                 "is_error": status != "completed", "duration_ms": turn.get("durationMs"), "turns": 1,
                 "cost_usd": None, "tokens_in": proc.spent[0], "tokens_out": proc.spent[1],
@@ -632,7 +632,7 @@ class CodexHost(StreamHost):
             facts.append(("session.compacted", name, {"ok": True, "before": None, "after": None}))
             facts += [f for done in seams("compacted") for f in done(proc, name)]
         elif method == "error" and not p.get("willRetry"):
-            proc.last_text = str((p.get("error") or {}).get("message") or "Codex error")
+            proc.last_text = proxy.scrub(str((p.get("error") or {}).get("message") or "Codex error"))
         else:   # the rest goes to the slices: limits and sign-in (codex_limits), rules and plan (codex_rules), …
             facts = [f for notice in seams("notice") for f in notice(proc, name, method, p)]
         return facts
@@ -671,7 +671,7 @@ class CodexHost(StreamHost):
                     timer.daemon = True
                     timer.start()
                     return []
-                print(f"codex: {method} {name}: {msg['error']}", file=sys.stderr, flush=True)
+                print(proxy.scrub(f"codex: {method} {name}: {msg['error']}"), file=sys.stderr, flush=True)
                 proc.popen.terminate()
                 return []
             res = msg.get("result") or {}
@@ -722,8 +722,8 @@ class CodexHost(StreamHost):
         if n > RETRIES:
             proc.refused.pop(id(inp), None)
             proc.sent.discard(proc.message_of.pop(id(inp), None))
-            print(f"codex: {method} {name} refused {n - 1} times in a row, the input is dropped: {msg.get('error')}", file=sys.stderr,
-                  flush=True)
+            print(proxy.scrub(f"codex: {method} {name} refused {n - 1} times in a row, the input is dropped: {msg.get('error')}"),
+                  file=sys.stderr, flush=True)
             return
         proc.refused[id(inp)] = n
         proc.backlog.insert(0, inp)

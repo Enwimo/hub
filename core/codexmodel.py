@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 
-from core import catalog, engines
+from core import catalog, engines, proxy
 
 WATCH_MODEL = "gpt-6-luna"   # owner decision q621320: the watcher, summaries and the core's model — gpt-6-luna
 WATCH_EFFORT = "low"
@@ -122,7 +122,7 @@ def env(state_dir=None, base=None, at=None):
     Codex pool's active account's, for ask), without Claude's sign-in and the hub's variables. A command a caller builds
     itself (the critic's codex exec, --version) runs in the hub folder: an account folder needs its arguments too."""
     base = os.environ if base is None else base
-    return {**{k: v for k, v in base.items() if not k.startswith(CLAUDE_ENV)},
+    return {**{k: v for k, v in proxy.apply(base, engines.CODEX).items() if not k.startswith(CLAUDE_ENV)},
             "CODEX_HOME": at or os.path.join(state_dir_of(state_dir), "codex-home")}
 
 
@@ -221,7 +221,7 @@ def _spent(state_dir, by, model, spent):
 
 
 def _failed(cls, text, spent):
-    e = cls(text)
+    e = cls(proxy.scrub(text))
     e.spent = tuple(spent)
     return e
 
@@ -322,12 +322,12 @@ def run(cmd, text, prompt, schema, model, effort, timeout, run_env, cwd=None, de
                 last = (params.get("tokenUsage") or {}).get("last") or {}
                 spent = [spent[0] + (last.get("inputTokens") or 0), spent[1] + (last.get("outputTokens") or 0)]
             elif method == "error" and not params.get("willRetry"):
-                raise _failed(Error, f"codex: {json.dumps(params.get('error'), ensure_ascii=False)[:300]}", spent)
+                raise _failed(Error, "codex: " + proxy.scrub(json.dumps(params.get("error"), ensure_ascii=False))[:300], spent)
             elif method == "turn/completed":
                 turn = params.get("turn") or {}
                 if turn.get("status") != "completed":
-                    raise _failed(Error, f"codex: turn {turn.get('status')}: "
-                                         f"{json.dumps(turn.get('error'), ensure_ascii=False)[:300]}", spent)
+                    why = proxy.scrub(json.dumps(turn.get("error"), ensure_ascii=False))[:300]
+                    raise _failed(Error, f"codex: turn {turn.get('status')}: {why}", spent)
                 if schema is None:   # the text — the answer's messages, as a session's turn result
                     from types import SimpleNamespace
                     from hosts.codex import _answer

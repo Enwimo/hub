@@ -21,7 +21,7 @@ import time
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import codexslot, i18n, spool  # noqa: E402
+from core import codexslot, i18n, proxy, spool  # noqa: E402
 from core.modelrule import MODEL_ID  # noqa: E402 — goes into codex/<id> and thread/start
 
 LOGIN_WAIT = 900   # a device code lives ~15 min
@@ -132,7 +132,7 @@ class Rpc:
             self._read(max(0.0, end - time.time()))
         msg = self.got.pop(rid)
         if "error" in msg:
-            raise RuntimeError((msg["error"] or {}).get("message") or i18n.t("cli.codex.rpc_refused", method=method))
+            raise RuntimeError(proxy.scrub((msg["error"] or {}).get("message")) or i18n.t("cli.codex.rpc_refused", method=method))
         return msg.get("result") or {}
 
     def wait_note(self, method, timeout):
@@ -243,7 +243,7 @@ def login_flow(state_dir, show, wait=None, home=None, logout="hub codex logout",
                 pass
             return False, None, None, i18n.t("cli.codex.code_expired")
         if not done.get("success"):
-            return False, None, None, done.get("error") or i18n.t("cli.codex.login_refused")
+            return False, None, None, proxy.scrub(done.get("error")) or i18n.t("cli.codex.login_refused")
         got = account(rpc) or (None, None)
         return True, got[0], got[1], None
     finally:

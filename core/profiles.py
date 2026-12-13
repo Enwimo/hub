@@ -132,6 +132,8 @@ def job_env(env, state_dir, st):
     and no module's own address in the environment. The place is the built-in one's (gateway.json); a login
     module's gateway whose place is not there (it is in the profile.token answer) — direct, as before. st is the core state."""
     gate = st.get("gateway") if isinstance(st, dict) else None
+    from core import proxy
+    env = proxy.apply(env)   # jobs merge user_env again after the supervisor started the part
     if not isinstance(gate, dict) or gate.get("on") is not True or not gate.get("ident") or on_gateway(env) \
             or modlaunch.provider(env) or any(env.get(k) for k in JOB_OWN_KEY) or not cutout.present("gateway"):
         return env

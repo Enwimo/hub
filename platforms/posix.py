@@ -1167,7 +1167,8 @@ def spec_loader():
             "with open(path, encoding='utf-8') as f:\n    spec = json.load(f)\n"
             "os.unlink(path)\n"
             "if spec['umask'] >= 0:\n    os.umask(spec['umask'])\n"
-            "os.execvpe(sys.argv[2], sys.argv[2:], {**os.environ, **spec['env']})\n"]
+            "base = {k: v for k, v in os.environ.items() if k.lower() not in spec.get('unset', ())}\n"
+            "os.execvpe(sys.argv[2], sys.argv[2:], {**base, **spec['env']})\n"]
 
 
 def has_browser(env, plat=None):

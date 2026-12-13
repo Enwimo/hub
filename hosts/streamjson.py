@@ -22,7 +22,7 @@ import time
 import platforms
 from core import backbone as _backbone
 from core import execprofile, forms, journal, lessons, ownclaude, profcap
-from core import catalog, coretext, kit, perms, redact
+from core import catalog, coretext, engines, kit, perms, proxy, redact
 from core.catalog import MCP_TIMEOUT, user_env
 from core.coretext import T
 from hosts.common import LOST_NOTE, Trees, carry_transcript, existing_cwd, resume_lost, resume_on_disk, write_hook_settings
@@ -943,6 +943,8 @@ class StreamHost(Trees):
             # the turn result is for assignments (the answer to the owner, REPLIED/STOPPED); not duplicated on the page
             usage = msg.get("usage") or {}
             text = msg.get("result") or ""
+            if msg.get("is_error"):
+                text = proxy.scrub(text)
             # an executor's lessons stand at the end of the result, while a runaway result goes into the journal truncated: the "Lessons" block from the full text
             # (core/lessons: whoever started it gets the lessons themselves, without them, do not wake); scanned and found none —
             # still sent: a cut result without the host's scan is one from an older host, "look yourself"
@@ -1132,7 +1134,7 @@ class StreamHost(Trees):
         return self.claude + ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                               "--include-hook-events", "--replay-user-messages",
                               *ident, "-n", name, "--settings", self.liaison_settings() if liaison else
-                              self.spec_settings() if spec and spec.get("open") else self.settings,
+                              self.launch_settings(spec and spec.get("open")),
                               "--permission-prompt-tool", "stdio",
                               "--permission-mode", mode or self.default_mode, *extra]
 
@@ -1315,6 +1317,7 @@ class StreamHost(Trees):
                 raise RuntimeError(f"the required sign-in module {required!r} (session_providers) gave the session no "
                                    "address and key of its own — not starting it")
         self.note_missing(name, without)
+        env = proxy.apply(env, engines.CLAUDE)   # _launch_env is shared with Codex, the choice is not
         if args is not None:
             for _, add in added:
                 args.extend(add.get("args") or [])
@@ -1644,7 +1647,8 @@ class StreamHost(Trees):
         # set_servers takes over a server it is given and restarts it on a changed config: the started ones are left
         # alone; Claude Code expands ${NAME} only in --mcp-config, so here — from the process's own environment
         new = {k: expand_refs(v, proc.mcp_env) for k, v in whole.items()
-               if k not in rest and k not in proc.mcp_launched and not k.startswith("plugin:")}
+               if k not in rest and k not in proc.mcp_launched and not k.startswith("plugin:")
+               and not proxy.exposes(k, v, proc.mcp_env)}
         want = {**proc.mcp_pushed, **new}   # it replaces what it set before: the earlier ones go again (no revoke mid-turn)
         if want == proc.mcp_pushed:
             return "unchanged"

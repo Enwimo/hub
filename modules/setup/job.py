@@ -21,7 +21,7 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 import platforms  # noqa: E402
-from core import catalog, i18n, redact  # noqa: E402
+from core import catalog, engines, i18n, proxy, redact  # noqa: E402
 
 STEPS = ("claude", "claude_upgrade", "codex", "login", "chrome", "github", "access", "doctor", "voice", "ffmpeg")
 LOGIN_LIFE = 600     # s: a Claude sign-in waits this long for the person (the link and its local port live with it)
@@ -224,7 +224,7 @@ class Program:
 
 
 def tail(text, n=600):
-    return redact.mask(" ".join(text.split()))[-n:]
+    return redact.mask(proxy.scrub(" ".join(text.split())))[-n:]
 
 
 def _wait(job, seconds, sleep):
@@ -318,7 +318,7 @@ def step_login(job, claude=None, life=LOGIN_LIFE, sleep=time.sleep, check=None):
     (returns to its own localhost — a browser on this machine signs in without pasting). Done is `claude auth status`."""
     claude = claude or claude_cmd()
     helper, out = browser_helper(job)
-    env = dict(os.environ, BROWSER=helper)
+    env = proxy.apply(dict(os.environ, BROWSER=helper), engines.CLAUDE)
     try:
         prog = Program(claude + ["auth", "login", "--claudeai"], env, cwd=os.path.expanduser("~"))
     except OSError as e:

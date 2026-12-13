@@ -20,7 +20,7 @@ import sys
 import time
 import zipfile
 
-from core import redact
+from core import proxy, redact
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG_LINES = 2000
@@ -28,6 +28,11 @@ LOGS = ("hub-up.log", "setup.log")
 SECRET_PARTS = ("env", "headers")   # whole sections: MCP servers' keys and tokens
 SKIP_LIST = ("journal-archive", "workspaces", "browsers", "cache", "downloads", "runtime", "spool", "gh", "worktrees")
 TIMEOUT = 60
+
+
+def _mask(text):
+    """A tool may print a proxy URL. A support file does not need its login or host either."""
+    return redact.mask(proxy.scrub(text))
 
 
 def _tail(path, n=LOG_LINES):
@@ -41,7 +46,7 @@ def _tail(path, n=LOG_LINES):
     except OSError:
         return ""
     lines = data.decode("utf-8", "replace").splitlines()[-n:]
-    return "\n".join(redact.mask(x) for x in lines) + ("\n" if lines else "")
+    return "\n".join(_mask(x) for x in lines) + ("\n" if lines else "")
 
 
 def _secret(name, value=None):
@@ -83,7 +88,7 @@ def masked_settings(value):
             hide = _flag_secret(v) and "=" not in v   # `--token=x` carried its own value
         return out
     if isinstance(value, str):
-        return redact.mask(value)
+        return _mask(value)
     return value
 
 
@@ -94,7 +99,7 @@ def _ask(argv, env=None):
     except (OSError, subprocess.SubprocessError) as e:
         return f"- ({type(e).__name__})"
     said = ((r.stdout or "") + (r.stderr or "")).strip()
-    return redact.mask(said.splitlines()[0][:200]) if said else f"- (exit {r.returncode})"
+    return _mask(said.splitlines()[0])[:200] if said else f"- (exit {r.returncode})"
 
 
 def versions(state, claude=None):
@@ -174,7 +179,7 @@ def doctor(state):
                            env=dict(os.environ, HUB_STATE_DIR=state))
     except (OSError, subprocess.SubprocessError) as e:
         return f"hub doctor: {type(e).__name__}: {e}\n"
-    return redact.mask((r.stdout or "") + (r.stderr or "")) + f"\n(exit {r.returncode})\n"
+    return _mask((r.stdout or "") + (r.stderr or "")) + f"\n(exit {r.returncode})\n"
 
 
 def build(state, claude=None, doctor_text=None):

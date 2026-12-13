@@ -1202,8 +1202,11 @@ def take(name):
         finally:
             put("session.give_requested", name)
         return
-    env = {**os.environ, "HUB_SESSION": name, "HUB_STATE_DIR": STATE}
-    cmd = claude_command() + ["--resume", sess["session_id"], "--settings", os.path.join(STATE, "hooks-settings.json"),
+    from core import engines, proxy
+    env = {**proxy.apply(os.environ, engines.CLAUDE), "HUB_SESSION": name, "HUB_STATE_DIR": STATE}
+    from hosts.common import write_hook_settings
+    settings = write_hook_settings(os.path.join(STATE, "hooks-settings.json"), network=proxy.variables(engines.CLAUDE))
+    cmd = claude_command() + ["--resume", sess["session_id"], "--settings", settings,
                               "--permission-mode", sess.get("mode") or "bypassPermissions"]
     try:
         subprocess.call(cmd, cwd=sess.get("cwd") or None, env=env, umask=perms.user_umask())

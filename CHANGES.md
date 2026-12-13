@@ -6,6 +6,11 @@ The "### For sessions" subsection under a date is what changed for the sessions 
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
 ## 2026-12-13
+- Settings → Accounts → Proxy shows where sessions get their proxy settings. Choose a proxy or a direct
+  connection for the entire hub or just one engine. For example, leave the hub on Auto and set Codex to Direct
+  to keep Claude Code's proxy out of Codex. Existing setups keep their routing. Restart the hub after changing
+  its route. Engine changes take effect at the next launch. An MCP server that would expose a proxy login in
+  its command, arguments, URL or headers is skipped. Pass the proxy through its environment.
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
   update check no longer removes its own code before the hub restarts. It used to fail with an import error, and its
   processes could fail too until the restart. Nothing to enable: update the hub

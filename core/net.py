@@ -252,8 +252,9 @@ def connect(proxy, host, port, timeout, ctx=None):
                 raise OSError("the proxy broke off CONNECT without an answer")
             resp += chunk
         status = resp.split(b"\r\n", 1)[0].decode("ascii", "replace")
-        if " 200" not in status:
-            raise OSError(f"the proxy refused CONNECT {target}: {status.strip()}")
+        code = re.match(r"HTTP/[\d.]+ ([0-9]{3})\b", status)
+        if not code or code[1] != "200":   # the reason phrase can repeat the proxy URL or authorization header
+            raise OSError(f"the proxy refused CONNECT {target}: {code[1] if code else 'invalid status'}")
     except BaseException:
         sock.close()   # refusal, drop or timeout — there will be no tunnel, do not keep the socket
         raise

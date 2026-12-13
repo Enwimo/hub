@@ -132,6 +132,7 @@ def collect(flags, skill_roots, mcp, env=None, cwd=None, trust_at=None):
     PATH, USER and a few more plus its env: hub-browser lost HUB_STATE_DIR and took the default hub's browsers).
     trust_at — the path the hooks' trust keys start with (hook_trust); cwd=None — no repo."""
     env = {} if env is None else env
+    from core import proxy
     x = lambda v: expand_refs(v, env)  # noqa: E731
     plugins, sources = [], setting_sources(flags)
     for i, f in enumerate(flags[:-1]):
@@ -146,7 +147,7 @@ def collect(flags, skill_roots, mcp, env=None, cwd=None, trust_at=None):
             except (OSError, ValueError, AttributeError):
                 continue
             for sname, s in servers.items():
-                if not isinstance(s, dict):
+                if not isinstance(s, dict) or proxy.exposes(sname, s, env):
                     continue
                 if s.get("command"):
                     own = s.get("env") if isinstance(s.get("env"), dict) else {}

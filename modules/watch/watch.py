@@ -323,7 +323,8 @@ def _claude(text, prompt, schema, quick=True, account=None, by="watch"):
         raise OSError(f"claude -p: no answer within {e.timeout} s") from e
     out = json.loads(r.stdout)
     if out.get("is_error") or not isinstance(out.get("structured_output"), dict):
-        raise ValueError(f"claude -p: {str(out.get('result'))[:200]}")
+        from core import proxy
+        raise ValueError(f"claude -p: {proxy.scrub(str(out.get('result')))[:200]}")
     return out["structured_output"]
 
 

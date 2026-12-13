@@ -8,7 +8,7 @@ import subprocess
 import time
 
 import platforms
-from core import ownclaude, perms
+from core import engines, ownclaude, perms, proxy
 from core.catalog import MCP_TIMEOUT, user_env, write_private
 from hosts.common import Trees, carry_transcript, existing_cwd, resume_lost, resume_on_disk, write_hook_settings
 
@@ -88,7 +88,7 @@ class TmuxHost(Trees):
         if lost:
             self.conversation_lost.add(name)
         # spec mode (core/specmode.py): the guard on file edits; the line is in its brief (the window has no suffix)
-        settings = self.spec_settings() if (spec or {}).get("open") else self.settings
+        settings = self.launch_settings((spec or {}).get("open"))
         cmd = self.claude + ["--resume" if resume else "--session-id", session_id, "-n", name,
                              "--settings", settings]
         if mode:
@@ -104,7 +104,10 @@ class TmuxHost(Trees):
                platforms.TREE_ENV: self.tree_tag(name)}
         # the pane takes umask from the tmux server, which the hub started with 077: session files in projects get the
         # user's umask (core/perms.py)
-        spec = self._launch_file({"env": env, "umask": perms.user_umask()})
+        # A pane inherits the tmux server's old environment. Clear its proxy spellings before the overlay.
+        route = proxy.variables(engines.CLAUDE)
+        spec = self._launch_file({"env": proxy.merge(env, route), "umask": perms.user_umask(),
+                                  "unset": list(proxy.NAMES) if route else []})
         args = ["new-session", "-d", "-s", self.target(name), "-x", "200", "-y", "50", "-c", cwd]
         try:
             # the pane's program starts below the hub's parts (platforms below_hub), whoever started the tmux server

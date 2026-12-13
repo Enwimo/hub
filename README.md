@@ -317,6 +317,12 @@ Environment variables from your Claude Code settings do not reach hub sessions, 
 servers need tokens, list their names in `hub.json` (`"user_env": ["SERVICE_TOKEN"]`); the values are taken from your
 Claude Code settings and go to every session of the hub.
 
+**Settings → Accounts → Proxy** shows where sessions get their proxy variables. The default **Auto** keeps each
+process's existing settings, so even Codex sessions can inherit a proxy from Claude Code. Choose **Direct** for
+Codex alone to stop that, or set a **Custom proxy** for the hub and let engines inherit it or override it. Restart
+the hub for a hub-wide change. Engine overrides apply to new launches. See [proxy routing](EXTENDING.md#proxy-routing)
+for precedence and where credentials go.
+
 To set a variable with its value for hub sessions only, put it in `hub.json`:
 `"session_env_values": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}`. Only `CLAUDE_CODE_SUBAGENT_MODEL` is accepted (other
 names are skipped with a line in the log, so secrets do not travel through hub.json); the value wins over the same name

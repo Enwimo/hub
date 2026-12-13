@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 
-from core import catalog, ownclaude
+from core import catalog, ownclaude, proxy
 
 CAP = "model"                  # a module.json right (Module API 2.7)
 MODELS = ("haiku", "sonnet")   # Claude Code aliases - the latest model of the family; costlier ones are not for modules
@@ -33,7 +33,7 @@ class Error(Exception):
     """A refusal with a code (STATUS): the text is for the log, not for parsing."""
 
     def __init__(self, code, text="", usd=None, ran=True, model=None):
-        super().__init__(text or code)
+        super().__init__(proxy.scrub(text or code))
         self.code, self.usd = code, usd   # usd - the price, if claude managed to give it (an error after the API request)
         self.ran = ran                    # claude was started: the call is a spend (possibly without a price)
         self.model = model                # the model that was called, when it is not the asked alias (a hub on Codex)
@@ -150,19 +150,20 @@ def call(prompt, text, model, schema, tokens, timeout, account=None, run=None):
     try:
         out = json.loads(r.stdout)
     except ValueError:
-        raise Error("failed", ((r.stderr or "") + (r.stdout or "")).strip()[-300:] or f"exit code {r.returncode}") from None
+        why = proxy.scrub((r.stderr or "") + (r.stdout or "")).strip()
+        raise Error("failed", why[-300:] or f"exit code {r.returncode}") from None
     if not isinstance(out, dict):
-        raise Error("failed", str(out)[:300])
+        raise Error("failed", proxy.scrub(str(out))[:300])
     usd = out.get("total_cost_usd")
     usd = usd if isinstance(usd, (int, float)) and not isinstance(usd, bool) else None
     if out.get("is_error"):
-        raise Error("failed", str(out.get("result"))[:300], usd)
+        raise Error("failed", proxy.scrub(str(out.get("result")))[:300], usd)
     # modelUsage may also hold an auxiliary model next to the called one: the one named from the family, otherwise the costlier
     usage = out.get("modelUsage") if isinstance(out.get("modelUsage"), dict) else {}
     used = max(usage, key=lambda k: (model in k, _cost(usage[k])), default=None)
     if schema is not None:
         if not isinstance(out.get("structured_output"), dict):
-            raise Error("failed", f"the answer does not match the schema: {str(out.get('result'))[:200]}", usd)
+            raise Error("failed", f"the answer does not match the schema: {proxy.scrub(str(out.get('result')))[:200]}", usd)
         return {"json": out["structured_output"], "usd": usd, "model": used or model}
     return {"text": str(out.get("result") or ""), "usd": usd, "model": used or model}
 
