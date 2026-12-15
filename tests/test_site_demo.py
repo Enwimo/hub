@@ -1,0 +1,156 @@
+"""The site demo (spec d3646897, tools/site_demo.py): the hub's page on a recording of the real core, played in a browser
+from a folder of plain files. Built once from this tree, served as a static host would, walked in headless Chrome:
+
+- the page draws the recorded hub and asks nothing of any server: no request leaves the folder, none reaches /api/,
+  the CSP of index.html is never violated, no JS error;
+- every answer to the card plays its own recorded branch (what the agent did after that answer);
+- the visitor's own text is refused in the demo's words, not swallowed;
+- the account pool is nowhere: not in the pack, not on the page (the owner keeps it out of the demo).
+
+A change to the page that the demo does not survive (a request the recording has no answer for, a selector of the
+story) turns this red before it reaches the site."""
+import tests  # noqa: F401 — keeps the machine's settings out
+import functools
+import http.server
+import json
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+
+import platforms
+from modules.testchrome import chrome as testchrome
+from tools import site_demo
+from tools.sitedemo import clean, record, scenes
+
+READY = bool(testchrome.find()) and bool(shutil.which("node"))
+# how long a step may wait for the page: a scene plays for a few seconds, a loaded machine stretches it (HUB_TEST_SLOW)
+WAIT = int(30000 * max(1.0, float(os.environ.get("HUB_TEST_SLOW") or 1)))
+
+# what the page did to the outside, read on the page itself: resources of other origins, anything that went to /api/ on
+# the network (the player answers those without one), CSP violations (collected from the first script on, see INIT)
+OUTSIDE = ("JSON.stringify({outside: performance.getEntriesByType('resource').map((e) => e.name)"
+           ".filter((u) => !u.startsWith(location.origin)), api: performance.getEntriesByType('resource')"
+           ".map((e) => e.name).filter((u) => u.includes('/api/')), csp: window.__csp || []})")
+# what sticks out of the window on the right (the reason of a page wider than the screen)
+WIDER = ("JSON.stringify([innerWidth, [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect()"
+         ".right > innerWidth + 1).map((e) => `${e.tagName}#${e.id}.${e.className} ${Math.round(e.getBoundingClientRect()"
+         ".right)} ${e.getAttribute('style') || ''}`).slice(0, 6)])")
+INIT = ("window.__csp = []; document.addEventListener('securitypolicyviolation', "
+        "(e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI))")
+
+
+@unittest.skipUnless(READY, f"node and headless Chrome are needed; {testchrome.INSTALL}")
+class SiteDemo(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = tempfile.mkdtemp(prefix="site-demo-test-")
+        site_demo.build(cls.out)
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(site_demo.Files, directory=cls.out))
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}/"
+        cls.work = tempfile.mkdtemp(prefix="site-demo-chrome-")
+        cls.browser = record.Browser(cls.work)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.stop()
+        cls.srv.shutdown()
+        platforms.current.rmtree(cls.out)
+        platforms.current.rmtree(cls.work)
+
+    window = None   # [w, h]: the window of the steps (cdp.mjs keeps a "size" only while one run of it lasts)
+
+    def page(self, *steps):
+        got = self.browser.steps(self.base, ([{"size": self.window}] if self.window else []) + list(steps))
+        return got[1:] if self.window else got
+
+    loads = 0
+
+    @staticmethod
+    def shows(words, ms=10000):
+        """A step that waits for words anywhere on the page (cdp.mjs "wait" reads <main> only, not the session list)."""
+        return {"until": f"document.body.innerText.includes({json.dumps(words)})", "ms": ms}
+
+    def open(self, where, expect="Nora's hub"):
+        """A fresh load of the demo (its own address, so the same hash is a new document, not a same-page jump)."""
+        SiteDemo.loads += 1
+        got = self.page({"eval": "window.__before = 1"},
+                        {"go": f"/?load={self.loads}{where.lstrip('/')}", "look": None, "feed": None, "init": INIT},
+                        {"until": "!window.__before", "ms": WAIT}, self.shows(expect, WAIT))
+        self.assertTrue(got[-1]["until"], f"the demo did not draw {expect!r}")
+        return got
+
+    def quiet(self):
+        got = json.loads(self.page({"eval": OUTSIDE})[0]["eval"])
+        self.assertEqual(got, {"outside": [], "api": [], "csp": []})
+
+    def test_the_page_draws_the_recorded_hub_and_asks_nothing_outside(self):
+        self.open("/#/sessions")
+        self.assertTrue(self.page(self.shows("waiting for you"))[-1]["until"], "the list has no line that waits")
+        self.quiet()
+        self.assertEqual(self.page({"errors": 4000})[0]["errors"], [])
+
+    def test_every_answer_to_the_card_plays_its_own_branch(self):
+        said = {scenes.ANSWERS[0]: "Index is live on prod", scenes.ANSWERS[1]: "Scheduled for 03:00",
+                scenes.ANSWERS[2]: "Applied on staging"}
+        for label, words in said.items():
+            with self.subTest(label):
+                self.open("/#/s/api")
+                self.page({"wait": scenes.QUESTION, "ms": WAIT}, *scenes.answer(label), {"wait": words, "ms": WAIT},
+                          {"gone": "waiting for your answer", "ms": WAIT})
+                for other in set(said.values()) - {words}:
+                    self.assertNotIn(other, self.page({"eval": "document.body.innerText"})[0]["eval"])
+                self.quiet()
+
+    def test_the_visitors_own_text_is_refused_in_the_demos_words(self):
+        self.open("/#/s/docs")
+        self.page({"until": "!!document.querySelector('textarea')", "ms": 10000},
+                  {"eval": "document.querySelector('textarea').focus(), 1"}, {"typed": "hello there"},
+                  {"key": "Enter"})
+        self.assertTrue(self.page(self.shows("This is a demo"))[-1]["until"], "no refusal in the demo's words")
+        self.quiet()
+
+    def test_the_tour_walks_to_its_end_on_a_wide_screen_and_a_phone_in_both_languages(self):
+        # "Next" alone takes the visitor through: each step's action is done by the tour when they do not click, the
+        # card's answer reaches the frame's player (its scene plays), the end shows the install link
+        frame = "document.getElementById('nora').contentWindow"
+        for width, height in ((1440, 900), (390, 844)):
+            for lang in ("en", "ru"):
+                with self.subTest(width=width, lang=lang):
+                    SiteDemo.loads += 1
+                    self.window = [width, height]
+                    self.addCleanup(setattr, self, "window", None)
+                    # the mark on the page before: "go" returns before the next page is there (cdp.mjs)
+                    self.page({"eval": "window.__before = 1"},
+                              {"go": f"/try/?load={self.loads}&lang={lang}", "look": None, "feed": None},
+                              {"until": f"!window.__before && !!window.__tour && !!{frame}.__demo", "ms": WAIT},
+                              {"sleep": 1500})
+                    for _ in range(3):
+                        self.page({"eval": "window.__tour.next(), 1"}, {"sleep": 2500},
+                                  {"until": f"!{frame}.__demo.playing", "ms": WAIT})
+                    # the window was the browser's own between two runs of cdp.mjs: the stage lays out anew first
+                    got = self.page({"sleep": 1000},
+                                    {"eval": f"JSON.stringify([{frame}.__demo.scene, {frame}.__demo.log.some((r) => "
+                                             "r[1] === '/api/answer'), document.documentElement.scrollWidth])"},
+                                    {"eval": WIDER},
+                                    {"eval": "window.__tour.next(), 1"}, {"sleep": 500},
+                                    {"eval": "!document.getElementById('end').hidden && "
+                                             "document.getElementById('end-install').href"})
+                    scene, answered, scroll = json.loads(got[1]["eval"])
+                    self.assertEqual((scene, answered), ("card", True))
+                    self.assertLessEqual(scroll, width, got[2]["eval"])
+                    self.assertEqual(got[-1]["eval"], "https://github.com/icons8/hub#quick-start")
+
+    def test_the_account_pool_is_nowhere(self):
+        with open(os.path.join(self.out, "demo", "pack-nora-en.js"), encoding="utf-8") as f:
+            pack = f.read()
+        self.assertIsNone(clean.POOL.search(pack))
+        self.open("/#/settings/accounts", expect="Claude Code")
+        text = self.page({"sleep": 1500}, {"eval": "document.body.innerText"})[-1]["eval"]
+        self.assertIsNone(clean.POOL.search(text), text[:500])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,79 @@
+"""What the site demo may not carry (spec d3646897 §3.3, §3.4), taken out of the recording before it becomes a pack:
+
+- the account pool: the owner keeps it out of the demo whole — the `pool` field of the engines, the pool's own sections
+  of the snapshot and every page string about it;
+- the stand's own places: its temporary folders and its local addresses;
+- this machine's names (the OS user, the host, the live hub's name, the git name) and the forms publishing refuses —
+  the same check as the README shots (tools/dev/readme_demo.py); anything found stops the build."""
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "tools", "dev"))
+
+POOL = re.compile(r"(?<![a-z])pool|free account|spare account", re.I)
+SECTIONS = ("accounts", "account", "codex_pool")   # the pool's own sections of the snapshot (null in a build without it)
+LOCAL = re.compile(r"https?://(?:127\.0\.0\.1|localhost)(?::\d+)?")
+HOME = "/home/x/hub"
+
+
+CLAUSE = re.compile(r"(?<=[.;:,])\s+")
+
+
+def scrub(s):
+    """A text without its clauses about the pool (a hint that also names the pool keeps the rest of what it says)."""
+    if not POOL.search(s):
+        return s
+    kept = [c for c in CLAUSE.split(s) if not POOL.search(c)]
+    return " ".join(kept).rstrip(",;: ")
+
+
+def deep(value):
+    """Every text inside a value scrubbed; keys named after the pool dropped."""
+    if isinstance(value, str):
+        return scrub(value)
+    if isinstance(value, list):
+        return [deep(v) for v in value]
+    if isinstance(value, dict):
+        return {k: deep(v) for k, v in value.items() if not POOL.search(k)}
+    return value
+
+
+def strings(catalog):
+    """The page strings without the pool: its own strings go (the key names it), others lose the clause about it."""
+    out = {}
+    for k, v in catalog.items():
+        if POOL.search(k):
+            continue
+        v = deep(v)
+        if v != "":
+            out[k] = v
+    return out
+
+
+def snapshot(section_map):
+    """A snapshot or a patch without the pool: no pool sections, no `pool` fields, no words about it."""
+    return deep({k: (None if k in SECTIONS else v) for k, v in section_map.items()})
+
+
+def text(s, work):
+    """A recorded text with the stand's places replaced: its folders by a neutral path, its addresses by none."""
+    if work:
+        s = s.replace(work, HOME)
+    return LOCAL.sub("", s)
+
+
+def check(blob):
+    """The names of this machine and the forms publishing refuses, found in the pack's text; [] — clean."""
+    from readme_demo import FLEET_WORDS, forbidden, live_names
+    names = {n for n in live_names() if n and len(n) > 2 and n.lower() not in FLEET_WORDS}
+    found = forbidden(blob, names)
+    if POOL.search(blob):
+        found.append(f"the account pool: {POOL.search(blob).group(0)!r}")
+    return found
+
+
+def pack_text(pack):
+    return json.dumps(pack, ensure_ascii=False)

@@ -1,0 +1,195 @@
+"""The folder of the site demo (spec d3646897 §3.1, §3.4): what a plain static host serves, nothing else.
+
+    <out>/index.html              the page as the stand's server rendered it (en), the player first in <head>
+    <out>/ru/index.html           the same in Russian (when recorded)
+    <out>/static/…, /static/v/<ver>/…, /vendor/…, /vendor/v/<ver>/…   the page's own files of this tree
+    <out>/demo/pack-<hub>-<lang>.js   the recording: window.__demoPack (a script, so it is there before the page's code)
+    <out>/demo/player.js, tour.js, tour.css
+
+The CSP is in index.html itself (a <meta>), with the hashes of the page's inline scripts: the folder needs no server
+settings to keep the page from reaching anything but its own files."""
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+STATIC = os.path.join(ROOT, "modules", "web", "static")
+VENDOR = os.path.join(ROOT, "modules", "web", "vendor")
+BUNDLED = os.path.join(ROOT, "modules", "web", "bundled")
+WEB = os.path.join(ROOT, "tools", "sitedemo", "web")
+sys.path.insert(0, ROOT)
+
+INLINE = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S)
+CSP = ("default-src 'self'; script-src 'self' {hashes}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+       "media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'none'; "
+       "form-action 'none'; base-uri 'none'; object-src 'none'")
+
+
+def fold(state, event, data):
+    """The snapshot after one message of the stream: a snapshot replaces it, a patch replaces its sections."""
+    msg = json.loads(data)
+    if event == "snapshot":
+        return msg
+    gone = msg.pop("_gone", [])
+    out = {**state, **{k: v for k, v in msg.items() if not k.startswith("_")}}
+    for k in gone:
+        out.pop(k, None)
+    return out
+
+
+def answer(resp, work):
+    """A recorded answer, cleaned: JSON is cleaned by its values, other text as text."""
+    from tools.sitedemo import clean
+    resp = clean.text(resp, work)
+    try:
+        return json.dumps(clean.deep(json.loads(resp)), ensure_ascii=False)
+    except ValueError:
+        return clean.scrub(resp)
+
+
+def scene_of(entries, scene, state, work):
+    """One scene of a pass: its stream (relative times), its other answers, the feeds at its end, the snapshot at its end."""
+    from tools.sitedemo import clean
+    mine = [e for e in entries if e["scene"] == scene]
+    out = {"id": scene, "at": mine[0]["at"] if mine else None, "stream": [], "http": [], "timelines": {}}
+    for e in mine:
+        if "stream" in e:
+            msg = clean.snapshot(json.loads(clean.text(e["stream"], work)))
+            if "version" in msg:   # the stand's own version moves when its settings are written: the page would reload
+                msg["version"] = "demo"
+            data = json.dumps(msg, ensure_ascii=False)
+            state = fold(state, e["event"], data)
+            out["stream"].append([e["t"], e["event"], data])
+        elif "localized" in e:
+            continue   # the page in other languages (first(), lang)
+        elif "timelines" in e:
+            out["timelines"] = clean.deep(json.loads(clean.text(json.dumps(e["timelines"], ensure_ascii=False), work)))
+        elif e["path"].split("?")[0] not in ("/", "/index.html", "/i18n.json", "/api/stream", "/manifest.webmanifest"):
+            out["http"].append([e["method"], e["path"], e["body"], e["status"], e["type"], answer(e["resp"], work)])
+    out["state"] = state
+    return out, state
+
+
+def pass_of(recording, work):
+    entries = recording["entries"]
+    state, scenes = {}, []
+    for scene, _ in recording["plan"]:
+        got, state = scene_of(entries, scene, state, work)
+        scenes.append(got)
+    return {"choices": {s: k for s, k in recording["plan"] if k}, "scenes": scenes}
+
+
+def first(recording, path, lang="en"):
+    """The recorded answer to `path` (index.html, the page strings) in a language: English is what the page itself
+    asked, another language what the stand rendered for it (record.localized)."""
+    if lang != "en":
+        for e in recording["entries"]:
+            if "localized" in e and lang in e["localized"]:
+                return {"resp": e["localized"][lang][path]}
+        return None
+    for e in recording["entries"]:
+        if e.get("path", "").split("?")[0] == path:
+            return e
+    return None
+
+
+def words(lang):
+    """The demo's own words (sitedemo.* of the hub's catalogs) in a language, English where it has no translation."""
+    from core import i18n
+    en = {k: v for k, v in i18n.catalog("en").items() if k.startswith("sitedemo.")}
+    mine = {k: v for k, v in i18n.catalog(lang).items() if k.startswith("sitedemo.")} if lang != "en" else {}
+    return {**en, **mine}
+
+
+def tour_text(langs):
+    """/demo/tour-text.js: the tour's words in every language of the catalogs; `pages` marks a language the folder has
+    the hub's page in (the tour opens the page of its language, else English)."""
+    from core import i18n
+    out = {lang: {**words(lang), "pages": lang in langs} for lang in sorted(set(i18n.LANGS) | set(langs))}
+    return "window.__tourText = " + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n"
+
+
+def version():
+    """What the demo was built from: the tag and the commit of this tree."""
+    import subprocess
+    try:
+        return subprocess.run(["git", "describe", "--tags", "--always"], cwd=ROOT, capture_output=True, text=True,
+                              timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def pack(recordings, hub, lang):
+    """The pack of one hub in one language from its passes; refuses when the clean check finds anything."""
+    from tools.sitedemo import clean, scenes
+    i18n = json.loads(first(recordings[0], "/i18n.json", lang)["resp"])
+    out = {"hub": hub, "lang": lang, "title": scenes.TITLES[hub], "version": version(), "i18n": clean.strings(i18n),
+           "refusal": words(lang).get("sitedemo.refusal"), "storage": scenes.storage(), "triggers": scenes.triggers(),
+           "passes": [pass_of(r, r.get("work", "")) for r in recordings]}
+    bad = clean.check(clean.pack_text(out))
+    if bad:
+        raise SystemExit("the demo's pack carries what it may not, not writing it:\n  " + "\n  ".join(bad[:20]))
+    return out
+
+
+def page(recording, scripts, work="", lang="en"):
+    """index.html of the recording with the player's scripts first and the CSP with the hashes of its inline scripts."""
+    from tools.sitedemo import clean
+    html = clean.text(first(recording, "/", lang)["resp"], work)
+    tags = "".join(f'<script src="{s}"></script>\n' for s in scripts)
+    html = re.sub(r'(<meta charset="utf-8">\n?)', lambda m: m.group(1) + tags, html, count=1)
+    hashes = " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(m.group(1).encode()).digest()).decode()}'"
+                      for m in INLINE.finditer(html))
+    meta = f'<meta http-equiv="Content-Security-Policy" content="{CSP.format(hashes=hashes)}">\n'
+    return re.sub(r'(<meta charset="utf-8">\n?)', lambda m: m.group(1) + meta, html, count=1)
+
+
+def files(out):
+    """The page's own files under their plain and versioned addresses (index.html names the versioned ones), and the
+    page extensions the core brings with it (modules/web/bundled: Flow, Usage) under /ext/<name>/, as the server
+    serves them."""
+    from modules.web import pagecache
+    ver, vver = pagecache.walk(STATIC)[0], pagecache.walk(VENDOR)[0]
+    skip = shutil.ignore_patterns(".*", "__pycache__", "index.html")
+    shutil.copytree(STATIC, os.path.join(out, "static"), ignore=skip, dirs_exist_ok=True)
+    shutil.copytree(STATIC, os.path.join(out, "static", "v", ver), ignore=skip, dirs_exist_ok=True)
+    shutil.copytree(VENDOR, os.path.join(out, "vendor"), ignore=skip, dirs_exist_ok=True)
+    shutil.copytree(VENDOR, os.path.join(out, "vendor", "v", vver), ignore=skip, dirs_exist_ok=True)
+    shutil.copytree(BUNDLED, os.path.join(out, "ext"), ignore=skip, dirs_exist_ok=True)
+    return ver
+
+
+def write(out, packs, recordings_by_lang, work=""):
+    """The whole folder: packs {(hub, lang): pack}, recordings_by_lang {lang: a recording with its index.html}; the
+    stage with the tour at /try/."""
+    os.makedirs(os.path.join(out, "demo"), exist_ok=True)
+    os.makedirs(os.path.join(out, "try"), exist_ok=True)
+    files(out)
+    for name in os.listdir(WEB):
+        if name == "stage.html":
+            shutil.copy(os.path.join(WEB, name), os.path.join(out, "try", "index.html"))
+        else:
+            shutil.copy(os.path.join(WEB, name), os.path.join(out, "demo", name))
+    for (hub, lang), p in packs.items():
+        with open(os.path.join(out, "demo", f"pack-{hub}-{lang}.js"), "w", encoding="utf-8") as f:
+            f.write("window.__demoPack = " + json.dumps(p, ensure_ascii=False, separators=(",", ":")) + ";\n")
+        if lang == "en":   # index.html announces /i18n.json in <head>; the player answers the page's own request
+            with open(os.path.join(out, "i18n.json"), "w", encoding="utf-8") as f:
+                json.dump(p["i18n"], f, ensure_ascii=False, separators=(",", ":"))
+    with open(os.path.join(out, "demo", "tour-text.js"), "w", encoding="utf-8") as f:
+        f.write(tour_text(list(recordings_by_lang)))
+    for lang, rec in recordings_by_lang.items():
+        where = out if lang == "en" else os.path.join(out, lang)
+        os.makedirs(where, exist_ok=True)
+        html = page(rec, [f"/demo/pack-nora-{lang}.js", "/demo/player.js"], work, lang)
+        with open(os.path.join(where, "index.html"), "w", encoding="utf-8") as f:
+            f.write(html)
+        man = first(rec, "/manifest.webmanifest")
+        if man and lang == "en":
+            from tools.sitedemo import clean
+            with open(os.path.join(out, "manifest.webmanifest"), "w", encoding="utf-8") as f:
+                f.write(clean.text(man["resp"], work))

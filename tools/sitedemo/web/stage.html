@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Hub · live demo</title>
+<link rel="stylesheet" href="/demo/tour.css">
+</head>
+<body>
+<!-- The stage of the site demo (tools/sitedemo): the hub's page on a recording in a window, the tour over it. The
+     windows are frames of this same folder, so the tour reads them directly; nothing here talks to any server. -->
+<header class="top" id="top">
+  <span class="badge" id="badge"></span>
+  <button type="button" class="restart" id="restart"></button>
+</header>
+<div class="stage" id="stage">
+  <div class="win" id="win-nora">
+    <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span class="t" id="title-nora"></span></div>
+    <!-- allow-forms: the page answers a card by its form's submit event (handled on the page; form-action 'none' of its
+         CSP keeps any form from going anywhere); no popups, no top navigation -->
+    <div class="clip"><iframe id="nora" title="" sandbox="allow-scripts allow-same-origin allow-forms" src="about:blank"></iframe></div>
+    <div class="who" id="who-nora"></div>
+  </div>
+  <div class="veil" id="veil" hidden><div class="ring" id="ring"></div></div>
+</div>
+<div class="tip" id="tip" role="dialog" aria-live="polite" hidden>
+  <b id="tip-title"></b>
+  <p id="tip-body"></p>
+  <div class="row"><span id="tip-step"></span><button type="button" class="skip" id="skip"></button><button type="button" class="next" id="next"></button></div>
+</div>
+<div class="end" id="end" role="dialog" hidden>
+  <b id="end-title"></b>
+  <p id="end-body"></p>
+  <div class="row"><a class="next" id="end-install" target="_blank" rel="noopener"></a><a class="link" id="end-github" target="_blank" rel="noopener"></a><button type="button" class="link" id="end-again"></button></div>
+</div>
+<script src="/demo/tour-text.js"></script>
+<script src="/demo/tour.js"></script>
+</body>
+</html>

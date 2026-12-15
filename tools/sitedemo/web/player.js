@@ -1,0 +1,229 @@
+// The player of the site demo (spec d3646897 §3.1–3.2): the hub's own page runs on a recording, with no server. It runs
+// first in <head>, before the page's scripts, and answers everything the page asks its hub — /i18n.json, /api/*, the
+// stream — from window.__demoPack (tools/sitedemo/bundle.py). Nothing goes to any network: the page's own files are
+// plain files of the same folder, and the CSP of index.html keeps every other address out.
+//
+// The pack: passes — one per combination of the story's branches — each a list of scenes with the stream messages
+// recorded in it (whole sections), the other answers, the feeds of every session at its end and the snapshot at its end.
+// A scene with a trigger (the page's request that starts it, e.g. an answer to a card) plays when the page sends that
+// request; the branch is the one whose key the request names, else the first.
+(() => {
+  "use strict";
+  const P = window.__demoPack;
+  if (!P) return;
+  const RealDate = Date, realFetch = window.fetch.bind(window), RealES = window.EventSource;
+  // what the page says when the visitor sends words of their own (the pack carries it in the page's language)
+  const DEMO_REFUSAL = P.refusal || "This is a demo: here the agents follow a script. Install Hub to talk to yours.";
+
+  // ---- storage: in memory, one per window load — nothing of the demo outlives the page or leaks between windows
+  class Memory {
+    constructor() { this.m = new Map(); }
+    get length() { return this.m.size; }
+    key(i) { return [...this.m.keys()][i] ?? null; }
+    getItem(k) { return this.m.has(String(k)) ? this.m.get(String(k)) : null; }
+    setItem(k, v) { this.m.set(String(k), String(v)); }
+    removeItem(k) { this.m.delete(String(k)); }
+    clear() { this.m.clear(); }
+  }
+  const start = P.storage || {};
+  for (const name of ["localStorage", "sessionStorage"]) {
+    const mem = new Memory();
+    for (const [k, v] of Object.entries(start[name] || {})) mem.setItem(k, v);
+    try { Object.defineProperty(window, name, { value: mem, configurable: true }); } catch { /* the page keeps the real one */ }
+  }
+
+  // ---- the clock: "now" on the page is the recording's time plus the time since the scene began
+  let offset = 0;
+  const anchor = (at) => { if (at) offset = at * 1000 - RealDate.now(); };
+  class DemoDate extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + offset); }
+    static now() { return RealDate.now() + offset; }
+  }
+  window.Date = DemoDate;
+
+  // ---- where the story is
+  const passes = P.passes, triggers = P.triggers || {};
+  const ids = passes[0].scenes.map((s) => s.id);
+  let pass = 0;
+  // before the first scene with a trigger everything is already there: the page opens on the state after them
+  let pos = Math.max(0, ids.findIndex((id) => triggers[id]) - 1);
+  if (pos < 0 || !ids.some((id) => triggers[id])) pos = ids.length - 1;
+  let live = passes[pass].scenes[pos].state;
+  let playing = null;
+  anchor(passes[pass].scenes[pos].at);
+  const listeners = new Set();
+  const emit = (type, data) => { for (const l of listeners) l(type, data); };
+
+  function choices(p) { return passes[p].choices || {}; }
+
+  // the pass that keeps every choice made so far and takes `key` for `scene` (the first such pass: later scenes on
+  // their first branches)
+  function passFor(scene, key) {
+    const upto = ids.slice(0, ids.indexOf(scene));
+    const want = { ...Object.fromEntries(upto.map((s) => [s, choices(pass)[s]]).filter(([, v]) => v !== undefined)), [scene]: key };
+    const i = passes.findIndex((p, n) => Object.entries(want).every(([s, k]) => choices(n)[s] === k));
+    return i < 0 ? pass : i;
+  }
+
+  function branchOf(scene, body) {
+    const keys = [...new Set(passes.map((p) => p.choices?.[scene]).filter((k) => k !== undefined))];
+    return keys.find((k) => body.includes(JSON.stringify(k).slice(1, -1))) ?? keys[0];
+  }
+
+  function play(index) {
+    const scene = passes[pass].scenes[index];
+    anchor(scene.at);
+    playing = index;
+    const timers = [];
+    for (const [t, type, data] of scene.stream) {
+      timers.push(setTimeout(() => {
+        const msg = JSON.parse(data);
+        if (type === "snapshot") live = msg;
+        else live = Object.assign({}, live, Object.fromEntries(Object.entries(msg).filter(([k]) => !k.startsWith("_"))));
+        emit(type, data);
+      }, Math.max(0, t * 1000)));
+    }
+    const end = Math.max(0, ...scene.stream.map(([t]) => t * 1000)) + 50;
+    timers.push(setTimeout(() => { pos = index; playing = null; live = scene.state; window.dispatchEvent(new CustomEvent("demo:scene", { detail: { id: scene.id, pass } })); }, end));
+  }
+
+  // ---- answers
+  const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } });
+
+  function recorded(method, path) {
+    const bare = path.split("?")[0];
+    const scenes = passes[pass].scenes;
+    const upto = playing ?? pos;
+    for (const exact of [true, false]) {
+      for (let i = Math.min(upto + (playing == null ? 1 : 0), scenes.length - 1); i >= 0; i--) {
+        const hit = scenes[i].http.find(([m, p]) => m === method && (exact ? p === path : p.split("?")[0] === bare));
+        if (hit) return new Response(hit[5], { status: hit[3], headers: { "Content-Type": hit[4] || "application/json" } });
+      }
+    }
+    return null;
+  }
+
+  // a feed as the page asks it (static/js/timeline.js): the rows changed after `since`, of the snapshot's epoch, up to
+  // the revision the snapshot names — rows the stream has not "reached" yet stay out until it does
+  function timeline(q) {
+    const name = q.get("session"), since = Number(q.get("since") || 0), epoch = live.epoch;
+    const scenes = passes[pass].scenes;
+    let full = null;
+    for (let i = Math.max(playing ?? pos, pos); i >= 0 && !full; i--) full = scenes[i].timelines?.[name] || null;
+    if (!full) return json({ error: "no such session" }, 404);
+    const want = (live.timeline_rev || {})[name] ?? full.rev;
+    const upto = full.items.filter((r) => (r.rev || 0) <= want);
+    const whole = q.get("epoch") !== epoch || !since;
+    const items = whole ? upto : upto.filter((r) => (r.rev || 0) > since);
+    return json({ ...full, epoch, rev: Math.max(want, since), full: whole, items });
+  }
+
+  function trigger(method, path, body) {
+    const next = ids.findIndex((id, i) => i > pos && triggers[id]);
+    if (next < 0 || playing != null) return null;
+    const t = triggers[ids[next]];
+    if (t.method !== method || t.path !== path.split("?")[0]) return null;
+    const key = branchOf(ids[next], body);
+    const was = pass;
+    pass = passFor(ids[next], key);
+    if (pass !== was) {   // another recording of the same story so far: its own full snapshot first
+      live = passes[pass].scenes[pos].state;
+      emit("snapshot", JSON.stringify(live));
+    }
+    const hit = passes[pass].scenes[next].http.find(([m, p]) => m === method && p.split("?")[0] === t.path);
+    setTimeout(() => play(next), 30);
+    return hit ? new Response(hit[5], { status: hit[3], headers: { "Content-Type": hit[4] } }) : json({ ok: true }, 202);
+  }
+
+  function respond(method, url, body) {
+    const path = url.pathname + url.search;
+    if (url.pathname === "/i18n.json") return json(P.i18n);
+    if (url.pathname === "/api/timeline" && method === "GET") return timeline(url.searchParams);
+    const started = trigger(method, path, body);
+    if (started) return started;
+    const got = recorded(method, path);
+    if (got) return got;
+    return method === "GET" ? json({}, 404) : json({ error: DEMO_REFUSAL, code: "demo" }, 403);
+  }
+
+  const log = [];   // what the page asked and what it got: for the tests (a request the pack has no answer for)
+  function answer(method, url, body) {
+    const r = respond(method, url, body);
+    log.push([method, url.pathname + url.search, r.status]);
+    return r;
+  }
+
+  const ours = (url) => url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname === "/i18n.json");
+
+  window.fetch = async (input, init = {}) => {
+    const req = input instanceof Request ? input : null;
+    const url = new URL(req ? req.url : String(input), location.href);
+    if (!ours(url)) return realFetch(input, init);
+    const method = (init.method || req?.method || "GET").toUpperCase();
+    const body = typeof init.body === "string" ? init.body : (req ? await req.clone().text() : "");
+    await new Promise((r) => setTimeout(r, 40));   // a page that never waits for its server is not this page
+    return answer(method, url, body);
+  };
+
+  // ---- the stream
+  class DemoSource extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = String(url);
+      this.readyState = 0;
+      this.onopen = this.onmessage = this.onerror = null;
+      this.feed = (type, data) => {
+        const e = new MessageEvent(type, { data });
+        this.dispatchEvent(e);
+        if (type === "message" && this.onmessage) this.onmessage(e);
+      };
+      setTimeout(() => {
+        if (this.readyState === 2) return;
+        this.readyState = 1;
+        this.onopen?.(new Event("open"));
+        this.dispatchEvent(new Event("open"));
+        this.feed("snapshot", JSON.stringify(live));
+        listeners.add(this.feed);
+      }, 60);
+    }
+    close() { this.readyState = 2; listeners.delete(this.feed); }
+  }
+  DemoSource.CONNECTING = 0; DemoSource.OPEN = 1; DemoSource.CLOSED = 2;
+  window.EventSource = function (url, opts) {
+    const u = new URL(String(url), location.href);
+    return ours(u) ? new DemoSource(u) : new RealES(url, opts);
+  };
+  Object.assign(window.EventSource, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
+
+  // ---- the rest of the ways out: none
+  navigator.sendBeacon = () => true;
+  window.WebSocket = function () { throw new Error("the demo has no server"); };
+  const xopen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    if (ours(new URL(String(url), location.href))) throw new Error("the demo has no server");
+    return xopen.call(this, method, url, ...rest);
+  };
+
+  // ---- the microphone: a silent stream, no device and no permission asked (the words come from the recording)
+  if (navigator.mediaDevices) {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const dest = ctx.createMediaStreamDestination();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      osc.connect(gain).connect(dest);
+      osc.start();
+      return dest.stream;
+    };
+  }
+
+  // for the tour and the tests: where the story is, without reaching into the page
+  window.__demo = {
+    get scene() { return ids[pos]; },
+    get playing() { return playing == null ? null : ids[playing]; },
+    get pass() { return pass; },
+    log,
+    refusal: DEMO_REFUSAL,
+  };
+})();
