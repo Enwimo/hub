@@ -5,6 +5,10 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-16
+- In chat, Markdown links to Windows paths such as `[Open plan](D:/Reports/Plan.md)` now open in Files when the
+  file is available. Add `#L12` to the path to jump to line 12. Reload the page after updating. No restart needed.
+
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
   The page now shrinks above the keyboard, so the header stays, the feed keeps its last message in view and the input
