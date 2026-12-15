@@ -93,6 +93,7 @@ RECOGNISED = {
     "ru.watch.recheck": "7d1728636c88cf932225b9532c1666ec0571fb8cdac128403092edb3c6a6dc72",
     "ru.watch.status_q": "4d5b886e049319be9d692e75d404184c62077dd2a9aac83da59f7ec34da27288",
     "ru.watch.surrender": "ecfb9844fae7b6a43aeab41132fa5b13b69711287a4e9b66919e0eb691532bf4",
+    "ru.words.fyi_ack": "34d753d90b89f4a985dce746fe2a9de6dcfd1134b8e27874482ed0100a8b69f7",
     "ru.words.gate": "964e4ae2a5e0518f03951fb5e1b475cd6bdec91ef1f57486e211796e7f7b984b",
     "ru.words.hub": "dfd197379ef6686e58d833c0e7c18b166ed9dd31c4df0dcb3b500b22c29c6f5a",
     "ru.words.lessons_but": "0a3fbc1c1c4410191c9710b3679c29ac0db705b194f543be113b36e3c70fa9a2",

@@ -2529,6 +2529,24 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   `rev`; someone else's `base` is 409 with a reason). `own_icon` on a session is the owner's own icon (the same as in
   `icon`), `POST /api/session/icon` `{session, icon}` (empty removes it).
 
+## Session inbox delivery
+
+Set `"inbox_delivery": true` at the top level of `hub.json`, then run `hub restart`. Only the JSON boolean `true`
+enables it. Remove the key or set it to `false` and restart to return to the usual queue. The core records the choice
+on `core.started` so replay uses the rules in effect when the messages arrived. No module or page API change.
+
+- A session's `hub send --fyi` can join a busy turn immediately. When the recipient is free, the FYIs ride with
+  pending mail or start one informational turn together. This can wake a parked session and **cost a model turn**.
+  A deliberately stopped session stays stopped. Owner and core FYIs keep their usual delivery and **Send now**.
+  Only exact acknowledgements without files and repeated copies of the same update are suppressed. Send an expected
+  answer with plain `hub send`. A session FYI leaves a pending question open in this mode.
+- A busy session can receive ordinary letters after 30 seconds. An assignment, command, card answer or message
+  that needs a different task still waits for its own turn. An earlier manual delivery cancels the need to insert it.
+  Compaction, a dialog or a restart can delay delivery.
+- A command outcome can join the turn that requested it while its task and conversation still match. An unrelated
+  command cannot supply the answer to an assignment whose last turn had no text. A stale service notice (for example
+  a request for a tool already granted) leaves the queue with reason `superseded`. Its history remains available.
+
 ## Session processes after claude exits: `hub.json` → `tree`
 
 Claude Code starts the MCP servers of a session, and runs its Bash commands in OS sessions of their own. The hub marks

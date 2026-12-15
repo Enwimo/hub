@@ -7,7 +7,7 @@ task is the answer to the owner's message, and `REPLIED` for the hub; a turn wit
 """
 import re
 
-from core import askexpired, busstate, chain, coretext, forms, langdata, liaison, minihub, owner, specmode
+from core import askexpired, busstate, chain, coretext, forms, langdata, liaison, minihub, notices, owner, specmode
 from core.coretext import T
 from core.guards import checker
 from core.machines import DELEGATION, ENDED, decide
@@ -301,7 +301,9 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
                 # the hub gets no REPLIED here, so without it nobody would close the task (review of PR #31)
                 if not sent and (text.strip() != "—" or told):
                     ctx["new_message"](st, f"m{ev['seq']}x1", d["for_session"], CLOSE_IT.format(id=d["id"]), ev["ts"],
-                                       origin=forms.ORIGIN_CORE, task=d["id"], cause=forms.RESULT)
+                                       origin=forms.ORIGIN_CORE, task=d["id"], cause=forms.RESULT,
+                                       **({"notice": {"kind": "delegation.close", "id": d["id"]}}
+                                          if notices.enabled(st) else {}))
                 continue
             if sent and up.get("kind") == "hub":
                 continue
@@ -317,10 +319,10 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
                       SESSION_WORD.format(name=d["for_session"]) if d.get("for_session") else TO_HUB)
             more = act == "followup" and not first
             ctx["notify"](ev, (REPLIED_MORE if more else REPLIED).format(id=d["id"], name=name, target=target, short=short),
-                          task=d["id"], cause=forms.RESULT)
+                          task=d["id"], cause=forms.RESULT, notice=notices.status(d))
         elif act == "stopped":
             cut = cut_words(ev)
-            ctx["notify"](ev, STOPPED_HUB.format(id=d["id"], name=name, cut=cut), task=d["id"], cause=forms.RESULT)
+            ctx["notify"](ev, STOPPED_HUB.format(id=d["id"], name=name, cut=cut), task=d["id"], cause=forms.RESULT, notice=notices.status(d))
             up = st["sessions"].get(d.get("for_session") or "") or {}
             if up and up.get("kind") != "hub":   # whoever waits for the result should know there will be none
                 from core import executors
@@ -335,7 +337,7 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
                 # task: its turn on this message continues its task (like the reply to the task above)
                 ctx["new_message"](st, f"m{ev['seq']}x1", up["name"],
                                    STOPPED_SESSION.format(id=d["id"], name=name, cut=cut, how=how), ev["ts"],
-                                   origin=forms.ORIGIN_CORE, task=d["id"], cause=forms.RESULT)
+                                   origin=forms.ORIGIN_CORE, task=d["id"], cause=forms.RESULT, notice=notices.status(d))
         elif act == "trim":
             if isinstance(d.get("context"), str) and len(d["context"]) > CONTEXT_KEEP:
                 # the "Waiting for the owner's yes" line is the yes_note field: nobody needs its stub (open_task
@@ -596,7 +598,12 @@ def on_turn(st, name, marker, head=None, fresh=True, now=None, also=None, ended=
         m = st["messages"].get(mid) or {}
         if m.get("session") == name and m.get("state") == "delivered" and mid in (also or ()):
             _expect_answer(st, sess, m, fresh)
-    if fresh and (sess.get("delegation") or sess.get("also_tasks")) and _service(msg) \
+    # A previous command may finish while another assignment is in progress. Like a
+    # hand-in note, its input after that turn cannot answer an unrelated carried task.
+    unrelated = (notices.enabled(st) and forms.is_core(msg)
+                 and (msg.get("hub_run") or (msg.get("notice") or {}).get("kind") == "task.run_failed")
+                 and msg.get("for_delegation") != sess.get("delegation"))
+    if fresh and (sess.get("delegation") or sess.get("also_tasks")) and (_service(msg) or unrelated) \
             and all(_service(st["messages"].get(m) or {}) for m in also or () if isinstance(m, str)):
         # a task carried from an earlier turn (it ended with no text) and a turn started by a core note about another
         # session's hand-in ("an executor handed in, record the lessons"): its reply is about the note, not the task's
@@ -604,7 +611,8 @@ def on_turn(st, name, marker, head=None, fresh=True, now=None, also=None, ended=
         # task waits for the next turn, and so does an urgent one carried with it. Not if the turn took other lines
         # too (also): they may be about the task
         sess["service_held"] = [did for did in (sess.pop("delegation", None), *sess.pop("also_tasks", [])) if did]
-        return
+        if not msg.get("for_delegation"):
+            return
     cur = st["delegations"].get(sess.get("delegation") or "")
     if msg.get("injected") and msg.get("delegation") and cur and cur["id"] != msg["delegation"] \
             and cur["session"] == name and cur["state"] in ("working", "waiting-owner", "replied", "stopped", "spec"):
@@ -730,7 +738,10 @@ def _asked_neighbour(st, sess, msg, also=(), now=None):
         return
     read = [msg, *(st["messages"].get(m) or {} for m in also or () if isinstance(m, str))]
     ids = {m.get("id") for m in read} - {None}
-    read += [m for m in st["messages"].values() if m.get("with") in ids and m["session"] == sess["name"]]
+    # In automatic mode an FYI is context, even when it came from the session
+    # that owes us an answer. Its informational turn must not claim that task.
+    if not notices.enabled(st):
+        read += [m for m in st["messages"].values() if m.get("with") in ids and m["session"] == sess["name"]]
     for who in [w for w in asked if now is not None and now - asked[w]["ts"] > ASK_WINDOW]:
         del asked[who]   # unanswered too long
     for who in dict.fromkeys(_letter_from(m) for m in read):   # in the order read, not a set's: replays agree
@@ -821,7 +832,8 @@ def _service(msg):
     guessed from what the message lacks: a core message about the task does not always carry it (a second "Connected"
     while the task is already in work, roll-up of a week: the executor's report would not have reached whoever set the
     task)."""
-    return forms.is_core(msg) and bool(msg.get("lessons_of") or msg.get("late_note") or msg.get("fyi_now"))
+    return forms.is_core(msg) and bool(msg.get("lessons_of") or msg.get("late_note") or msg.get("fyi_now")
+                                       or msg.get("fyi_auto"))
 
 
 def born(d):
@@ -1252,13 +1264,13 @@ def _passed_on(st, sess, d, ev, data, ctx):
         return True
     d["passed"] = sorted(set(d.get("passed") or []) | set(new))
     line = PASSED.format(id=d["id"], name=name, names=", ".join(new))
+    delivery = {"fyi": True, "notice": notices.status(d)} if notices.enabled(st) else {}
     up = st["sessions"].get(d.get("for_session") or "") or {}
     if up and up.get("kind") != "hub":
         if up["name"] not in (sess.get("sent_in_turn") or []):   # it wrote to it in this turn itself: it already knows
-            ctx["new_message"](st, f"m{ev['seq']}x1", up["name"], line, ev["ts"], origin=forms.ORIGIN_CORE,
-                               cause=forms.RESULT)
+            ctx["new_message"](st, f"m{ev['seq']}x1", up["name"], line, ev["ts"], origin=forms.ORIGIN_CORE, cause=forms.RESULT, **delivery)
     elif not d.get("for"):
-        ctx["notify"](ev, line, task=d["id"], cause=forms.RESULT)
+        ctx["notify"](ev, line, task=d["id"], cause=forms.RESULT, **delivery)
     return True
 
 

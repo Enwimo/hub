@@ -2294,6 +2294,7 @@ class Hub:
         groups on the owner's word (core/layout.set_layout)."""
         rel = self.app_release()
         return {"pid": os.getpid(), "i18n": 1, "lead_tools": 2, "owner_layout": 1,
+                **({"inbox_delivery": 1} if self.config.get("inbox_delivery") is True else {}),
                 "host": getattr(self.host, "kind", "stream"),
                 **({"release": rel[0]} if rel else {}), **({"release_base": rel[1]} if rel and rel[1] != rel[0] else {})}
 

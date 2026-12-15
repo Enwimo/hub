@@ -1,6 +1,7 @@
 {
  "_about": "Language data of Russian (core/langdata.py): the words the core recognises in Russian text and the forms the core wrote before its texts were English. Not an interface catalog: nothing here is shown, it is read.",
  "words": {
+  "fyi_ack": ["принял", "приняла", "принято", "понял", "поняла", "спасибо", "принял, спасибо", "приняла, спасибо", "понял, спасибо", "поняла, спасибо"],
   "recap_examples": {"doing": "Чинит загрузку ленты на странице", "not": "Чиню", "taking": "Берётся за загрузку ленты"},
   "hub": [
    "хаб"

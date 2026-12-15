@@ -6,6 +6,10 @@ The "### For sessions" subsection under a date is what changed for the sessions 
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
 ## 2026-12-15
+- A session can now read updates while it works. Set `"inbox_delivery": true` in `hub.json` and run `hub restart`.
+  Eligible messages reach a busy session after 30 seconds. A session's FYI can arrive straight away and may start
+  a paid turn when the recipient is free. Late command results stay separate from unrelated assignments, and obsolete
+  notices stay in history. Leave the setting out to keep the usual queue and manual "Send now".
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
   The page now shrinks above the keyboard, so the header stays, the feed keeps its last message in view and the input
   sits right on the keyboard. Desktop browsers, Safari and the phone app look as before. Reload the page, no restart

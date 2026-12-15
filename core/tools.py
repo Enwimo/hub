@@ -8,7 +8,7 @@ releases it and brings it up again via --resume with the new set (see reducer._t
 import re
 import time
 
-from core import coretext, forms, langdata
+from core import coretext, forms, langdata, notices
 from core.coretext import T
 from core.machines import SLEEP
 
@@ -688,7 +688,8 @@ def apply(st, ev, data, ctx=None):
         # the hub attaches, so tell it (30.09: the request sat in the journal, the hub did not learn about it)
         if ctx and sess.get("kind") != "hub":
             how = ASK_GRANT.format(name=name, tool=tool) if info is not None else ASK_UNKNOWN
-            ctx["notify"](ev, ASKS_TOOL.format(name=name, tool=tool, why=data.get("why") or ASK_NO_WHY, how=how))
+            ctx["notify"](ev, ASKS_TOOL.format(name=name, tool=tool, why=data.get("why") or ASK_NO_WHY, how=how),
+                          notice={"kind": kind, "name": name, "tool": tool})
         return
     if kind == "tools.granted":
         if info is None and tool not in sess["tools"]:   # granted before a catalog change: only close the request (below)
@@ -784,9 +785,12 @@ def apply(st, ev, data, ctx=None):
             raise Rejected("only the owner approves")
         if not req or req["state"] != "needs-owner":
             raise Rejected("nothing waits for the owner")
+        # The decision already has a history row in the recipient's session. Its own
+        # continuation and grants passed to its executors do not require a hub turn.
+        tell_hub = ctx and not notices.enabled(st)
         if tool in sess["tools"]:   # already has it: close the request, no second copy or re-bring-up (sleeping too)
             _close_had(req, ev)
-            if ctx:
+            if tell_hub:
                 ctx["notify"](ev, APPROVED_HAD.format(tool=tool, name=name))
             return
         if not live and not asleep:
@@ -794,9 +798,9 @@ def apply(st, ev, data, ctx=None):
         _grant(sess, req, tool, ts, st)
         pass_down(st, sess, tool, ev, ctx)
         if not live:
-            _granted_asleep(sess, req, tool, ev, name, ctx)
+            _granted_asleep(sess, req, tool, ev, name, ctx, fyi=notices.enabled(st))
             return
-        if ctx:
+        if tell_hub:
             ctx["notify"](ev, APPROVED.format(tool=tool, name=name))
         return
     if kind == "tools.denied":
@@ -863,7 +867,7 @@ def _grant(sess, req, tool, ts, st=None, wake=True):
         req["state"], req["since"] = "granted", ts
 
 
-def _granted_asleep(sess, req, tool, ev, name, ctx):
+def _granted_asleep(sess, req, tool, ev, name, ctx, fyi=False):
     """Granted to a session that is not up: the spawn at bring-up takes the whole set, so a re-bring-up and "attached,
     continue" are not needed (the session is told about the grant by an "FYI" note, reducer). new_tools is dropped
     whole: the bring-up (spawn_action) does not read it, and the leftover would show up at someone else's re-bring-up
@@ -872,7 +876,7 @@ def _granted_asleep(sess, req, tool, ev, name, ctx):
     sess.pop("new_tools", None)
     req["asleep_decided"] = ev["seq"]
     if ctx:
-        ctx["notify"](ev, APPROVED_ASLEEP.format(tool=tool, name=name))
+        ctx["notify"](ev, APPROVED_ASLEEP.format(tool=tool, name=name), fyi=fyi)
 
 
 # the core's lines to the hub about tools (core/coretext.py)
