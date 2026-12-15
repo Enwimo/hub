@@ -8453,6 +8453,7 @@
  "sitedemo.end_title": "Ваше, и бесплатно для работы",
  "sitedemo.end_body": "Apache-2.0, бесплатно и для коммерческого использования. Ваши агенты на вашем компьютере и ваша подписка на Claude Code или Codex — со скиллами и плагинами, файлами проектов в браузере, приложением на телефоне и Telegram.",
  "sitedemo.telegram": "Та же карточка в Telegram",
+ "sitedemo.explore": "Посмотреть самому",
  "sitedemo.install": "Поставить Hub",
  "sitedemo.github": "GitHub",
  "sitedemo.refusal": "Это демо: здесь агенты идут по сценарию. Поставьте Hub, чтобы говорить со своими."

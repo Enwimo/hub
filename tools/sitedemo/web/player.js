@@ -260,7 +260,15 @@
     return xopen.call(this, method, url, ...rest);
   };
 
-  // ---- the microphone: a silent stream, no device and no permission asked (the words come from the recording)
+  // ---- the microphone: a silent stream, no device and no permission asked (the words come from the recording). A page
+  // over plain http (a look from a phone on the local network) has no microphone at all, and the hub's page says
+  // "voice needs a secure page": the demo never listens, so it is the same silent stream there
+  if (!window.isSecureContext) {
+    try { Object.defineProperty(window, "isSecureContext", { get: () => true, configurable: true }); } catch { /* as it is */ }
+    if (!navigator.mediaDevices) {
+      try { Object.defineProperty(navigator, "mediaDevices", { value: {}, configurable: true }); } catch { /* as it is */ }
+    }
+  }
   if (navigator.mediaDevices) {
     navigator.mediaDevices.getUserMedia = async () => {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();

@@ -123,10 +123,10 @@
   function show(el, on) { el.hidden = !on; }
 
   function place(r) {
-    const ring = $("ring"), tip = $("tip"), stage = $("stage").getBoundingClientRect();
+    const ring = $("ring"), tip = $("tip");
     show($("veil"), !!r);
-    if (r) {
-      Object.assign(ring.style, { left: `${r.left - stage.left - 6}px`, top: `${r.top - stage.top - 6}px`,
+    if (r) {   // the veil covers the window: the ring stands in the window's coordinates
+      Object.assign(ring.style, { left: `${r.left - 6}px`, top: `${r.top - 6}px`,
                                   width: `${r.width + 12}px`, height: `${r.height + 12}px` });
     }
     if (narrow.matches) { tip.classList.add("sheet"); tip.style.left = tip.style.top = ""; return; }
@@ -225,6 +225,8 @@
   $("skip").addEventListener("click", () => { skipped = true; render(); });
   $("restart").addEventListener("click", restart);
   $("end-again").addEventListener("click", restart);
+  $("end-close").textContent = t("sitedemo.explore");   // the end does not hold the demo: the visitor goes on alone
+  $("end-close").addEventListener("click", () => { show($("end"), false); skipped = true; });
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("tip").hidden) { skipped = true; render(); } });
   addEventListener("resize", () => { layout(); render(); });
   narrow.addEventListener("change", () => { layout(); render(); });
