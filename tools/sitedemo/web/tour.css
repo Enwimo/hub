@@ -41,6 +41,10 @@ body { background: var(--paper); color: var(--ink); font: 15px/1.45 Inter, syste
 .end { position: fixed; z-index: 20; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100vw - 32px));
        background: #fff; border-radius: 18px; padding: 22px 22px 18px; box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
 .end .row { gap: 10px; }
+.end .tg { margin: 14px 0 0; }
+.end .tg img { display: block; width: 100%; max-height: 220px; object-fit: cover; object-position: top; border-radius: 12px;
+               border: 1px solid var(--line); }
+.end .tg figcaption { margin-top: 6px; font-size: 13px; color: var(--mut); }
 [hidden] { display: none !important; }
 html.calm .ring, html.calm .tip { transition: none; }
 @media (prefers-reduced-motion: reduce) { .ring, .tip { transition: none; } }

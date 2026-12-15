@@ -130,7 +130,8 @@ def pack(recordings, hub, lang):
     out = {"hub": hub, "lang": lang, "title": scenes.TITLES[hub], "version": version(), "i18n": clean.strings(i18n),
            "refusal": words(lang).get("sitedemo.refusal"), "storage": scenes.storage(),
            "triggers": scenes.triggers(hub), "passes": [pass_of(r, r.get("work", "")) for r in recordings],
-           **({"agent": scenes.AGENTS_UA[hub]} if hub in scenes.AGENTS_UA else {})}
+           **({"agent": scenes.AGENTS_UA[hub]} if hub in scenes.AGENTS_UA else {}),
+           **({"voice_text": scenes.VOICE[hub]} if hub in scenes.VOICE else {})}
     bad = clean.check(clean.pack_text(out))
     if bad:
         raise SystemExit("the demo's pack carries what it may not, not writing it:\n  " + "\n  ".join(bad[:20]))
@@ -181,6 +182,8 @@ def write(out, packs, pages):
             shutil.copy(os.path.join(WEB, name), os.path.join(out, "try", "index.html"))
         else:
             shutil.copy(os.path.join(WEB, name), os.path.join(out, "demo", name))
+    # the same card in Telegram, from the README's frames (an invented fleet, checked when they were shot)
+    shutil.copy(os.path.join(ROOT, "media", "telegram.png"), os.path.join(out, "demo", "telegram.png"))
     for (hub, lang), p in packs.items():
         with open(os.path.join(out, "demo", f"pack-{hub}-{lang}.js"), "w", encoding="utf-8") as f:
             f.write("window.__demoPack = " + json.dumps(p, ensure_ascii=False, separators=(",", ":")) + ";\n")

@@ -177,11 +177,29 @@ def storage():
 
 
 def triggers(hub=NORA):
-    """What starts a scene in a hub's player: the page's request (method, path) whose body names the branch, or
-    "external" — the stage starts it (the other hub's scene led to it); a scene not named here has no story of its
-    own (its answers are served as the page asks)."""
-    return {NORA: {"card": {"method": "POST", "path": "/api/answer"}, "theo-card": {"external": True}},
+    """What starts a scene in a hub's player: the page's request (method, path) whose body names the branch (and
+    holds `has`, when given), or "external" — the stage starts it (the other hub's scene led to it, the visitor
+    pressed "Restart the hub"; `outage`: the hub is away for a moment first); a scene not named here has no story of
+    its own (its answers are served as the page asks)."""
+    return {NORA: {"card": {"method": "POST", "path": "/api/answer"}, "theo-card": {"external": True},
+                   "voice": {"method": "POST", "path": "/api/send", "has": VOICE_TEXT},
+                   "restart": {"external": True, "outage": True}},
             THEO: {"theo-card": {"method": "POST", "path": "/api/answer"}}}[hub]
+
+
+# Nora speaks a task to docs (the page sends a voice message as "🎤 voice: <words>"); then her hub restarts while docs
+# works on it, and docs finishes after the restart
+VOICE_TEXT = "Add the new checkout copy to the changelog and say who wrote it"
+VOICE = {NORA: VOICE_TEXT}
+
+
+def _voice_sent():
+    """The page's own send of a voice message: the words in docs's field as the page puts them, then Enter."""
+    import json
+    put = ("(() => { const f = document.querySelector('main textarea'); f.value = %s; "
+           "f.dispatchEvent(new Event('input', {bubbles: true})); f.focus(); return true; })()")
+    return [{"until": "!!document.querySelector('main textarea')", "ms": 10000},
+            {"eval": put % json.dumps(f"\U0001f3a4 voice: {VOICE_TEXT}")}, {"key": "Enter"}, {"sleep": 1500}]
 
 
 # ---- the two hubs: linked by an invitation through a relay, each knows the other by the name its own core made
@@ -272,7 +290,19 @@ def scenes():
         {"id": "theo-card", "page": THEO,
          "branches": [(a, [*answer(a), {"gone": "waiting for your answer", "ms": 10000}], AFTER_THEO[a])
                       for a in THEO_ANSWERS]},
+        {"id": "voice", "page": NORA, "branches": [("", [*row("docs"), *_voice_sent()], [
+            (NORA, [("turn.started", "docs", {"prompt_head": VOICE_TEXT, "marker": "@next"}),
+                    ("turn.tool", "docs", {"id": "docs1", "name": "Edit", "input": {"file_path": "CHANGELOG.md"}})])])]},
+        {"id": "restart", "page": NORA, "branches": [("", [], [
+            ("restart", NORA),
+            (NORA, [("turn.tool_result", "docs", {"id": "docs1", "text": "ok", "error": False}),
+                    *_turn_end("docs", "The changelog has the new checkout copy, credited to Theo's studio.")])])]},
     ]
+
+
+def _turn_end(name, text):
+    """The end of a turn that is already going: its words and its result."""
+    return [("session.said", name, {"text": text}), ("turn.result", name, {"context": 20000, "text": text})]
 
 
 # the first page each hub's browser opens (Theo's is his phone: the session the card is in)

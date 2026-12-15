@@ -54,6 +54,8 @@
 
   // ---- the steps
   const row = (d, name) => [...(d?.querySelectorAll(".srow") || [])].find((r) => r.innerText.split("\n").includes(name));
+  const at_ = (name) => (d) => !!d?.defaultView.location.hash.startsWith(`#/s/${name}`);
+  const open_ = (name) => (d) => { d.defaultView.location.hash = `#/s/${name}`; };
   const STEPS = [
     {
       text: "list", frame: "nora",
@@ -69,11 +71,10 @@
     },
     {   // the agents of two people's hubs: web asked Theo's studio over the bus (the thread in web's feed)
       text: "bus", frame: "nora",
-      arrived: (d) => d?.defaultView.location.hash.startsWith("#/s/web"),
-      target: (d) => (d?.defaultView.location.hash.startsWith("#/s/web")
-        ? [...d.querySelectorAll("main .row.hubth")].pop() : row(d, "web")),
+      arrived: at_("web"),
+      target: (d) => (at_("web")(d) ? [...d.querySelectorAll("main .row.hubth")].pop() : row(d, "web")),
       done: () => false,
-      act: (d) => { d.defaultView.location.hash = "#/s/web"; },
+      go: open_("web"),
     },
     {   // Theo answers his hub's card on his phone; his answer goes back over the bus and lands at Nora's
       text: "phone", frame: "theo",
@@ -86,6 +87,26 @@
       text: "landed", frame: "nora",
       target: (d) => [...(d?.querySelectorAll("main .row") || [])].pop(),
       done: () => false,
+    },
+    {   // a task by voice: the microphone of docs's field (the player hears silence and gives the story's words)
+      text: "voice", frame: "nora",
+      arrived: at_("docs"),
+      target: (d) => (at_("docs")(d) ? d.querySelector("main button.mic") || d.querySelector("main textarea") : row(d, "docs")),
+      done: (d, p) => p?.scene === "voice" && !p.playing,
+      go: open_("docs"),
+      act: (d) => {   // a tap on the microphone (the page listens to the press, not to a click), then "stop and send"
+        const w = d.defaultView, mic = d.querySelector("main button.mic");
+        if (!mic) return;
+        mic.dispatchEvent(new w.PointerEvent("pointerdown", { button: 0, bubbles: true, pointerId: 7 }));
+        w.dispatchEvent(new w.PointerEvent("pointerup", { button: 0, bubbles: true, pointerId: 7 }));
+        setTimeout(() => d.querySelector("main button.stop")?.click(), 1800);
+      },
+    },
+    {   // the hub restarts while docs works: the stream drops, the page connects again, nothing is lost
+      text: "restart", frame: "nora", button: "sitedemo.restart_now",
+      target: (d) => [...(d?.querySelectorAll("main .row") || [])].pop(),
+      done: (d, p) => p?.scene === "restart" && !p.playing,
+      act: () => demo("nora")?.play("restart"),
     },
   ];
 
@@ -126,7 +147,7 @@
     $("tip-title").textContent = t(`sitedemo.${s.text}_title`);
     $("tip-body").textContent = t(`sitedemo.${s.text}_body`);
     $("tip-step").textContent = t("sitedemo.step", { n: at + 1, all: STEPS.length + 1 });
-    $("next").textContent = t("sitedemo.next");
+    $("next").textContent = t(s.button || "sitedemo.next");
     show($("tip"), true);
     const el = d && s.target(d);
     place(el ? rectOf(s.frame, el) : null);
@@ -157,11 +178,8 @@
     if (!s) return;
     const d = doc(s.frame);
     if (acting) return;   // the step's action is on its way (its scene plays): a second press does not skip it
-    if (s.arrived) {   // a place to look at: "Next" first takes the visitor there, then goes on
-      if (d && !s.arrived(d)) s.act(d);
-      else advance();
-      return;
-    }
+    if (s.go && d && !s.arrived(d)) return s.go(d);   // "Next" first takes the visitor to the place, then acts there
+    if (!s.act) return advance();
     if (s.act && d && !acting && !s.done(d, demo(s.frame))) {
       acting = true;
       const step = at;
@@ -197,6 +215,7 @@
   frames.theo.src = `${home}theo/?frame=theo#/s/copy`;
   $("end-title").textContent = t("sitedemo.end_title");
   $("end-body").textContent = t("sitedemo.end_body");
+  $("end-tg").alt = $("end-tg-cap").textContent = t("sitedemo.telegram");
   $("end-install").textContent = t("sitedemo.install");
   $("end-install").href = "https://github.com/icons8/hub#quick-start";
   $("end-github").textContent = t("sitedemo.github");

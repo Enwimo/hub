@@ -59,7 +59,14 @@
   let playing = null;
   anchor(passes[pass].scenes[pos].at);
   const listeners = new Set();
-  const emit = (type, data) => { for (const l of listeners) l(type, data); };
+  // a hub whose story has a voice message has the microphone on (the stand has no recognizer: its words come from
+  // the pack, below)
+  const shaped = (type, data) => {
+    if (!P.voice_text || (type !== "snapshot" && !data.includes('"voice"'))) return data;
+    return JSON.stringify({ ...JSON.parse(data), voice: true });
+  };
+  const emit = (type, data) => { const d = shaped(type, data); for (const l of listeners) l(type, d); };
+  let down = false;   // the hub is away (a restart): a new stream fails until it is back
 
   function choices(p) { return passes[p].choices || {}; }
 
@@ -139,7 +146,13 @@
       live = passes[pass].scenes[pos].state;
       emit("snapshot", JSON.stringify(live));
     }
-    setTimeout(() => play(next), 30);
+    if (!triggers[ids[next]]?.outage) return setTimeout(() => play(next), 30);
+    // the hub restarts: every stream drops, a new one fails while it is away, then the scene (its first message is
+    // the full snapshot the restarted hub sent) plays
+    down = true;
+    playing = next;
+    for (const l of [...listeners]) l("error", "");
+    setTimeout(() => { down = false; play(next); }, 2600);
   }
 
   function trigger(method, path, body) {
@@ -147,6 +160,7 @@
     if (next < 0 || playing != null) return null;
     const t = triggers[ids[next]];
     if (t.external || t.method !== method || t.path !== path.split("?")[0]) return null;
+    if (t.has && !body.includes(t.has)) return null;   // other words to that address: not this scene
     start(next, branchOf(ids[next], body));
     const hit = passes[pass].scenes[next].http.find(([m, p]) => m === method && p.split("?")[0] === t.path);
     return hit ? new Response(hit[5], { status: hit[3], headers: { "Content-Type": hit[4] } }) : json({ ok: true }, 202);
@@ -170,6 +184,8 @@
   function respond(method, url, body) {
     const path = url.pathname + url.search;
     if (url.pathname === "/i18n.json") return json(P.i18n);
+    // the recognizer of a voice message: the words of the story (the microphone gave silence: nothing was listened to)
+    if (url.pathname === "/api/voice" && method === "POST" && P.voice_text) return json({ text: P.voice_text });
     if (url.pathname === "/api/timeline" && method === "GET") return timeline(url.searchParams);
     const started = trigger(method, path, body);
     if (started) return started;
@@ -205,18 +221,26 @@
       this.readyState = 0;
       this.onopen = this.onmessage = this.onerror = null;
       this.feed = (type, data) => {
+        if (type === "error") return this.fail();
         const e = new MessageEvent(type, { data });
         this.dispatchEvent(e);
         if (type === "message" && this.onmessage) this.onmessage(e);
       };
       setTimeout(() => {
         if (this.readyState === 2) return;
+        if (down) return this.fail();   // the hub is away: the page retries on its own pause
         this.readyState = 1;
         this.onopen?.(new Event("open"));
         this.dispatchEvent(new Event("open"));
-        this.feed("snapshot", JSON.stringify(live));
+        this.feed("snapshot", shaped("snapshot", JSON.stringify(live)));
         listeners.add(this.feed);
       }, 60);
+    }
+    fail() {   // the connection dropped, as a hub that went away drops it
+      listeners.delete(this.feed);
+      this.readyState = 2;
+      this.onerror?.(new Event("error"));
+      this.dispatchEvent(new Event("error"));
     }
     close() { this.readyState = 2; listeners.delete(this.feed); }
   }

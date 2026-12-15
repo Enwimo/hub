@@ -48,6 +48,8 @@ class Stand:
             self.p.wait(30)
         except (OSError, subprocess.TimeoutExpired):
             self.p.kill()
+            self.p.wait(10)
+        self.p.stdout.close()
         self.log.close()
 
 
@@ -165,7 +167,9 @@ class Pass:
         """What follows a step: events of a hub, or a wait until a hub got its next item over the bus (counted here: an
         item that came quicker than the wait began is not waited for again)."""
         for item in items:
-            if item[0] == "inbox":
+            if item[0] == "restart":
+                self.restart(item[1])
+            elif item[0] == "inbox":
                 self.got[item[1]] = self.got.get(item[1], 0) + 1
                 done = self.stands[item[1]].tell(until_inbox=self.got[item[1]])
                 if done["inbox"] < self.got[item[1]]:
@@ -173,6 +177,18 @@ class Pass:
             else:
                 self.stands[item[0]].tell(wait=1.5)   # the page's request reaches the core first (the mailbox)
                 self.stands[item[0]].tell(record=item[1])
+
+    def restart(self, hub):
+        """The hub restarts as a hub does: its process goes, a new one comes up on the same folders (the journal holds
+        everything) on a new port; the page loses its stream and connects again through the proxy."""
+        from tools.sitedemo import link
+        self.stands[hub].stop()
+        time.sleep(2)   # the page sees the hub away for a moment
+        env = stand_env(os.path.join(self.work, hub))
+        env["SITEDEMO_BUS"] = "1"
+        self.stands[hub] = Stand(os.path.join(self.work, hub), hub, env, lib=link.pylib())
+        self.recs[hub].upstream = self.stands[hub].port
+        self.stands[hub].tell(wait=6)   # the page's retry finds it and gets the full snapshot
 
     def scene(self, scene, page, key, steps, items, settle=2.5):
         from tools.sitedemo import scenes
@@ -182,7 +198,7 @@ class Pass:
             for hub in self.hubs:
                 self.browsers[hub].steps(self.bases[hub], steps if hub == page else [
                     {"go": scenes.OPENS[hub], "look": None, "feed": None}, {"sleep": 2000}])
-        else:
+        elif steps:
             self.browsers[page].steps(self.bases[page], steps)
         self.after(items)
         for hub in self.hubs:

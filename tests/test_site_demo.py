@@ -152,9 +152,29 @@ class SiteDemo(unittest.TestCase):
                                     {"eval": "!document.getElementById('end').hidden && "
                                              "document.getElementById('end-install').href"})
                     nora, theo, answered, scroll = json.loads(got[1]["eval"])
-                    self.assertEqual((nora, theo, answered), ("theo-card", "theo-card", True))
+                    self.assertEqual((nora, theo, answered), ("restart", "theo-card", True))
                     self.assertLessEqual(scroll, width, got[2]["eval"])
                     self.assertEqual(got[-1]["eval"], "https://github.com/icons8/hub#quick-start")
+
+    def test_a_voice_task_survives_the_hubs_restart_once(self):
+        # the microphone gives silence, the player the story's words; the restart drops the stream, the page connects
+        # again, docs finishes, and the voice message is in its feed once
+        self.stage()
+        for _ in range(14):
+            if self.page({"eval": "window.__tour.step"})[-1]["eval"] >= 6:
+                break
+            self.page({"eval": "window.__tour.next(), 1"}, {"sleep": 2500}, {"until": SETTLED, "ms": WAIT})
+        got = self.page({"eval": f"JSON.stringify({NORA}.__demo.log.filter((r) => /api.(voice|send)/.test(r[1])))"},
+                        {"eval": "window.__tour.next(), 1"}, {"sleep": 1200},
+                        {"eval": f"{NORA}.document.body.innerText.includes('Connecting')"},
+                        {"until": f"{NORA}.__demo.scene === 'restart' && !{NORA}.__demo.playing", "ms": WAIT},
+                        {"sleep": 1500},
+                        {"eval": f"{NORA}.document.querySelector('main').innerText"})
+        self.assertEqual([r[:2] for r in json.loads(got[0]["eval"])], [["POST", "/api/voice"], ["POST", "/api/send"]])
+        self.assertTrue(got[3]["eval"], "the page did not lose its hub during the restart")
+        feed = got[-1]["eval"]
+        self.assertEqual(feed.count(scenes.VOICE_TEXT), 1, feed[-800:])
+        self.assertIn("credited to Theo's studio", feed)
 
     def test_theos_other_answer_lands_at_noras_in_its_own_words(self):
         # the visitor taps on Theo's phone without the tour: his hub plays that branch, Nora's hub its own of it

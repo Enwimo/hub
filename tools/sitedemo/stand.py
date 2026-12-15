@@ -65,8 +65,11 @@ class Stand:
         settings(self.config, hub)
         os.environ.pop("HUB_NO_SYSTEM_AGENTS", None)   # the liaison is a system agent: the bus needs it
         self.lock = threading.Lock()   # the core is one: the page's requests come through the mailbox, the story here
+        journal = os.path.join(self.state, "journal.jsonl")
+        fresh = not (os.path.exists(journal) and os.path.getsize(journal))   # a restart keeps its story (the journal)
         self.hub = Hub(self.state, Host())
-        self.record(scenes.seed(hub, label))
+        if fresh:
+            self.record(scenes.seed(hub, label))
         self.transport = self.bus_transport() if os.environ.get("SITEDEMO_BUS") else None
         self.web = Web(self.state)
         self.web.bus.config_dir = self.config

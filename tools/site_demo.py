@@ -3,7 +3,7 @@ visitor's browser with no server — no API, no hub, nothing sent.
 
     python3 tools/site_demo.py build [out] [--raw DIR]   # record the story and write the folder (default: a temporary
                                                        # one); --raw keeps the recordings there, or builds from them
-    python3 tools/site_demo.py serve <out> [port]   # show a built folder on 127.0.0.1:<port> (default 8795), files only
+    python3 tools/site_demo.py serve <out> [port] [host]   # show a built folder on host:port (127.0.0.1:8795), files only
 
 `build` runs stand hubs in temporary folders with an empty HOME (tools/sitedemo/stand.py), a headless Chrome through a
 recording proxy, and refuses to write a pack that carries this machine's names or the account pool
@@ -70,9 +70,11 @@ class Files(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-def serve(out, port=8795):
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Files, directory=out))
-    print(f"http://127.0.0.1:{srv.server_address[1]}/  ({out})", flush=True)
+def serve(out, port=8795, host="127.0.0.1"):
+    """The folder on host:port, files only (host: an address of this machine, e.g. its tailnet one for a look from a
+    phone; the folder holds nothing but the demo)."""
+    srv = http.server.ThreadingHTTPServer((host, port), functools.partial(Files, directory=out))
+    print(f"http://{host}:{srv.server_address[1]}/try/  ({out})", flush=True)
     srv.serve_forever()
 
 
@@ -84,7 +86,7 @@ def main(argv):
             os.makedirs(raw, exist_ok=True)
         print(build(rest[0] if rest else None, raw))
     elif argv[:1] == ["serve"] and len(argv) > 1:
-        serve(argv[1], int(argv[2]) if len(argv) > 2 else 8795)
+        serve(argv[1], int(argv[2]) if len(argv) > 2 else 8795, argv[3] if len(argv) > 3 else "127.0.0.1")
     else:
         raise SystemExit(__doc__)
 

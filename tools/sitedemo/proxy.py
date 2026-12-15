@@ -26,6 +26,7 @@ class Recording:
         self.lock = threading.Lock()
         self.entries = []
         self.scene, self.branch, self.t0 = "load", "", time.time()
+        self.upstream = None   # the page server's port when it moved (the hub restarted)
 
     def mark(self, scene, branch=""):
         with self.lock:
@@ -53,9 +54,13 @@ def handler(upstream, rec):
             if stream:
                 path = "/api/stream"   # whole sections, not deltas (see the module's docstring)
             heads = {k: v for k, v in self.headers.items() if k.lower() not in ("accept-encoding", "connection")}
-            c = http.client.HTTPConnection("127.0.0.1", upstream, timeout=600)
-            c.request(self.command, path, body, heads)
-            r = c.getresponse()
+            c = http.client.HTTPConnection("127.0.0.1", rec.upstream or upstream, timeout=600)   # a restarted hub: its new port
+            try:
+                c.request(self.command, path, body, heads)
+                r = c.getresponse()
+            except OSError:   # the hub is away (restarting): the page gets what a hub that is down gives
+                self.send_error(502)
+                return
             self.send_response(r.status)
             for k, v in r.getheaders():
                 if k.lower() not in ("transfer-encoding", "connection", "content-length"):
