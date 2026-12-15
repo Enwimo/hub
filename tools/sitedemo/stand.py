@@ -63,9 +63,11 @@ class Stand:
         from tools.sitedemo import scenes
         self.state, self.config = folders(root)
         settings(self.config, hub)
+        os.environ.pop("HUB_NO_SYSTEM_AGENTS", None)   # the liaison is a system agent: the bus needs it
         self.lock = threading.Lock()   # the core is one: the page's requests come through the mailbox, the story here
         self.hub = Hub(self.state, Host())
         self.record(scenes.seed(hub, label))
+        self.transport = self.bus_transport() if os.environ.get("SITEDEMO_BUS") else None
         self.web = Web(self.state)
         self.web.bus.config_dir = self.config
         self.web.bus.idle = lambda: time.sleep(0.2)
@@ -81,21 +83,63 @@ class Stand:
         waiting.sort(key=lambda m: int(str(m.get("id", "m0"))[1:] or 0))
         return waiting[0]["id"] if waiting else None
 
+    def newest(self, kind):
+        """What only the core knows by the time the story needs it: the newest message to the liaison ("msg"), the newest
+        item that came over the bus ("inbox") and its thread ("thread")."""
+        st = self.hub.state
+        if kind == "msg":
+            got = [m for m in (st.get("messages") or {}).values() if m.get("session") == "liaison"]
+            got.sort(key=lambda m: int(str(m.get("id", "m0"))[1:] or 0))
+            return got[-1]["id"] if got else None
+        inbox = (st.get("bus") or {}).get("inbox") or {}
+        if not inbox:
+            return None
+        bid = max(inbox, key=lambda b: int(b[1:] or 0))
+        return bid if kind == "inbox" else inbox[bid].get("thread")
+
+    def resolved(self, session, data):
+        """The story's placeholders filled in: "@next" (the marker of a turn), "@msg", "@inbox", "@thread"."""
+        out = dict(data)
+        for k, v in data.items():
+            if v == "@next":
+                out[k] = self.next_message(session)
+            elif isinstance(v, str) and v in ("@msg", "@inbox", "@thread"):
+                out[k] = self.newest(v[1:])
+        return {k: v for k, v in out.items() if v is not None}
+
     def record(self, events):
         with self.lock:
             for kind, session, data in events:
-                if kind == "turn.started" and data.get("marker") == "@next":
-                    data = {**data, "marker": self.next_message(session)}
-                    if not data["marker"]:
-                        data.pop("marker")
-                self.hub.record(kind, session, data)
+                self.hub.record(kind, session, self.resolved(session, data))
+
+    def bus_transport(self):
+        """The relay transport of this hub (modules/bus_relay), as the hub runs it: what the core seals goes to the relay,
+        what the relay holds for this hub comes in (tests/bus_stand.py does the same)."""
+        from modules.bus_relay.run import Transport
+
+        def put(kind, data):
+            with self.lock:
+                self.hub.record(kind, None, data, src="bus-relay")
+        t = Transport(self.state, self.config, put=put, log=lambda text: None)
+        t.stop.wait = lambda s: None
+        return t
 
     def step(self):
         from core import busd
         with self.lock:
             self.hub.ingest()
+            self.hub.__dict__.pop("bus_link_tried", None)
             busd.tick(self.hub)
             busd.write_view(self.hub)
+        if self.transport:
+            v = self.transport.view()
+            if v is not None:
+                self.transport.job_tries.clear()
+                self.transport.hand(v)
+                self.transport.take(v, wait=0)
+
+    def inbox_count(self):
+        return len(((self.hub.state.get("bus") or {}).get("inbox")) or {})
 
     def command(self, line):
         cmd = json.loads(line)
@@ -106,7 +150,12 @@ class Stand:
             while time.time() < end:
                 self.step()
                 time.sleep(0.2)
-        print(json.dumps({"done": True}), flush=True)
+        if "until_inbox" in cmd:   # until the bus brought that many items (the relay takes seconds, more on a busy machine)
+            end = time.time() + float(cmd.get("ms", 120000)) / 1000
+            while self.inbox_count() < int(cmd["until_inbox"]) and time.time() < end:
+                self.step()
+                time.sleep(0.2)
+        print(json.dumps({"done": True, "inbox": self.inbox_count()}), flush=True)
 
     def run(self):
         print(self.server.server_address[1], flush=True)

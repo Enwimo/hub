@@ -22,9 +22,11 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "dev"))
 class Stand:
     """A stand hub in its own process; `tell` sends it a command and waits for its answer."""
 
-    def __init__(self, work, hub, env):
+    def __init__(self, work, hub, env, lib=""):
         self.root = os.path.join(work, f"stand-{hub}")
         os.makedirs(self.root, exist_ok=True)
+        if lib:   # the bus's library where the hub looks first (<state>/pylib): a copy, nothing is downloaded
+            shutil.copytree(lib, os.path.join(self.root, "state", "pylib"), dirs_exist_ok=True)
         self.log = open(os.path.join(self.root, "log"), "w", encoding="utf-8")
         self.p = subprocess.Popen([sys.executable, "-I", STAND, self.root, hub, hub], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=self.log, text=True, env=env, cwd=ROOT)
@@ -67,7 +69,7 @@ def stand_env(work):
 class Browser:
     """A headless Chrome of its own (its profile in `work`) at the size the scenes are recorded at."""
 
-    def __init__(self, work, lang="en"):
+    def __init__(self, work, lang="en", size=(1280, 800), agent=None):
         from modules.testchrome import chrome as testchrome
         from readme_demo import free_port, wait_port
         self.bin = testchrome.find()
@@ -75,9 +77,11 @@ class Browser:
             raise SystemExit(f"node and headless Chrome are needed. {testchrome.INSTALL}")
         self.cdp = free_port()
         root = ["--no-sandbox"] if testchrome.sandbox_blocked() or (hasattr(os, "geteuid") and os.geteuid() == 0) else []
+        profile = os.path.join(work, f"chrome-{size[0]}")
         self.p = subprocess.Popen([self.bin, "--headless=new", *testchrome.NO_AUDIO, *root,
-                                   f"--remote-debugging-port={self.cdp}", f"--user-data-dir={os.path.join(work, 'chrome')}",
-                                   "--window-size=1280,800", f"--lang={lang}", f"--accept-lang={lang}",
+                                   f"--remote-debugging-port={self.cdp}", f"--user-data-dir={profile}",
+                                   f"--window-size={size[0]},{size[1]}", f"--lang={lang}", f"--accept-lang={lang}",
+                                   *([f"--user-agent={agent}"] if agent else []),
                                    "--disable-component-update", "--disable-background-networking", "--no-first-run",
                                    "--no-default-browser-check", "about:blank"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -129,56 +133,138 @@ def localized(port, langs=("ru",)):
     return out
 
 
-def run_branch(work, hub, plan, settle=2.5):
-    """One pass of the story on a fresh stand: `plan` is [(scene, branch key, steps, events)] in order."""
-    from tools.sitedemo import proxy, scenes
-    os.makedirs(work, exist_ok=True)
-    stand = Stand(work, hub, stand_env(work))
-    rec = proxy.Recording()
-    srv = proxy.start(stand.port, rec)
-    browser = Browser(work)
-    base = f"http://127.0.0.1:{srv.server_address[1]}/"
-    try:
-        for scene, key, steps, events in plan:
+class Pass:
+    """One pass of the story: both hubs on fresh stands linked through a relay, a recording proxy and a browser each
+    (Theo's is his phone), the prelude over the bus, then the scenes of `plan` [(scene, branch key, steps, after)]."""
+
+    def __init__(self, work):
+        from tools.sitedemo import link, proxy, scenes
+        os.makedirs(work, exist_ok=True)
+        self.work, self.hubs, self.got = work, (scenes.NORA, scenes.THEO), {}
+        self.relay = link.Relay(work)
+        self.stands, self.recs, self.servers, self.browsers, self.bases = {}, {}, {}, {}, {}
+        try:
+            for hub in self.hubs:
+                env = stand_env(os.path.join(work, hub))
+                env["SITEDEMO_BUS"] = "1"
+                self.stands[hub] = Stand(os.path.join(work, hub), hub, env, lib=link.pylib())
+            link.link(self.stands[scenes.NORA].port, self.stands[scenes.THEO].port, self.relay)
+            self.after(scenes.prelude())
+            for hub in self.hubs:
+                self.recs[hub] = proxy.Recording()
+                self.servers[hub] = proxy.start(self.stands[hub].port, self.recs[hub])
+                self.bases[hub] = f"http://127.0.0.1:{self.servers[hub].server_address[1]}/"
+                phone = hub in scenes.AGENTS_UA
+                self.browsers[hub] = Browser(os.path.join(work, hub), size=(390, 844) if phone else (1280, 800),
+                                             agent=scenes.AGENTS_UA.get(hub))
+        except BaseException:
+            self.stop()
+            raise
+
+    def after(self, items):
+        """What follows a step: events of a hub, or a wait until a hub got its next item over the bus (counted here: an
+        item that came quicker than the wait began is not waited for again)."""
+        for item in items:
+            if item[0] == "inbox":
+                self.got[item[1]] = self.got.get(item[1], 0) + 1
+                done = self.stands[item[1]].tell(until_inbox=self.got[item[1]])
+                if done["inbox"] < self.got[item[1]]:
+                    raise SystemExit(f"{item[1]} got nothing over the bus (see {self.stands[item[1]].root}/log)")
+            else:
+                self.stands[item[0]].tell(wait=1.5)   # the page's request reaches the core first (the mailbox)
+                self.stands[item[0]].tell(record=item[1])
+
+    def scene(self, scene, page, key, steps, items, settle=2.5):
+        from tools.sitedemo import scenes
+        for rec in self.recs.values():
             rec.mark(scene, key)
-            browser.steps(base, steps)
-            if events:
-                stand.tell(wait=1.5)   # the page's request reaches the core first (the mailbox), then the agents act
-                stand.tell(record=events)
-            stand.tell(wait=settle)
-            time.sleep(0.5)
-            rec.add(timelines=timelines(stand.port, scenes.sessions(hub)))
-        rec.add(localized=localized(stand.port))
-    finally:
-        browser.stop()
-        srv.shutdown()
-        stand.stop()
-    return rec.entries
+        if scene == "load":   # each browser opens its own hub's page
+            for hub in self.hubs:
+                self.browsers[hub].steps(self.bases[hub], steps if hub == page else [
+                    {"go": scenes.OPENS[hub], "look": None, "feed": None}, {"sleep": 2000}])
+        else:
+            self.browsers[page].steps(self.bases[page], steps)
+        self.after(items)
+        for hub in self.hubs:
+            self.stands[hub].tell(wait=settle)
+        time.sleep(0.5)
+        for hub in self.hubs:
+            self.recs[hub].add(timelines=timelines(self.stands[hub].port, scenes.sessions(hub)))
+
+    def run(self, plan):
+        for scene, page, key, steps, items in plan:
+            self.scene(scene, page, key, steps, items)
+        for hub in self.hubs:
+            self.recs[hub].add(localized=localized(self.stands[hub].port))
+        return {hub: rec.entries for hub, rec in self.recs.items()}
+
+    def stop(self):
+        for b in self.browsers.values():
+            b.stop()
+        for s in self.servers.values():
+            s.shutdown()
+        for s in self.stands.values():
+            s.stop()
+        self.relay.stop()
 
 
 def plans(scene_list):
-    """One pass per combination of branches (the story is short: 3 × 2 passes at most), the first branches first. A
-    pass is the whole story, so every later scene is recorded after exactly the answers the visitor gave."""
-    import itertools
-    names = [s for s, _ in scene_list]
-    return [list(zip(names, *zip(*combo))) for combo in itertools.product(*[bs for _, bs in scene_list])]
+    """The passes that cover every branch once: the first pass takes the first branch of every scene, each other pass
+    one other branch of one scene (and the first ones elsewhere). The story's branches touch different sessions, so a
+    pass per combination would only repeat what is already recorded (the player keeps the latest choice)."""
+    def step(s, b):
+        return (s["id"], s["page"], *b)
+    first = [step(s, s["branches"][0]) for s in scene_list]
+    out = [first]
+    for i, s in enumerate(scene_list):
+        for b in s["branches"][1:]:
+            out.append([*first[:i], step(s, b), *first[i + 1:]])
+    return out
 
 
-def record(out, hub="nora", keep=False):
-    """Record every pass of the story into `out` (recording-<n>.json); returns the paths."""
+def one_pass(work, out, n, plan, tries=2):
+    """Record pass n into `out` (recording-<hub>-<n>.json): {hub: path}. A pass that failed (a relay or a browser too
+    slow on a loaded machine) is recorded once more on fresh stands."""
+    for attempt in range(tries):
+        where = os.path.join(work, f"pass-{n}" + (f"-again{attempt}" if attempt else ""))
+        try:
+            run = Pass(where)
+        except (SystemExit, OSError):
+            if attempt + 1 == tries:
+                raise
+            continue
+        try:
+            entries = run.run(plan)
+            break
+        except (SystemExit, OSError):
+            if attempt + 1 == tries:
+                raise
+        finally:
+            run.stop()
+    paths = {}
+    for hub, got in entries.items():
+        paths[hub] = os.path.join(out, f"recording-{hub}-{n}.json")
+        with open(paths[hub], "w", encoding="utf-8") as f:   # work: the stand's folders, which clean.py takes out
+            json.dump({"plan": [[s, k] for s, _, k, _, _ in plan], "entries": got, "work": where}, f,
+                      ensure_ascii=False)
+    return paths
+
+
+def record(out, keep=False, jobs=None):
+    """Record every pass of the story into `out`, `jobs` passes at once (SITEDEMO_JOBS, 2 by default: each pass is two
+    hubs, a relay and two browsers); returns {hub: [paths in the order of the passes]}."""
+    import concurrent.futures
     from tools.sitedemo import scenes
     work = tempfile.mkdtemp(prefix="site-demo-rec-")
-    paths = []
+    jobs = jobs or int(os.environ.get("SITEDEMO_JOBS") or 2)
     try:
-        for n, plan in enumerate(plans(scenes.scenes())):
-            where = os.path.join(work, f"pass-{n}")
-            entries = run_branch(where, hub, plan)
-            path = os.path.join(out, f"recording-{hub}-{n}.json")
-            with open(path, "w", encoding="utf-8") as f:   # work: the stand's folders, which clean.py takes out
-                json.dump({"plan": [[s, k] for s, k, _, _ in plan], "entries": entries, "work": where}, f,
-                          ensure_ascii=False)
-            paths.append(path)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            done = list(pool.map(lambda np: one_pass(work, out, *np), enumerate(plans(scenes.scenes()))))
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
+    paths = {}
+    for got in done:
+        for hub, path in got.items():
+            paths.setdefault(hub, []).append(path)
     return paths

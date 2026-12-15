@@ -128,8 +128,9 @@ def pack(recordings, hub, lang):
     from tools.sitedemo import clean, scenes
     i18n = json.loads(first(recordings[0], "/i18n.json", lang)["resp"])
     out = {"hub": hub, "lang": lang, "title": scenes.TITLES[hub], "version": version(), "i18n": clean.strings(i18n),
-           "refusal": words(lang).get("sitedemo.refusal"), "storage": scenes.storage(), "triggers": scenes.triggers(),
-           "passes": [pass_of(r, r.get("work", "")) for r in recordings]}
+           "refusal": words(lang).get("sitedemo.refusal"), "storage": scenes.storage(),
+           "triggers": scenes.triggers(hub), "passes": [pass_of(r, r.get("work", "")) for r in recordings],
+           **({"agent": scenes.AGENTS_UA[hub]} if hub in scenes.AGENTS_UA else {})}
     bad = clean.check(clean.pack_text(out))
     if bad:
         raise SystemExit("the demo's pack carries what it may not, not writing it:\n  " + "\n  ".join(bad[:20]))
@@ -163,8 +164,14 @@ def files(out):
     return ver
 
 
-def write(out, packs, recordings_by_lang, work=""):
-    """The whole folder: packs {(hub, lang): pack}, recordings_by_lang {lang: a recording with its index.html}; the
+def where_of(out, hub, lang):
+    """The folder of a hub's page: Nora's at the root, another hub's under its name; another language under its tag."""
+    from tools.sitedemo import scenes
+    return os.path.join(out, *([] if lang == "en" else [lang]), *([] if hub == scenes.NORA else [hub]))
+
+
+def write(out, packs, pages):
+    """The whole folder: packs {(hub, lang): pack}, pages {(hub, lang): the recording whose index.html it is}; the
     stage with the tour at /try/."""
     os.makedirs(os.path.join(out, "demo"), exist_ok=True)
     os.makedirs(os.path.join(out, "try"), exist_ok=True)
@@ -181,15 +188,15 @@ def write(out, packs, recordings_by_lang, work=""):
             with open(os.path.join(out, "i18n.json"), "w", encoding="utf-8") as f:
                 json.dump(p["i18n"], f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(out, "demo", "tour-text.js"), "w", encoding="utf-8") as f:
-        f.write(tour_text(list(recordings_by_lang)))
-    for lang, rec in recordings_by_lang.items():
-        where = out if lang == "en" else os.path.join(out, lang)
+        f.write(tour_text(sorted({lang for _, lang in pages})))
+    for (hub, lang), rec in pages.items():
+        where = where_of(out, hub, lang)
         os.makedirs(where, exist_ok=True)
-        html = page(rec, [f"/demo/pack-nora-{lang}.js", "/demo/player.js"], work, lang)
+        html = page(rec, [f"/demo/pack-{hub}-{lang}.js", "/demo/player.js"], rec.get("work", ""), lang)
         with open(os.path.join(where, "index.html"), "w", encoding="utf-8") as f:
             f.write(html)
         man = first(rec, "/manifest.webmanifest")
-        if man and lang == "en":
+        if man and lang == "en" and where == out:
             from tools.sitedemo import clean
             with open(os.path.join(out, "manifest.webmanifest"), "w", encoding="utf-8") as f:
-                f.write(clean.text(man["resp"], work))
+                f.write(clean.text(man["resp"], rec.get("work", "")))

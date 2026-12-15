@@ -1,7 +1,8 @@
 """The site demo (spec d3646897): the hub's own page on invented data, recorded by the real core and played back in the
 visitor's browser with no server — no API, no hub, nothing sent.
 
-    python3 tools/site_demo.py build [out]          # record the story and write the folder (default: a temporary one)
+    python3 tools/site_demo.py build [out] [--raw DIR]   # record the story and write the folder (default: a temporary
+                                                       # one); --raw keeps the recordings there, or builds from them
     python3 tools/site_demo.py serve <out> [port]   # show a built folder on 127.0.0.1:<port> (default 8795), files only
 
 `build` runs stand hubs in temporary folders with an empty HOME (tools/sitedemo/stand.py), a headless Chrome through a
@@ -18,20 +19,36 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 
-def build(out=None, keep=False):
+def recordings(raw):
+    """{hub: [recording, …]} of a folder of recordings (recording-<hub>-<n>.json, in the order of the passes)."""
+    import glob
     import json
-    from tools.sitedemo import bundle, record, scenes
+    import re
+    out = {}
+    for p in sorted(glob.glob(os.path.join(raw, "recording-*.json")), key=lambda p: int(re.findall(r"\d+", p)[-1])):
+        with open(p, encoding="utf-8") as f:
+            out.setdefault(os.path.basename(p).split("-")[1], []).append(json.load(f))
+    return out
+
+
+def build(out=None, raw=None):
+    """Record the story (or take the recordings already in `raw`) and write the folder. raw given — the recordings
+    stay there (the pages can be built again without recording: the page's files and the tour change more often)."""
+    from tools.sitedemo import bundle, record
     out = out or tempfile.mkdtemp(prefix="site-demo-")
-    raw = tempfile.mkdtemp(prefix="site-demo-raw-")
+    keep = raw is not None
+    raw = raw or tempfile.mkdtemp(prefix="site-demo-raw-")
     try:
-        paths = record.record(raw, scenes.NORA)
-        recs = []
-        for p in paths:
-            with open(p, encoding="utf-8") as f:
-                recs.append(json.load(f))
+        if not recordings(raw):
+            record.record(raw)
+        recs = recordings(raw)
+        want = len(record.plans(__import__("tools.sitedemo.scenes", fromlist=["scenes"]).scenes()))
+        if any(len(got) != want for got in recs.values()):
+            raise SystemExit(f"{raw}: the recordings are not whole ({ {h: len(g) for h, g in recs.items()} } of {want} "
+                             "passes): empty the folder to record them again")
         langs = ("en", "ru")   # the site is English; Russian by /ru/ (the owner's posts, colleagues)
-        packs = {(scenes.NORA, lang): bundle.pack(recs, scenes.NORA, lang) for lang in langs}
-        bundle.write(out, packs, {lang: recs[0] for lang in langs}, work=recs[0].get("work", ""))
+        packs = {(hub, lang): bundle.pack(got, hub, lang) for hub, got in recs.items() for lang in langs}
+        bundle.write(out, packs, {(hub, lang): got[0] for hub, got in recs.items() for lang in langs})
     finally:
         if not keep:
             shutil.rmtree(raw, ignore_errors=True)
@@ -61,7 +78,11 @@ def serve(out, port=8795):
 
 def main(argv):
     if argv[:1] == ["build"]:
-        print(build(argv[1] if len(argv) > 1 else None))
+        raw = argv[argv.index("--raw") + 1] if "--raw" in argv else None
+        rest = [a for a in argv[1:] if a not in ("--raw", raw)]
+        if raw:
+            os.makedirs(raw, exist_ok=True)
+        print(build(rest[0] if rest else None, raw))
     elif argv[:1] == ["serve"] and len(argv) > 1:
         serve(argv[1], int(argv[2]) if len(argv) > 2 else 8795)
     else:

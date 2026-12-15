@@ -15,6 +15,13 @@
   // what the page says when the visitor sends words of their own (the pack carries it in the page's language)
   const DEMO_REFUSAL = P.refusal || "This is a demo: here the agents follow a script. Install Hub to talk to yours.";
 
+  // ---- a hub seen from the phone app: the page looks as the Hub app shows it (first-paint.js reads the User-Agent:
+  // html.in-app app-switch; sidebar.js finds the app's channel for the row of hubs) — nothing of the page changes
+  if (P.agent) {
+    try { Object.defineProperty(navigator, "userAgent", { get: () => P.agent, configurable: true }); } catch { /* as it is */ }
+    window.hubSwitch = { postMessage() {} };
+  }
+
   // ---- storage: in memory, one per window load — nothing of the demo outlives the page or leaks between windows
   class Memory {
     constructor() { this.m = new Map(); }
@@ -25,10 +32,10 @@
     removeItem(k) { this.m.delete(String(k)); }
     clear() { this.m.clear(); }
   }
-  const start = P.storage || {};
+  const stored = P.storage || {};
   for (const name of ["localStorage", "sessionStorage"]) {
     const mem = new Memory();
-    for (const [k, v] of Object.entries(start[name] || {})) mem.setItem(k, v);
+    for (const [k, v] of Object.entries(stored[name] || {})) mem.setItem(k, v);
     try { Object.defineProperty(window, name, { value: mem, configurable: true }); } catch { /* the page keeps the real one */ }
   }
 
@@ -62,7 +69,10 @@
     const upto = ids.slice(0, ids.indexOf(scene));
     const want = { ...Object.fromEntries(upto.map((s) => [s, choices(pass)[s]]).filter(([, v]) => v !== undefined)), [scene]: key };
     const i = passes.findIndex((p, n) => Object.entries(want).every(([s, k]) => choices(n)[s] === k));
-    return i < 0 ? pass : i;
+    if (i >= 0) return i;
+    // the passes cover every branch once, not every combination: the latest choice (on screen now) wins
+    const latest = passes.findIndex((p, n) => choices(n)[scene] === key);
+    return latest < 0 ? pass : latest;
   }
 
   function branchOf(scene, body) {
@@ -118,21 +128,43 @@
     return json({ ...full, epoch, rev: Math.max(want, since), full: whole, items });
   }
 
-  function trigger(method, path, body) {
-    const next = ids.findIndex((id, i) => i > pos && triggers[id]);
-    if (next < 0 || playing != null) return null;
-    const t = triggers[ids[next]];
-    if (t.method !== method || t.path !== path.split("?")[0]) return null;
-    const key = branchOf(ids[next], body);
+  // the next scene that has a story of its own (a trigger)
+  const nextScene = () => ids.findIndex((id, i) => i > pos && triggers[id]);
+
+  // a scene starts: the pass of the branch the visitor chose, then the scene's stream
+  function start(next, key) {
     const was = pass;
     pass = passFor(ids[next], key);
     if (pass !== was) {   // another recording of the same story so far: its own full snapshot first
       live = passes[pass].scenes[pos].state;
       emit("snapshot", JSON.stringify(live));
     }
-    const hit = passes[pass].scenes[next].http.find(([m, p]) => m === method && p.split("?")[0] === t.path);
     setTimeout(() => play(next), 30);
+  }
+
+  function trigger(method, path, body) {
+    const next = nextScene();
+    if (next < 0 || playing != null) return null;
+    const t = triggers[ids[next]];
+    if (t.external || t.method !== method || t.path !== path.split("?")[0]) return null;
+    start(next, branchOf(ids[next], body));
+    const hit = passes[pass].scenes[next].http.find(([m, p]) => m === method && p.split("?")[0] === t.path);
     return hit ? new Response(hit[5], { status: hit[3], headers: { "Content-Type": hit[4] } }) : json({ ok: true }, 202);
+  }
+
+  // a scene the stage starts (the other hub's scene led to it): `key` is the branch the visitor chose there. The
+  // recording holds whole sections, so a later scene carries what the earlier ones did: a scene the visitor passed by
+  // (a card left unanswered) is caught up first, on the branch of this pass, at once and without its animation
+  function external(id, key) {
+    const target = ids.indexOf(id);
+    if (target <= pos || !triggers[id]?.external || playing != null) return false;
+    if (target > pos + 1) {
+      pos = target - 1;
+      live = passes[pass].scenes[pos].state;
+      emit("snapshot", JSON.stringify(live));
+    }
+    start(target, key);
+    return true;
   }
 
   function respond(method, url, body) {
@@ -223,6 +255,8 @@
     get scene() { return ids[pos]; },
     get playing() { return playing == null ? null : ids[playing]; },
     get pass() { return pass; },
+    choice: (id) => choices(pass)[id],
+    play: external,
     log,
     refusal: DEMO_REFUSAL,
   };

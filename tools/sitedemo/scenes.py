@@ -13,6 +13,8 @@ AGENTS = {
            ("web", "Storefront: React app, checkout, design system", "/work/shop-web"),
            ("infra", "Terraform, CI pipelines, on-call", "/work/infra"),
            ("docs", "Docs site and changelog", "/work/docs")],
+    THEO: [("copy", "Copywriting for clients: product pages, checkout, emails", "/work/copy"),
+           ("legal", "Terms, privacy and consent texts for clients", "/work/legal")],
 }
 
 QUESTION = "Run the index migration on production now?"
@@ -44,6 +46,11 @@ def _owner_says(to, text, channel="web"):
 
 def _hub_says(to, text):
     return ("message.received", None, {"to": to, "channel": "session", "owner": False, "sender": "hub", "text": text})
+
+
+def _gist(name, text):
+    """What a session says it is doing now (`hub gist`): said by the session itself."""
+    return ("session.gist", name, {"text": text, "channel": "session", "sender": name})
 
 
 def _turn(name, head, steps):
@@ -96,19 +103,35 @@ def seed_nora():
     ev.append(_owner_says("docs", "Draft the changelog for the new checkout"))
     ev += _turn("docs", "Draft the changelog for the new checkout", [
         ("result", "Changelog drafted: 6 entries, the new checkout at the top. I'll add the final copy when it lands.")])
-    ev += [("session.gist", "web", {"text": "Checkout ready, waiting for the copy"}),
-           ("session.gist", "infra", {"text": "Rotating staging certificates"}),
-           ("session.gist", "api", {"text": "Waiting for you: index migration"})]
+    ev += [_gist("web", "Checkout ready, waiting for the copy"), _gist("infra", "Rotating staging certificates"),
+           _gist("api", "Waiting for you: index migration")]
+    return ev
+
+
+def seed_theo():
+    ev = [("owner.settings", None, {"timezone": "UTC", "parallel": 3, "channel": "core"})]
+    ev += _hub_session()
+    for name, about, cwd in AGENTS[THEO]:
+        ev += _session(name, about, cwd)
+    ev.append(_owner_says("copy", "Nora's shop launches a new checkout this week: prepare the copy for it"))
+    ev += _turn("copy", "Nora's shop launches a new checkout…", [
+        ("edit", "clients/nora-shop/checkout.md"),
+        ("result", "Draft ready: headline, three trust lines and the button text. Waiting for their hub to ask.")])
+    ev.append(_owner_says("legal", "Update the consent text for the EU clients"))
+    ev += _turn("legal", "Update the consent text for the EU clients", [("edit", "templates/consent-eu.md")])
+    ev.append(_gist("legal", "Updating the EU consent text"))
     return ev
 
 
 def seed(hub, label):
-    return {NORA: seed_nora}[hub]()
+    """The hub's story before the visitor comes, and its name (a link between hubs needs it)."""
+    return [("bus.name_requested", None, {"name": TITLES[hub], "channel": "cli", "owner": True}),
+            *{NORA: seed_nora, THEO: seed_theo}[hub]()]
 
 
 def sessions(hub):
-    """The sessions of a hub whose feeds the player serves."""
-    return ["hub"] + [name for name, _, _ in AGENTS[hub]]
+    """The sessions of a hub whose feeds the player serves (the liaison is the core's own: it carries the bus)."""
+    return ["hub", "liaison"] + [name for name, _, _ in AGENTS[hub]]
 
 
 # what api does after each answer to its card (scene 2, one recording per branch)
@@ -153,16 +176,107 @@ def storage():
     return {"localStorage": {"hub.star": "gone", "hub.review": "gone"}}
 
 
-def triggers():
-    """What starts a scene in the player: the page's request (method, path) whose body names the branch; a scene not
-    named here has no story of its own (its answers are served as the page asks)."""
-    return {"card": {"method": "POST", "path": "/api/answer"}}
+def triggers(hub=NORA):
+    """What starts a scene in a hub's player: the page's request (method, path) whose body names the branch, or
+    "external" — the stage starts it (the other hub's scene led to it); a scene not named here has no story of its
+    own (its answers are served as the page asks)."""
+    return {NORA: {"card": {"method": "POST", "path": "/api/answer"}, "theo-card": {"external": True}},
+            THEO: {"theo-card": {"method": "POST", "path": "/api/answer"}}}[hub]
+
+
+# ---- the two hubs: linked by an invitation through a relay, each knows the other by the name its own core made
+CONTACT = {NORA: "theo-s-studio", THEO: "nora-s-hub"}
+COPY_ASK = "Please send the final copy for our new checkout: headline, trust lines, button. We ship this week."
+THEO_QUESTION = "Nora's hub asks for the checkout copy. Send them this draft?"
+THEO_ANSWERS = ("Send it", "Shorter headline first")
+DRAFT = ("**Checkout, in one breath.** Free returns for 30 days · Pay later with no fees · Delivered by Friday. "
+         "Button: *Place the order*")
+SHORTER = "**One tap to yours.** Free returns · Pay later · Friday delivery. Button: *Order*"
+
+
+def _to_liaison(sender, contact, text, thread=None):
+    """A session's words for another hub, as `hub send liaison --to <hub>` records them."""
+    return ("message.received", None, {"to": "liaison", "text": text, "bus_to": contact, "bus_to_via": "local",
+                                        "channel": "session", "owner": False, "sender": sender,
+                                        **({"bus_thread": thread} if thread else {})})
+
+
+def _liaison_sends(contact, thread=None):
+    """The liaison's turn on the newest message for it: the words go to the other hub as they are (text_from)."""
+    return [("turn.started", "liaison", {"prompt_head": "a message for another hub", "marker": "@next"}),
+            ("bus.send_requested", "liaison", {"contact": contact, "text_from": "@msg", **AS_LIAISON,
+                                               **({"thread": thread} if thread else {})}),
+            ("turn.result", "liaison", {"context": 9000, "text": "Sent."})]
+
+
+# a bus command of the liaison, as `hub bus send|pass` puts it (core/liaison.from_liaison)
+AS_LIAISON = {"channel": "session", "sender": "liaison"}
+
+
+def _system_up():
+    """The hub's own agents (Hub Developer, Agent Developer, the liaison) came up: on a stand their processes are names,
+    so their start is told, as a running hub's host tells it."""
+    return [("session.started", n, {"session_id": f"s-{n}"}) for n in ("hub-dev", "agent-dev", "liaison")]
+
+
+def prelude():
+    """Before the visitor comes: Nora's web asked Theo's studio for the copy, Theo's liaison gave it to copy, and copy
+    asks Theo. Items: (hub, events) or ("inbox", hub) — wait until that hub got something over the bus."""
+    return [
+        (NORA, _system_up()), (THEO, _system_up()),
+        (NORA, [("turn.tool", "web", {"id": "web9", "name": "Bash", "input": {
+                    "command": f'hub send liaison --to "{TITLES[THEO]}" "{COPY_ASK}"'}}),
+                ("turn.tool_result", "web", {"id": "web9", "text": "queued for the liaison", "error": False}),
+                _to_liaison("web", CONTACT[NORA], COPY_ASK), *_liaison_sends(CONTACT[NORA])]),
+        ("inbox", THEO),
+        (THEO, [("turn.started", "liaison", {"prompt_head": "Nora's hub asks for the checkout copy", "marker": "@next"}),
+                ("bus.pass_requested", "liaison", {"inbox": "@inbox", "session": "copy", **AS_LIAISON}),
+                ("turn.result", "liaison", {"context": 9000, "text": "Passed to copy."}),
+                *_turn("copy", "Nora's hub asks for the checkout copy", [
+                    ("result", f"Here is the draft for Nora's checkout:\n\n{DRAFT}\n\nAsking Theo before it goes.")]),
+                ("permission.requested", "copy", {"request_id": "t1", "tool": "AskUserQuestion", "interactive": True,
+                                                  "input": {"questions": [{"question": THEO_QUESTION, "header": "Copy",
+                                                                           "options": [{"label": THEO_ANSWERS[0], "description": "The draft as it is"},
+                                                                                       {"label": THEO_ANSWERS[1]}]}]}})]),
+    ]
+
+
+def _theo_reply(words, note):
+    """After Theo's answer: copy sends the copy back in the thread, Theo's liaison carries it, Nora's web ships it."""
+    return [
+        (THEO, [*_turn("copy", THEO_QUESTION, [("result", note)]),
+                _to_liaison("copy", CONTACT[THEO], words, thread="@thread"), *_liaison_sends(CONTACT[THEO], "@thread")]),
+        ("inbox", NORA),
+        (NORA, _turn("web", "Theo's studio sent the copy", [
+            ("edit", "src/checkout/copy.ts"),
+            ("result", "Theo's studio sent the final copy: it is on the new checkout behind the `new_checkout` flag.")])),
+    ]
+
+
+AFTER_THEO = {
+    THEO_ANSWERS[0]: _theo_reply(DRAFT, "Sent the draft to Nora's hub as it is."),
+    THEO_ANSWERS[1]: _theo_reply(SHORTER, "Made the headline shorter and sent it to Nora's hub."),
+}
 
 
 def scenes():
-    """The scenes of the tour in order: (id, branches); a branch is (key, steps on the page, events after them)."""
+    """The scenes of the tour in order: {id, page (whose page the visitor's steps are on), branches}; a branch is (key,
+    steps on that page, what follows: [(hub, events) or ("inbox", hub)])."""
     return [
-        ("load", [("", [{"go": "/#/sessions", "look": None, "feed": None}, {"wait": "api", "ms": 15000}], [])]),
-        ("open-api", [("", [*row("api"), {"wait": QUESTION, "ms": 10000}], [])]),
-        ("card", [(a, [*answer(a), {"gone": "waiting for your answer", "ms": 10000}], AFTER_CARD[a]) for a in ANSWERS]),
+        {"id": "load", "page": NORA,
+         "branches": [("", [{"go": "/#/sessions", "look": None, "feed": None}, {"wait": "api", "ms": 15000}], [])]},
+        {"id": "open-api", "page": NORA, "branches": [("", [*row("api"), {"wait": QUESTION, "ms": 10000}], [])]},
+        {"id": "card", "page": NORA,
+         "branches": [(a, [*answer(a), {"gone": "waiting for your answer", "ms": 10000}], [(NORA, AFTER_CARD[a])])
+                      for a in ANSWERS]},
+        {"id": "theo-card", "page": THEO,
+         "branches": [(a, [*answer(a), {"gone": "waiting for your answer", "ms": 10000}], AFTER_THEO[a])
+                      for a in THEO_ANSWERS]},
     ]
+
+
+# the first page each hub's browser opens (Theo's is his phone: the session the card is in)
+OPENS = {NORA: "/#/sessions", THEO: "/#/s/copy"}
+# a hub seen from the Hub app on a phone: the app's User-Agent (static/js/first-paint.js reads it)
+AGENTS_UA = {THEO: ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                    "Mobile/15E148 AgentsHub/1.0 (iOS) AgentsHubSwitch/1")}

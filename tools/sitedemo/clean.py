@@ -59,9 +59,15 @@ def snapshot(section_map):
 
 
 def text(s, work):
-    """A recorded text with the stand's places replaced: its folders by a neutral path, its addresses by none."""
+    """A recorded text with the stand's places replaced: its folders by a neutral path, its addresses by none, and the
+    machine's own home (the programs a stand names: its Python, a package tool) by a neutral one."""
     if work:
         s = s.replace(work, HOME)
+    # the longest first: the tree inside the home, the interpreter's folder, then the home itself
+    for real, neutral in ((ROOT, "/opt/hub"), (os.path.dirname(os.path.dirname(sys.executable)), "/usr"),
+                          (os.path.expanduser("~"), "/home/x")):
+        if len(real) > 1:
+            s = s.replace(real, neutral)
     return LOCAL.sub("", s)
 
 

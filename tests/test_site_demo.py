@@ -33,6 +33,12 @@ WAIT = int(30000 * max(1.0, float(os.environ.get("HUB_TEST_SLOW") or 1)))
 OUTSIDE = ("JSON.stringify({outside: performance.getEntriesByType('resource').map((e) => e.name)"
            ".filter((u) => !u.startsWith(location.origin)), api: performance.getEntriesByType('resource')"
            ".map((e) => e.name).filter((u) => u.includes('/api/')), csp: window.__csp || []})")
+# the windows of the stage: Nora's hub, Theo's phone
+NORA = "document.getElementById('nora').contentWindow"
+THEO = "document.getElementById('theo').contentWindow"
+# both hubs at rest: no scene playing, and Theo's answer (once played) already carried on at Nora's
+SETTLED = (f"!{NORA}.__demo.playing && !{THEO}.__demo.playing && "
+           f"({THEO}.__demo.scene !== 'theo-card' || {NORA}.__demo.scene === 'theo-card')")
 # what sticks out of the window on the right (the reason of a page wider than the screen)
 WIDER = ("JSON.stringify([innerWidth, [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect()"
          ".right > innerWidth + 1).map((e) => `${e.tagName}#${e.id}.${e.className} ${Math.round(e.getBoundingClientRect()"
@@ -112,36 +118,57 @@ class SiteDemo(unittest.TestCase):
         self.assertTrue(self.page(self.shows("This is a demo"))[-1]["until"], "no refusal in the demo's words")
         self.quiet()
 
+    def stage(self, query=""):
+        """A fresh load of the stage (/try/) with both hubs' windows ready."""
+        SiteDemo.loads += 1
+        # the mark on the page before: "go" returns before the next page is there (cdp.mjs)
+        self.page({"eval": "window.__before = 1"},
+                  {"go": f"/try/?load={self.loads}{query}", "look": None, "feed": None},
+                  {"until": f"!window.__before && !!window.__tour && !!{NORA}.__demo && !!{THEO}.__demo", "ms": WAIT},
+                  {"sleep": 1500})
+
     def test_the_tour_walks_to_its_end_on_a_wide_screen_and_a_phone_in_both_languages(self):
-        # "Next" alone takes the visitor through: each step's action is done by the tour when they do not click, the
-        # card's answer reaches the frame's player (its scene plays), the end shows the install link
-        frame = "document.getElementById('nora').contentWindow"
+        # "Next" alone takes the visitor through: each step's action is done by the tour when they do not click; the
+        # card's answer plays at Nora's, Theo's answer on his phone plays at his hub and lands at Nora's over the bus;
+        # the end shows the install link
         for width, height in ((1440, 900), (390, 844)):
             for lang in ("en", "ru"):
                 with self.subTest(width=width, lang=lang):
-                    SiteDemo.loads += 1
                     self.window = [width, height]
                     self.addCleanup(setattr, self, "window", None)
-                    # the mark on the page before: "go" returns before the next page is there (cdp.mjs)
-                    self.page({"eval": "window.__before = 1"},
-                              {"go": f"/try/?load={self.loads}&lang={lang}", "look": None, "feed": None},
-                              {"until": f"!window.__before && !!window.__tour && !!{frame}.__demo", "ms": WAIT},
-                              {"sleep": 1500})
-                    for _ in range(3):
-                        self.page({"eval": "window.__tour.next(), 1"}, {"sleep": 2500},
-                                  {"until": f"!{frame}.__demo.playing", "ms": WAIT})
+                    self.stage(f"&lang={lang}")
+                    # list, card, the bus (there, then on), the phone, Nora's: six presses; a slow first load may ask one
+                    # more (a press before the page answered goes nowhere), so the presses go on until the end shows
+                    for _ in range(10):
+                        if self.page({"eval": "!document.getElementById('end').hidden"})[-1]["eval"]:
+                            break
+                        self.page({"eval": "window.__tour.next(), 1"}, {"sleep": 2500}, {"until": SETTLED, "ms": WAIT})
                     # the window was the browser's own between two runs of cdp.mjs: the stage lays out anew first
                     got = self.page({"sleep": 1000},
-                                    {"eval": f"JSON.stringify([{frame}.__demo.scene, {frame}.__demo.log.some((r) => "
-                                             "r[1] === '/api/answer'), document.documentElement.scrollWidth])"},
+                                    {"eval": f"JSON.stringify([{NORA}.__demo.scene, {THEO}.__demo.scene, "
+                                             f"{NORA}.__demo.log.some((r) => r[1] === '/api/answer'), "
+                                             "document.documentElement.scrollWidth])"},
                                     {"eval": WIDER},
-                                    {"eval": "window.__tour.next(), 1"}, {"sleep": 500},
                                     {"eval": "!document.getElementById('end').hidden && "
                                              "document.getElementById('end-install').href"})
-                    scene, answered, scroll = json.loads(got[1]["eval"])
-                    self.assertEqual((scene, answered), ("card", True))
+                    nora, theo, answered, scroll = json.loads(got[1]["eval"])
+                    self.assertEqual((nora, theo, answered), ("theo-card", "theo-card", True))
                     self.assertLessEqual(scroll, width, got[2]["eval"])
                     self.assertEqual(got[-1]["eval"], "https://github.com/icons8/hub#quick-start")
+
+    def test_theos_other_answer_lands_at_noras_in_its_own_words(self):
+        # the visitor taps on Theo's phone without the tour: his hub plays that branch, Nora's hub its own of it
+        self.stage()
+        self.page({"eval": "document.getElementById('skip').click(), 1"},
+                  {"until": f"!!{THEO}.document.querySelector('form.ask-card label.opt')", "ms": WAIT},
+                  {"eval": f"[...{THEO}.document.querySelectorAll('form.ask-card label.opt')].find((o) => "
+                           f"o.innerText.startsWith({json.dumps(scenes.THEO_ANSWERS[1])})).click(), 1"},
+                  {"until": f"{NORA}.__demo.scene === 'theo-card' && !{NORA}.__demo.playing", "ms": WAIT},
+                  {"eval": f"{NORA}.location.hash = '#/s/web', 1"},
+                  {"until": f"{NORA}.document.body.innerText.includes('One tap to yours')", "ms": WAIT})
+        got = self.page({"eval": f"{NORA}.document.body.innerText.includes('One tap to yours') && "
+                                 f"!{NORA}.document.body.innerText.includes('Checkout, in one breath')"})
+        self.assertTrue(got[-1]["eval"], "Nora's web did not get Theo's shorter copy")
 
     def test_the_account_pool_is_nowhere(self):
         with open(os.path.join(self.out, "demo", "pack-nora-en.js"), encoding="utf-8") as f:
