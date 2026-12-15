@@ -79,7 +79,7 @@ class Browser:
             raise SystemExit(f"node and headless Chrome are needed. {testchrome.INSTALL}")
         self.cdp = free_port()
         root = ["--no-sandbox"] if testchrome.sandbox_blocked() or (hasattr(os, "geteuid") and os.geteuid() == 0) else []
-        profile = os.path.join(work, f"chrome-{size[0]}")
+        self.profile = profile = os.path.join(work, f"chrome-{size[0]}")
         self.p = subprocess.Popen([self.bin, "--headless=new", *testchrome.NO_AUDIO, *root,
                                    f"--remote-debugging-port={self.cdp}", f"--user-data-dir={profile}",
                                    f"--window-size={size[0]},{size[1]}", f"--lang={lang}", f"--accept-lang={lang}",
@@ -97,11 +97,9 @@ class Browser:
         return json.loads(r.stdout)
 
     def stop(self):
-        import signal
-        try:
-            os.killpg(self.p.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, AttributeError):
-            self.p.terminate()
+        """The test Chrome's own stop: asked to close by its profile, its whole tree if it does not (modules/testchrome)."""
+        from modules.testchrome import chrome as testchrome
+        testchrome.stop(self.p, profile=self.profile)
 
 
 def timelines(port, sessions):
@@ -149,7 +147,7 @@ class Pass:
             for hub in self.hubs:
                 env = stand_env(os.path.join(work, hub))
                 env["SITEDEMO_BUS"] = "1"
-                self.stands[hub] = Stand(os.path.join(work, hub), hub, env, lib=link.pylib())
+                self.stands[hub] = Stand(os.path.join(work, hub), hub, env, lib=link.require())
             link.link(self.stands[scenes.NORA].port, self.stands[scenes.THEO].port, self.relay)
             self.after(scenes.prelude())
             for hub in self.hubs:
@@ -186,7 +184,7 @@ class Pass:
         time.sleep(2)   # the page sees the hub away for a moment
         env = stand_env(os.path.join(self.work, hub))
         env["SITEDEMO_BUS"] = "1"
-        self.stands[hub] = Stand(os.path.join(self.work, hub), hub, env, lib=link.pylib())
+        self.stands[hub] = Stand(os.path.join(self.work, hub), hub, env, lib=link.require())
         self.recs[hub].upstream = self.stands[hub].port
         self.stands[hub].tell(wait=6)   # the page's retry finds it and gets the full snapshot
 

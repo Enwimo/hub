@@ -25,6 +25,9 @@ from tools import site_demo
 from tools.sitedemo import clean, record, scenes
 
 READY = bool(testchrome.find()) and bool(shutil.which("node"))
+# the two hubs talk over the bus: its library is found where it is kept (never downloaded); none — the test is skipped
+from tools.sitedemo import link  # noqa: E402
+LIB = link.pylib()
 # how long a step may wait for the page: a scene plays for a few seconds, a loaded machine stretches it (HUB_TEST_SLOW)
 WAIT = int(30000 * max(1.0, float(os.environ.get("HUB_TEST_SLOW") or 1)))
 
@@ -48,6 +51,7 @@ INIT = ("window.__csp = []; document.addEventListener('securitypolicyviolation',
 
 
 @unittest.skipUnless(READY, f"node and headless Chrome are needed; {testchrome.INSTALL}")
+@unittest.skipUnless(LIB, "the bus of the demo's hubs needs cryptography >= 47: .pylib or HUB_TEST_PYLIB")
 class SiteDemo(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

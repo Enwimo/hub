@@ -18,14 +18,34 @@ SERVER = os.path.join(ROOT, "relay", "server.py")
 
 
 def pylib():
-    """A folder with cryptography >= 47 for the stands, or "" when the interpreter's own will do (or none is found)."""
+    """A folder with cryptography (>= 47) for the stands, or "" when none is found. Never the network: a stand without
+    it would install it (the bus's own setup step), so the build refuses instead (require). Looked for where it is
+    kept, whatever the environment says about the home and the state (a test run replaces both): HUB_TEST_PYLIB, the
+    .pylib of this tree or of its main checkout, the one the machine's hub installed (<its state>/pylib)."""
+    import subprocess
     found = [os.environ.get("HUB_TEST_PYLIB"), os.path.join(ROOT, ".pylib")]
     try:
-        from core import cryptolib
-        found.append(cryptolib.pylib())
-    except Exception:  # noqa: BLE001 — no hub on this machine: the other places
+        common = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=ROOT, capture_output=True, text=True,
+                                timeout=20).stdout.strip()
+        if common:
+            found.append(os.path.join(os.path.dirname(os.path.abspath(os.path.join(ROOT, common))), ".pylib"))
+    except (OSError, subprocess.SubprocessError):
         pass
-    return next((p for p in found if p and os.path.isdir(os.path.join(p, "cryptography"))), "")
+    try:
+        import pwd
+        found.append(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".hub-core", "pylib"))
+    except (ImportError, KeyError, AttributeError):   # no pwd (Windows): the home the environment names
+        found.append(os.path.join(os.path.expanduser("~"), ".hub-core", "pylib"))
+    return next((p for p in found if p and os.path.isfile(os.path.join(p, "cryptography", "__init__.py"))), "")
+
+
+def require():
+    """The library folder, or a stop with what to do."""
+    got = pylib()
+    if not got:
+        raise SystemExit("the site demo's hubs need the cryptography library (>= 47) for their bus and nothing may be "
+                         "downloaded: put it into .pylib of the tree or name its folder in HUB_TEST_PYLIB")
+    return got
 
 
 def free_port():
