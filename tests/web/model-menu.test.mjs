@@ -3,28 +3,38 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-// Bottom-anchored flex row from base.css. Supply the intrinsic sizes Node lacks: a
-// 14px label, a 12px note (two lines for a long level description) and block padding.
+// The two themes have different line heights and padding. Node supplies no font
+// metrics: use a 14px label and a 12px note with a second line for a long note.
 const css = readFileSync(new URL("../../modules/web/static/css/base.css", import.meta.url), "utf8");
-const rule = sel => css.split(sel + " {")[1].split("}")[0];
+const clean = readFileSync(new URL("../../modules/web/static/clean/clean.css", import.meta.url), "utf8");
+const rule = (sel, sheet = css) => sheet.split(sel + " {")[1]?.split("}")[0] || "";
+const cleanRule = sel => rule("html.th-clean .menu " + sel, clean);
+const padding = rule => 2 * Number(rule.match(/padding(?:-block)?: (\d+)px/)[1]);
 const column = name => rule(".menu.has-sub > ." + name);
 const limit = (name) => {
   const [, px, vh] = column(name).match(/max-height: min\((\d+)px, (\d+)vh\)/);
   return Math.min(+px, innerHeight * vh / 100);
 };
-const labelLine = 14 * rule(".menu-item").match(/\)\/([\d.]+)/)[1];
+const classic = { item: padding(rule(".menu-item")), two: padding(rule(".menu-item.two")),
+  label: 14 * rule(".menu-item").match(/\)\/([\d.]+)/)[1], text: padding(rule(".menu-text")), line: 12 * 1.6, inset: 0 };
+const cleanTheme = { item: padding(cleanRule(".menu-item")), two: padding(cleanRule(".menu-item")),
+  label: +clean.match(/--c-lh: calc\((\d+)px/)[1], text: padding(cleanRule(".menu-text")),
+  line: +clean.match(/--c-lh-s: calc\((\d+)px/)[1], inset: padding(rule("html.th-clean .menu", clean)) / 2 };
+let theme = classic, inactive = false;
 const noteLine = 12 * rule(".menu-note").match(/line-height: ([\d.]+)/)[1];
-const row = 2 * rule(".menu-item.two").match(/padding-block: (\d+)px/)[1] + labelLine + noteLine;
+const sum = nodes => nodes.reduce((h, b) => h + height(b), 0);
 function height(b) {
   if (b.has("menu-sep")) return 9;
-  if (b.has("menu-text")) return 12 + 12 * 1.6 * (b.textContent.length > 40 ? 2 : 1);
+  if (b.has("menu-text")) return theme.text + theme.line * (b.textContent.length > 40 ? 2 : 1);
+  if (b.has("menu-levels")) return sum(b.children);
   const note = b.querySelector(".menu-note");
-  return note ? row + (note.textContent.length > 40 ? noteLine : 0) : (b.has("two") ? 10 : 14) + labelLine;
+  return (b.has("two") ? theme.two : theme.item) + theme.label + (note ? noteLine * (note.textContent.length > 40 ? 2 : 1) : 0);
 }
 
 class Element extends EventTarget {
   children = []; dataset = {}; attrs = {}; style = {}; className = ""; offset = 0;
-  classList = { add: (c) => this.className += " " + c, contains: (c) => this.has(c), toggle() {}, *[Symbol.iterator]() {} };
+  classList = { add: (c) => this.className += " " + c, contains: (c) => this.has(c), toggle() {},
+    *[Symbol.iterator]() { if (theme === cleanTheme) yield "th-clean"; } };
   has(c) { return this.className.split(" ").includes(c); }
   append(...nodes) { this.children.push(...nodes.filter(x => typeof x === "object")); }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
@@ -33,29 +43,41 @@ class Element extends EventTarget {
   querySelector(sel) { return this.children.find(b => b.has(sel.slice(1))); }
   // placeBuilt compares the freshly built markup, before any focus, scrolling or inline sizing.
   get outerHTML() { return JSON.stringify([this.className, this.attrs, this.textContent, this.children.map(b => b.outerHTML)]); }
-  get isConnected() { return [button(), menu(), list(), pane(), ...models(), ...levels()].includes(this); }
+  get isConnected() { return [button(), menu(), list(), pane(), scroller(), ...models(), ...levels()].includes(this); }
   getClientRects() { return this.isConnected ? [{}] : []; }
-  get scrollHeight() { return 8 + this.children.reduce((sum, b) => sum + height(b), 0); }
+  get scrollHeight() { return (this.has("menu-levels") ? 0 : 8) + sum(this.children); }
   get scrollTop() { return this.isConnected ? this.offset : 0; }
   set scrollTop(y) {
-    const scroll = y && column(this.className).includes("overflow: hidden auto");
+    const style = this.has("menu-levels") ? rule(".menu-sub > .menu-levels") : column(this.className);
+    const scroll = y && style.includes("overflow: hidden auto");
     this.offset = scroll ? Math.max(0, Math.min(y, this.scrollHeight - this.getBoundingClientRect().height)) : 0;
   }
   getBoundingClientRect() {
     if (!this.isConnected) return { top: 0, height: 0 };
     const size = b => Math.min(limit(b.className), parseFloat(b.style.height) || b.scrollHeight);
     const h = Math.max(...menu().children.map(size)); // both columns stretch to the flex line
-    return { top: innerHeight - 48 - h, height: h };
+    const top = innerHeight - 48 - h - theme.inset;
+    if (this.has("menu-levels")) {
+      // The scrolling part of a vertical flexbox yields space to the siblings below.
+      const style = rule(".menu.up .menu-sub");
+      const flex = style.includes("display: flex") && style.includes("flex-direction: column")
+        && rule(".menu.up .menu-sub > :not(.menu-levels)").includes("flex: none");
+      const min = 15 * Number(rule(".menu-sub > .menu-levels").match(/min-height: ([\d.]+)em/)?.[1] || 0);
+      const rest = h - 8 - sum(pane().children.filter(b => b !== this));
+      return { top: top + 4, height: flex ? Math.max(min, Math.min(height(this), rest)) : height(this) };
+    }
+    return { top, height: h };
   }
   focus({ preventScroll } = {}) {
     if (document.activeElement === this || !this.isConnected) return;
     document.activeElement = this;
     if (!preventScroll && models().includes(this)) {
-      const y = 4 + models().indexOf(this) * row;
-      const bottom = y + row - list().getBoundingClientRect().height;
+      const y = 4 + sum(models().slice(0, models().indexOf(this)));
+      const bottom = y + height(this) - list().getBoundingClientRect().height;
       list().scrollTop = Math.max(bottom, Math.min(y, list().scrollTop));
     }
-    this.dispatchEvent(new Event("focus"));
+    // An inactive window can move activeElement without dispatching focus.
+    if (!inactive) this.dispatchEvent(new Event("focus"));
   }
   click() { this.dispatchEvent(new Event("click")); }
 }
@@ -64,8 +86,10 @@ const dock = { querySelector: sel => ({ ".slot-host.composer": { childNodes: [] 
 const wrap = () => status.querySelector(".stat-mod");
 const menu = () => wrap()?.querySelector(".menu"), button = () => wrap()?.querySelector(".menu-btn");
 const list = () => menu()?.querySelector(".menu-list"), pane = () => menu()?.querySelector(".menu-sub");
+const scroller = () => pane()?.querySelector(".menu-levels") || pane();
 const models = () => list()?.children || [];
-const levels = () => (pane() || menu())?.children.filter(b => b.has("menu-item")) || [];
+const levels = () => (pane() || menu())?.children.flatMap(b => b.has("menu-levels") ? b.children : b)
+  .filter(b => b.has("menu-item")) || [];
 const requests = [];
 let coarse = false;
 const messages = JSON.parse(readFileSync(new URL("../../i18n/en.json", import.meta.url), "utf8"));
@@ -82,7 +106,7 @@ Object.assign(globalThis, {
     querySelector: sel => sel.endsWith("+ .menu.has-sub") ? (menu()?.has("has-sub") ? menu() : null)
       : sel.startsWith(".menu-btn") ? button() : null,
   }),
-  fetch: async (path, opts) => {
+  fetch: async (path, opts = {}) => {
     if (opts.method === "POST") requests.push([path, JSON.parse(opts.body)]);
     return { ok: true, json: async () => path === "/i18n.json" ? { lang: "en", fallback: {}, messages } : {} };
   },
@@ -121,13 +145,22 @@ async function key(key) {
   await tick();
 }
 
-test("the pointer moving from the second model to the first stays on it, then clicks it once", async () => {
+function bothThemes(title, run) {
+  for (const [name, look] of [["Classic", classic], ["Clean", cleanTheme]]) {
+    test(name + ": " + title, async () => {
+      theme = look;
+      try { await run(); } finally { theme = classic; }
+    });
+  }
+}
+
+bothThemes("the pointer stays on the intended row through Default and back", async () => {
   for (const [w, h] of [[1200, 1000], [650, 540]]) {
     await open(w, h);
     try {
       const start = top();
       for (const i of [1, 0, 1, 0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0]) {
-        const y = start + i * row + height(models()[i]) / 2;
+        const y = start + sum(models().slice(0, i)) + height(models()[i]) / 2;
         hover(hit(y));
         assert.equal(hit(y), i, `at y=${y}, first row moved from ${start} to ${top()}`);
         assert.equal(levels().length, [8, 7, 6, 6, 6, 8][i]); // including Default effort
@@ -137,14 +170,56 @@ test("the pointer moving from the second model to the first stays on it, then cl
       assert.equal(top(), start);
       assert.equal(levels().length, 8);
       assert.equal(models()[1].getAttribute("aria-checked"), "true");
-      models()[hit(start + row / 2)].click(); await tick();
+      models()[hit(start + height(models()[0]) / 2)].click(); await tick();
       assert.deepEqual(requests, [["/api/session/model", { session: "test", model: "codex/a" }]]);
       assert.ok(!menu());
     } finally { if (menu()) await key("Escape"); }
   }
 });
 
-test("Enter acts on the previewed model after a redraw, with no request on hover", async () => {
+bothThemes("hovering without a focus event updates the head, levels and pick together", async () => {
+  await open(1200, 1000);
+  try {
+    inactive = true;
+    hover(0);
+    assert.equal(scroller().querySelector(".menu-head").textContent, "Effort for A");
+    assert.equal(levels()[6].querySelector(".menu-label").textContent, "max");
+    renderPane(); await tick();
+    assert.equal(focus(), "A");
+    assert.deepEqual(requests, []);
+    inactive = false;
+    levels()[6].click(); await tick();
+    assert.deepEqual(requests, [["/api/session/model", { session: "test", model: "codex/a", level: "max" }]]);
+  } finally { inactive = false; if (menu()) await key("Escape"); }
+});
+
+bothThemes("Default effort and the restart note are in view before and after scrolling longer levels", async () => {
+  for (const h of [1000, 320]) {
+    await open(1200, h);
+    try {
+      const start = top();
+      hover(0);
+      const visible = () => {
+        const nodes = pane().children, action = levels().at(-1);
+        assert.equal(action.querySelector(".menu-label").textContent, "Default effort");
+        assert.equal(nodes.at(-1).textContent, messages["web.dock.pair_note"]);
+        const used = nodes.reduce((n, b) => n + (b === scroller() ? b.getBoundingClientRect().height : height(b)), 8);
+        assert.ok(used <= pane().getBoundingClientRect().height + 0.01, "the note must fit below the levels");
+        assert.ok(nodes.includes(action), "Default effort stays outside the scrolling levels");
+        assert.equal(pane().scrollTop, 0);
+        assert.equal(top(), start);
+      };
+      visible();
+      scroller().scrollTop = 1000;
+      assert.ok(scroller().scrollTop > 0);
+      visible();
+      levels().at(-1).click(); await tick();
+      assert.deepEqual(requests, [["/api/session/model", { session: "test", model: "codex/a", level: "default" }]]);
+    } finally { if (menu()) await key("Escape"); }
+  }
+});
+
+bothThemes("Enter acts on the previewed model after a redraw, with no request on hover", async () => {
   await open(1200, 1000);
   try {
     hover(0);
@@ -155,22 +230,22 @@ test("Enter acts on the previewed model after a redraw, with no request on hover
   } finally { if (menu()) await key("Escape"); }
 });
 
-test("a snapshot keeps the preview, both scroll positions and the keyboard level", async () => {
+bothThemes("a snapshot keeps the preview, both scroll positions and the keyboard level", async () => {
   await open(760, 320, 14);
   try {
     hover(0);
-    pane().scrollTop = 90;
+    scroller().scrollTop = 90;
     const original = menu();
     renderPane(); await tick();
     assert.ok(menu() !== original);
     assert.equal(pane().getAttribute("aria-label"), "Effort for A");
-    assert.equal(pane().scrollTop, 90);
+    assert.equal(scroller().scrollTop, 90);
     hover(1);
-    assert.equal(pane().scrollTop, 0);
+    assert.equal(scroller().scrollTop, 0);
     list().scrollTop = 170;
     hover(5);
     await key("ArrowRight"); await key("End");
-    pane().scrollTop = 120;
+    scroller().scrollTop = 120;
     renderPane(); await tick();
     assert.equal(focus(), "Default effort");
     const kept = menu();
@@ -178,7 +253,7 @@ test("a snapshot keeps the preview, both scroll positions and the keyboard level
     assert.ok(menu() === kept);
     assert.equal(focus(), "Default effort");
     assert.equal(list().scrollTop, 170);
-    assert.equal(pane().scrollTop, 120);
+    assert.equal(scroller().scrollTop, 120);
     await key("ArrowLeft");
     assert.equal(focus(), "F");
     await key("Home"); await key("ArrowDown"); await key("ArrowUp");
@@ -192,7 +267,7 @@ test("a snapshot keeps the preview, both scroll positions and the keyboard level
   } finally { if (menu()) await key("Escape"); }
 });
 
-test("the checked level, real pointer movement after keys, Escape and an outside press", async () => {
+bothThemes("the checked level, real pointer movement after keys, Escape and an outside press", async () => {
   await open(1200, 900);
   try {
     await key("ArrowRight");
@@ -227,20 +302,20 @@ test("a narrow screen or coarse pointer has Back and a tap can change just the e
   }
 });
 
-test("resizing caps the preview, its last level can still be clicked without scrolling the models", async () => {
+bothThemes("resizing caps the preview, its last level can still be clicked without scrolling the models", async () => {
   await open(1200, 1000);
   const start = top();
   hover(0);
   innerHeight = 320;
   assert.ok(top() > 0);
-  pane().scrollTop = 1000;
-  assert.ok(pane().scrollTop > 0);
+  scroller().scrollTop = 1000;
+  assert.ok(scroller().scrollTop > 0);
   assert.equal(list().scrollTop, 0);
-  const before = pane().scrollTop;
+  const before = scroller().scrollTop;
   hover(1);
-  assert.equal(pane().scrollTop, 0);
+  assert.equal(scroller().scrollTop, 0);
   hover(0);
-  pane().scrollTop = before;
+  scroller().scrollTop = before;
   innerHeight = 1000;
   assert.equal(top(), start);
   levels()[6].click(); await tick();

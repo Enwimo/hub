@@ -105,18 +105,23 @@ function arrows(box, acts, at, { right, left } = {}) {
   });
 }
 
-// The dock replaces the status row on a snapshot. Read both offsets before it detaches the old nodes.
+// The dock can replace the status row on a snapshot. Read the offsets before it detaches the old nodes.
 function restoreColumns(key, menu, list, pane, acts, subs) {
   const old = document.querySelector(`.menu-btn[data-key="${CSS.escape(key)}"] + .menu.has-sub`);
   const prev = old?.querySelector(".menu-sub");
   const listTop = old?.querySelector(".menu-list").scrollTop, paneTop = prev?.scrollTop;
+  const levelsTop = prev?.querySelector(".menu-levels")?.scrollTop;
   queueMicrotask(() => {
     if (!menu.isConnected) return;   // placeBuilt kept the old row
     // Keep the stretched height at opening. A taller level list scrolls within it (still capped by
     // max-height on resize), instead of moving the bottom-anchored models from under the pointer.
     const height = parseFloat(prev?.style.height) || pane.getBoundingClientRect().height;
     if (height) pane.style.height = `${height}px`;
-    if (prev) { list.scrollTop = listTop; pane.scrollTop = paneTop; }
+    if (prev) {
+      list.scrollTop = listTop;
+      pane.scrollTop = paneTop;
+      if (levelsTop) pane.querySelector(".menu-levels").scrollTop = levelsTop;
+    }
     (subs[subFocus] || acts[Math.min(focusIdx, acts.length - 1)])?.focus({ preventScroll: !!prev });
   });
 }
@@ -176,22 +181,29 @@ export function moreMenu(key, items, label = t("web.menu.more"), { up = false, f
       const own = entries[subAt];
       subs.length = 0;
       pane.replaceChildren();
-      if (pairedUp) pane.scrollTop = 0;
+      const levels = pairedUp ? el("div", "menu-levels") : pane;
+      if (pairedUp) { pane.append(levels); pane.scrollTop = 0; }
       if (!own?.sub) return;
       pane.setAttribute("aria-label", own.sub.head || own.label);   // a reader names the group it moved into
-      pane.append(el("div", "menu-text menu-head", own.sub.head || own.label));
-      addEntries(pane, own.sub.items, subs, pick, (at) => { subFocus = at; });
+      levels.append(el("div", "menu-text menu-head", own.sub.head || own.label));
+      // The session picker separates Default effort from the model's levels. Keep it with the note
+      // below the scroller, but in the same keyboard sequence as the levels.
+      const items = own.sub.items, split = pairedUp ? items.findIndex(it => it.sep) : -1;
+      const focus = at => { subFocus = at; };
+      addEntries(levels, split < 0 ? items : items.slice(0, split), subs, pick, focus);
+      if (split >= 0) addEntries(pane, items.slice(split), subs, pick, focus);
       if (own.sub.foot) pane.append(el("div", "menu-sep"), el("div", "menu-text", own.sub.foot));
     };
     const onItem = (it, at) => {
       if (it.sub && narrow()) { subAt = at; subOpen = true; subFocus = -1; redraw(key); return; }
       pick(it);
     };
-    addEntries(list, items, acts, onItem, (at, it) => {
+    const showItem = (at, it) => {
       focusIdx = at;
       if (pairedUp) subFocus = -1;
       if (it.sub && subAt !== at) { subAt = at; fillPane(); }
-    });
+    };
+    addEntries(list, items, acts, onItem, showItem);
     if (sideBySide) {   // room beside the list: the own list of the item under the pointer or the focus
       pane = el("div", "menu-sub");
       pane.setAttribute("role", "group");
@@ -200,8 +212,10 @@ export function moreMenu(key, items, label = t("web.menu.more"), { up = false, f
         const preview = (e) => {
           if (e.type === "pointermove") keyNav = false;
           if (keyNav || !entries[at]?.sub || subAt === at) return;
-          if (pairedUp) b.focus({ preventScroll: true });   // the preview, Enter and the next redraw must agree
-          else { subAt = at; fillPane(); }
+          if (pairedUp) {
+            showItem(at, entries[at]);   // in an inactive window focus() may move activeElement without a focus event
+            b.focus({ preventScroll: true });
+          } else { subAt = at; fillPane(); }
         };
         b.addEventListener("pointerenter", preview);
         if (pairedUp) b.addEventListener("pointermove", preview);
