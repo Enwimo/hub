@@ -47,6 +47,11 @@ class Files(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def end_headers(self):
+        # a rebuilt folder is seen at the next load (the names of the demo's own files do not change between builds)
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
 
 def serve(out, port=8795):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Files, directory=out))
