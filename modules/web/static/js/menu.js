@@ -20,6 +20,7 @@ let bound = false;
 let subAt = -1;           // the item whose own list (sub) is shown: beside the list, or in its place on a narrow screen
 let subOpen = false;      // narrow screen: the own list is shown in the list's place
 let subFocus = -1;        // the focused item of the own list: after a redraw focus returns to it
+let keyNav = false;       // scrolling to a key's target can send pointerenter under a stationary mouse
 
 // a narrow or touch screen: no room beside the list and no hover — an item's own list takes the list's place (a finger,
 // not "hover: none": a browser without a pointer device, headless Chrome, says that too)
@@ -104,6 +105,22 @@ function arrows(box, acts, at, { right, left } = {}) {
   });
 }
 
+// The dock replaces the status row on a snapshot. Read both offsets before it detaches the old nodes.
+function restoreColumns(key, menu, list, pane, acts, subs) {
+  const old = document.querySelector(`.menu-btn[data-key="${CSS.escape(key)}"] + .menu.has-sub`);
+  const prev = old?.querySelector(".menu-sub");
+  const listTop = old?.querySelector(".menu-list").scrollTop, paneTop = prev?.scrollTop;
+  queueMicrotask(() => {
+    if (!menu.isConnected) return;   // placeBuilt kept the old row
+    // Keep the stretched height at opening. A taller level list scrolls within it (still capped by
+    // max-height on resize), instead of moving the bottom-anchored models from under the pointer.
+    const height = parseFloat(prev?.style.height) || pane.getBoundingClientRect().height;
+    if (height) pane.style.height = `${height}px`;
+    if (prev) { list.scrollTop = listTop; pane.scrollTop = paneTop; }
+    (subs[subFocus] || acts[Math.min(focusIdx, acts.length - 1)])?.focus({ preventScroll: !!prev });
+  });
+}
+
 export function moreMenu(key, items, label = t("web.menu.more"), { up = false, focusChecked = false } = {}) {
   bind();
   const wrap = el("div", "menu-wrap");
@@ -117,6 +134,7 @@ export function moreMenu(key, items, label = t("web.menu.more"), { up = false, f
     subAt = -1;   // opened or closed by its button: the own list of the chosen item, not one seen before
     subOpen = false;
     subFocus = -1;
+    keyNav = false;
     const before = openKey;
     openKey = open ? null : key;
     justOpened = !open;
@@ -133,9 +151,10 @@ export function moreMenu(key, items, label = t("web.menu.more"), { up = false, f
   const acts = [], subs = [];
   const entries = items.filter((it) => !it.text && !it.sep);
   const withSub = entries.some((it) => it.sub);
+  const sideBySide = withSub && !narrow(), pairedUp = sideBySide && up;
   if (withSub && subAt < 0) subAt = Math.max(0, entries.findIndex((it) => it.checked));   // the chosen one's own list first
   const pick = (it) => { close(false); it.onClick(); };
-  if (withSub && narrow() && subOpen && entries[subAt]?.sub) {   // a narrow screen: the item's own list in the list's place
+  if (!sideBySide && subOpen && entries[subAt]?.sub) {   // a narrow screen: the item's own list in the list's place
     const own = entries[subAt];
     const back = el("button", "menu-item menu-back", t("web.menu.back"));
     back.type = "button";
@@ -157,6 +176,7 @@ export function moreMenu(key, items, label = t("web.menu.more"), { up = false, f
       const own = entries[subAt];
       subs.length = 0;
       pane.replaceChildren();
+      if (pairedUp) pane.scrollTop = 0;
       if (!own?.sub) return;
       pane.setAttribute("aria-label", own.sub.head || own.label);   // a reader names the group it moved into
       pane.append(el("div", "menu-text menu-head", own.sub.head || own.label));
@@ -169,18 +189,30 @@ export function moreMenu(key, items, label = t("web.menu.more"), { up = false, f
     };
     addEntries(list, items, acts, onItem, (at, it) => {
       focusIdx = at;
+      if (pairedUp) subFocus = -1;
       if (it.sub && subAt !== at) { subAt = at; fillPane(); }
     });
-    if (withSub && !narrow()) {   // room beside the list: the own list of the item under the pointer or the focus
+    if (sideBySide) {   // room beside the list: the own list of the item under the pointer or the focus
       pane = el("div", "menu-sub");
       pane.setAttribute("role", "group");
       fillPane();
-      acts.forEach((b, at) => b.addEventListener("pointerenter", () => {
-        if (entries[at]?.sub && subAt !== at) { subAt = at; fillPane(); }
-      }));
+      acts.forEach((b, at) => {
+        const preview = (e) => {
+          if (e.type === "pointermove") keyNav = false;
+          if (keyNav || !entries[at]?.sub || subAt === at) return;
+          if (pairedUp) b.focus({ preventScroll: true });   // the preview, Enter and the next redraw must agree
+          else { subAt = at; fillPane(); }
+        };
+        b.addEventListener("pointerenter", preview);
+        if (pairedUp) b.addEventListener("pointermove", preview);
+      });
       arrows(pane, subs, () => subFocus, { left: () => (acts[subAt]?.focus(), true) });
       menu.append(list, pane);
       menu.classList.add("has-sub");
+      if (pairedUp) {
+        menu.addEventListener("keydown", () => { keyNav = true; }, true);
+        restoreColumns(key, menu, list, pane, acts, subs);
+      }
     } else if (withSub) {
       menu.append(list);   // a narrow screen: the own list opens in the list's place (onItem)
     }
@@ -210,7 +242,7 @@ export function moreMenu(key, items, label = t("web.menu.more"), { up = false, f
   // a narrow screen's own list: the focused one again after a redraw, else the chosen level, else the first
   if (menu.classList.contains("sub-only")) queueMicrotask(() => (subs[subFocus] ||
     subs.find((b) => b.getAttribute("aria-checked") === "true") || subs[1] || subs[0])?.focus());
-  else if (focusIdx >= 0) queueMicrotask(() => {
+  else if (!pairedUp && focusIdx >= 0) queueMicrotask(() => {
     const want = acts[Math.min(focusIdx, acts.length - 1)];
     (want?.getClientRects().length ? want : acts.find((b) => b.getClientRects().length))?.focus();
   });
