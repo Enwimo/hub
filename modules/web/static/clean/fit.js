@@ -14,7 +14,12 @@ export const GAP = 8;                       // gap between neighbours in the row
 export const MIN = { par: 96, mod: 72, eff: 64 };   // down to how many px a label shrinks with an ellipsis (button padding and chevron included)
 export const CHIPS = ["par", "mod", "eff"];
 export const STEPS = [[], ["short"], ["short", "shrink"], ["short", "shrink", "noeff"], ["short", "shrink", "noeff", "nomod"], ["short", "shrink", "noeff", "nomod", "nopar"]];
-const CLASSES = ["clean-up", ...["short", "shrink", "noeff", "nomod", "nopar"].map((n) => "clean-fit-" + n)];
+// While a voice recording runs the row is «+», ✕, «Done», the wave, the time and the record button. On a narrow phone with a larger
+// text size they did not fit, and the record button — the one that sends — went past the card's edge. Steps the row gives way in,
+// each next one only if the row still sticks out: 1 — «Done» is its check mark alone; 2 — the wave goes; 3 — the time goes.
+// ✕, «Done» (the words go into the field, nothing is sent) and the record button always stay
+export const REC_STEPS = [[], ["done-short"], ["done-short", "nowave"], ["done-short", "nowave", "notime"]];
+const CLASSES = ["clean-up", ...["short", "shrink", "noeff", "nomod", "nopar"].map((n) => "clean-fit-" + n), ...["done-short", "nowave", "notime"].map((n) => "clean-rec-" + n)];
 
 // Which step the status line needs to fit into room px. Button widths by name: long — with full labels, short — with short
 // ones; a missing button (a session without effort) has no key.
@@ -31,10 +36,31 @@ export function pickStep({ long, short }, room) {
   return 5;
 }
 
+// The recording row (REC_STEPS): the first step after which nothing in the row ends past the row's end. Measured along the line,
+// as the status line below: in a right-to-left page the record button sticks out on the left. The row's nodes are the bar's and
+// the recording strip's (display: contents, its nodes are grid items of the bar). Classes go on .dock-inner (d), as the status
+// line's; the time ticking or a larger text size reruns it through the same observers.
+export function fitRec(d, card, bar) {
+  const rtl = getComputedStyle(card).direction === "rtl";
+  const end = (e) => { const r = e.getBoundingClientRect(); return rtl ? -r.left : r.right; };
+  const nodes = [...bar.children, ...(bar.querySelector(":scope > .recstrip")?.children || [])].filter((e) => e.getClientRects().length > 0);
+  // the row's content edge: an item in the bar's end padding already touches the card's rounded edge
+  const pad = parseFloat(getComputedStyle(bar).paddingInlineEnd) || 0;
+  const out = () => { const edge = end(bar) - pad; return nodes.some((e) => e.getClientRects().length > 0 && end(e) > edge + 1); };
+  let step = 0;
+  for (; step < REC_STEPS.length; step++) {
+    for (let i = 1; i < REC_STEPS.length; i++) for (const n of REC_STEPS[i]) d.classList.toggle("clean-rec-" + n, REC_STEPS[step].includes(n));
+    if (!out()) break;
+  }
+  step = Math.min(step, REC_STEPS.length - 1);
+  if (step) d.dataset.fit = "rec" + step; else delete d.dataset.fit;   // a row with room: nothing is touched
+  return step;
+}
+
 // Hooks into the page. on() tells whether the theme is selected. Returns { hook, reset }: hook is called on every page redraw
 // (cheap), reset — when the theme is switched off.
 export function mountFit(on) {
-  let ro = null, mo = null, dock = null, queued = false;
+  let ro = null, mo = null, dock = null, queued = false, recKey = null;
   const supported = () => typeof CSS !== "undefined" && CSS.supports?.("anchor-name: --a");
   const shown = (e) => !!e && e.getClientRects().length > 0;
 
@@ -50,10 +76,25 @@ export function mountFit(on) {
   const run = () => {
     queued = false;
     const d = document.querySelector(".dock-inner");
-    if (!d || !on() || !supported()) { if (d) clear(d); return; }
+    if (!d || !on()) { if (d) clear(d); recKey = null; return; }
     const card = d.querySelector(":scope > form.composer"), status = d.querySelector(":scope > .status");
     const bar = card?.querySelector(":scope > .bar:not(.reply-bar)");
-    if (!card || !status || !bar || card.classList.contains("rec")) { clear(d); return; }
+    // the recording row needs no anchor positioning, so it is fitted in every browser. The clock rewrites itself twice a second:
+    // the row is measured again only when its width, its text's length, its nodes, the text size, the language or the classes on
+    // the dock changed (or a font arrived: recKey is dropped then)
+    if (card && bar && card.classList.contains("rec")) {
+      for (const e of [d, card, bar]) ro?.observe(e);
+      const key = () => [bar.getBoundingClientRect().width, bar.textContent.length, bar.querySelectorAll("*").length,
+        getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"), getComputedStyle(bar).fontSize,
+        document.documentElement.lang, document.documentElement.dir, d.className].join("|");
+      if (key() === recKey) return;
+      clear(d);
+      fitRec(d, card, bar);
+      recKey = key();
+      return;
+    }
+    recKey = null;
+    if (!supported() || !card || !status || !bar) { clear(d); return; }
     for (const e of [d, card, bar, d.querySelector(":scope > .slot-host.composer")]) if (e) ro?.observe(e);
 
     const chips = {};
@@ -120,12 +161,13 @@ export function mountFit(on) {
     for (const [k, w] of Object.entries(chips)) w.style.minWidth = best.step >= 2 && short[k] != null ? `${Math.min(Math.ceil(short[k]), MIN[k])}px` : "";
   };
   const schedule = () => { if (!queued) { queued = true; requestAnimationFrame(run); } };
+  const fontsIn = () => { recKey = null; schedule(); };
 
   const hook = () => {
     const d = on() ? document.querySelector(".dock-inner") : null;
     if (d === dock) return;
     ro?.disconnect(); mo?.disconnect();
-    dock = d;
+    dock = d; recKey = null;   // a new dock carries none of the classes the old one was measured into
     if (!d) return;
     ro = new ResizeObserver(schedule);
     // our own classes on .dock-inner do not count; nor does an attribute written over with the same value (the core sets the form's
@@ -136,9 +178,11 @@ export function mountFit(on) {
     ro.observe(d);
     schedule();
     document.fonts?.ready?.then(schedule);
+    document.fonts?.addEventListener?.("loadingdone", fontsIn);   // the same function: added once however many docks come
   };
   const reset = () => {
-    ro?.disconnect(); mo?.disconnect(); ro = mo = null;
+    ro?.disconnect(); mo?.disconnect(); ro = mo = null; recKey = null;
+    document.fonts?.removeEventListener?.("loadingdone", fontsIn);
     const d = document.querySelector(".dock-inner");
     if (d) clear(d);
     dock = null;
