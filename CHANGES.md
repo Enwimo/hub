@@ -26,6 +26,16 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build.
+- "Files": every agent's files in one place — ☰ → "Files". What agents sent you, files they named in their answers or
+  wrote outside a git repository, and what you attached, grouped by agent (executors under their agent), with tabs by
+  type and their counts, a search, three orders, tiles or a list, previews and a line on why each file is there (the
+  agent's own words, or yours). A picture opens in the feed's viewer, a document in Files. Each chat has the same list
+  of its own files: its "More" menu → "Files" opens a panel on the right (over the chat on a phone). The files open
+  exactly as their feed rows do: nothing new is reachable from another device. The first opening gathers the history
+  in the background (about half a minute on a big hub). Off in Settings → Plugins ("Files"), or `"files": {"library":
+  false}` in hub.json. Plugin API 1.48: `hub.addSessionAction` (an item of a chat's "More" menu), a panel element that
+  opens itself comes to the front, and `GET /api/library` (EXTENDING.md). Needs `hub restart web`; reload the page —
+  thanks: @Eugenius-S
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
