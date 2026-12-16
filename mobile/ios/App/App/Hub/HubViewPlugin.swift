@@ -349,15 +349,16 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             startPage(e)
         }
         // a hub that takes the connection and never answers: the hello has helloFor, then the window says the hub is out
-        // of reach, with "Try again" (a late answer is let go). Not beside a page from the phone: it shows its own state
+        // of reach, with "Try again" (a late answer is let go). Beside a page from the phone only while the window's screen
+        // still covers it: a page shown says the hub's state itself, one held by a hub that takes its requests and never
+        // answers would keep the skeleton for the state's whole stateFor (the owner, 16.12)
         let ask = UUID()
         e.asking = ask
-        if !beside {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.helloFor) { [weak self] in
-                guard let self, self.isLive(e), e.asking == ask else { return }
-                e.asking = nil
-                self.helloFailed(call, e, "unreachable")
-            }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.helloFor) { [weak self] in
+            guard let self, self.isLive(e), e.asking == ask else { return }
+            if beside, !e.window.loading.covering { return }
+            e.asking = nil
+            self.helloFailed(call, e, "unreachable")
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let answer: Hello.Answer

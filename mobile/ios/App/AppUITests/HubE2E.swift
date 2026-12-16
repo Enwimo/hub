@@ -692,6 +692,34 @@ final class HubE2E: XCTestCase {
         unmark("up")
     }
 
+    /// The owner (16.12): with two hubs, one that took the connection and never answered held its window — no way to
+    /// the other hub or to adding one until the hello's (30 s) or the state's (45 s) time limit. The stand holds every
+    /// connection silent (no mark): "Back to hubs" comes with the long wait's words, then the hello's limit says the hub
+    /// does not answer, with "Try again" — also for a hub whose page the phone keeps (it waited for the state's limit).
+    func test46cASilentHub() throws {
+        for kept in [false, true] {
+            if kept { app.launchEnvironment.removeValue(forKey: "HUB_E2E_NOTHING_KEPT") }
+            else { app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1" }
+            launch()
+            openHub()
+            let away = app.buttons["Back to hubs"]
+            XCTAssertTrue(away.waitForExistence(timeout: 8), "Back to hubs over the wait (kept: \(kept))")
+            XCTAssertFalse(app.buttons["Try again"].exists, "still waiting: no Try again yet")
+            shot("silent-\(kept ? "kept" : "new")-1-waiting")
+            away.tap()
+            XCTAssertTrue(text("Hubs", 5), "the list at once")
+            shot("silent-\(kept ? "kept" : "new")-2-list")
+            openHub()
+            let retry = app.buttons["Try again"]
+            XCTAssertTrue(retry.waitForExistence(timeout: 40), "does not answer, by the hello's limit (kept: \(kept))")
+            XCTAssertTrue(text("does not answer", 1))
+            shot("silent-\(kept ? "kept" : "new")-3-failed")
+            app.buttons["Back to hubs"].tap()
+            XCTAssertTrue(text("Hubs", 5), "the list again")
+            app.terminate()
+        }
+    }
+
     /// The owner's recording (11.12): the hub's stream had opened, so the page's connection mark was on and the loading
     /// screen went — the first snapshot (the sessions) came many seconds later. The stand opens the stream at once and
     /// holds the first snapshot 10 s (`late-snapshot`): the screen stays while the stream is open and the list is not

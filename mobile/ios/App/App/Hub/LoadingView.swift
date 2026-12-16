@@ -23,6 +23,10 @@ final class LoadingView: UIView {
     private let title = UILabel()
     private let status = UILabel()
     private let actions = UIStackView()
+    /// "Try again": only once it stopped; "Back to hubs" is there with the long wait's words too.
+    private var again: UIButton!
+    /// The counted wait's words are there (its `late` passed).
+    private var said = false
 
     static func text(_ key: String) -> String { NSLocalizedString(key, tableName: "HubStrings", comment: "") }
 
@@ -59,7 +63,8 @@ final class LoadingView: UIView {
         status.numberOfLines = 0
         actions.axis = .vertical
         actions.spacing = 8
-        actions.addArrangedSubview(button(Self.text("loading_retry"), primary: true) { [weak self] in self?.onRetry?() })
+        again = button(Self.text("loading_retry"), primary: true) { [weak self] in self?.onRetry?() }
+        actions.addArrangedSubview(again)
         actions.addArrangedSubview(button(Self.text("loading_back"), primary: false) { [weak self] in self?.onBack?() })
         body.addArrangedSubview(title)
         body.addArrangedSubview(status)
@@ -151,11 +156,13 @@ final class LoadingView: UIView {
         skeleton.accessibilityElementsHidden = false
         skeleton.accessibilityLabel = (title.text ?? "") + ", " + Self.text("loading_page")
         body.accessibilityElementsHidden = true
-        guard late == nil else { return }
+        guard late == nil else { if said { backToHubs() }; return }   // its words came already: "Back to hubs" with them again
         body.alpha = 0
         body.isHidden = false
         let w = DispatchWorkItem { [weak self] in
             guard let self, self.covering, self.stage != .failed, self.stage != .ready else { return }
+            self.said = true
+            self.backToHubs()
             if UIAccessibility.isReduceMotionEnabled { self.body.alpha = 1; return }
             UIView.animate(withDuration: Self.wordsFade, delay: 0, options: [.curveEaseOut], animations: { self.body.alpha = 1 })
         }
@@ -167,6 +174,18 @@ final class LoadingView: UIView {
     private func waited() {
         late?.cancel()
         late = nil
+        said = false
+    }
+
+    /// The long wait's "Back to hubs": a hub that does not answer never holds the way to the other hubs and to adding
+    /// one (the owner, 16.12 — it waited for the hello's or the state's time limit). For VoiceOver the plates keep their
+    /// one label, the button is its own element beside them.
+    private func backToHubs() {
+        again.isHidden = true
+        actions.isHidden = false
+        title.isAccessibilityElement = false
+        status.isAccessibilityElement = false
+        body.accessibilityElementsHidden = false
     }
 
     static let late: TimeInterval = 3        // a wait before the hub's name and what it waits for come in
@@ -215,7 +234,10 @@ final class LoadingView: UIView {
         layer.removeAllAnimations()
         body.layer.removeAllAnimations()
         skeleton.isHidden = true   // the words on the bare ground: plates under them would read as a list that is there
+        again.isHidden = false
         actions.isHidden = false
+        title.isAccessibilityElement = true
+        status.isAccessibilityElement = true
         body.isHidden = false
         body.alpha = 1
         body.accessibilityElementsHidden = false   // the name, why and the buttons, each its own element for VoiceOver

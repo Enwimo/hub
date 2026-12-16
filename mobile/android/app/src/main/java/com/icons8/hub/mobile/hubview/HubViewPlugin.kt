@@ -306,10 +306,13 @@ class HubViewPlugin : Plugin() {
         e.retry = null
         if (beside) startPage(e)   // the page from the phone at once; the open call is answered when the hello is in
         // a hub that takes the connection and never answers: the hello has HELLO_FOR, then the window says the hub is out
-        // of reach, with "Try again" (a late answer is let go). Not beside a page from the phone: it shows its own state
+        // of reach, with "Try again" (a late answer is let go). Beside a page from the phone only while the window's screen
+        // still covers it: a page shown says the hub's state itself, one held by a hub that takes its requests and never
+        // answers would keep the skeleton for the state's whole STATE_FOR (the owner, 16.12)
         val ask = Any()
         e.asking.set(ask)
-        if (!beside) ui.postDelayed({
+        ui.postDelayed({
+            if (beside && !e.window.loading.covering) return@postDelayed
             if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@postDelayed
             helloFailed(call, e, hubPaths, webBase, "unreachable")
         }, HELLO_FOR)
