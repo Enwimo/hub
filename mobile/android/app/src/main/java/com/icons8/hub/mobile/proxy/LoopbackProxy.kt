@@ -34,6 +34,8 @@ class LoopbackProxy(
     private val paths: com.icons8.hub.mobile.channel.HubPaths? = null,
     /** the page's document and strings kept on the phone (PageStore); null — none kept */
     private val store: PageStore? = null,
+    /** what the page asks the phone to keep for it, /__app/kv (DataStore, spec d3626933 §2.3); null — nothing */
+    private val data: DataStore? = null,
 ) {
     interface Events {
         /** The page's own document could not come: the window shows the reason (offline, key_changed…). */
@@ -161,9 +163,29 @@ class LoopbackProxy(
                 Http.writeSimple(out, 204, "No Content", keepAlive = req.keepAlive)
                 req.keepAlive
             }
+            is Answer.Route.App -> app(to, req, out)
             is Answer.Route.Copy -> fromPhone(to, req, port, dest, out)
             is Answer.Route.Hub -> toHub(to, req, port, dest, lang, out)
         }
+    }
+
+    /** The proxy's own answer under /__app/ (AppRoutes), from this phone's disk; never the hub. A body over what a
+     *  value may hold is not read: 413, and the connection closes (serve: its body was not all read). */
+    private fun app(to: Answer.Route.App, req: Request, out: java.io.OutputStream): Boolean {
+        val a = when {
+            !to.web -> AppRoutes.Answer(404, "{\"error\":\"not_found\"}".toByteArray())   // Files' origin keeps nothing
+            req.stream != null -> AppRoutes.Answer(413, "{\"error\":\"too_big\"}".toByteArray())
+            else -> AppRoutes.answer(data, null, req.method, req.target, req.body, req.header("X-Hub") != null,
+                AppRoutes.order(req.header(AppRoutes.ORDER)))
+        }
+        val h = mutableListOf("Content-Length" to a.body.size.toString(), "Cache-Control" to "no-store")
+        a.type?.let { h += "Content-Type" to it }
+        h += a.headers
+        h += "Connection" to if (req.keepAlive) "keep-alive" else "close"
+        Http.writeHead(out, a.status, AppRoutes.reason(a.status), h)
+        out.write(a.body)
+        out.flush()
+        return req.keepAlive
     }
 
     /** A kept copy to the WebView at once; the hub asked beside (revalidate). */

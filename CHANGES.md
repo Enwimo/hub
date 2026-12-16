@@ -30,6 +30,47 @@ attaches to each session's next message only what it has not seen yet; the page 
   now get a notice "sign in to conduit again: /mcp in Claude Code", and `hub conduit` and the conduit row of
   `hub accounts` say so instead of showing the old token's figures as an ordinary limit. The notice goes away by itself
   after you sign in again. Takes effect after the update's restart — thanks: @GreatMedivack
+- Tests only: the supervised-browser test no longer depends on the Chrome installed on the machine (a newer one made it
+  red), and the message-menu page test opens its second menu on a fresh page. Nothing changes for a running hub
+  — thanks: @visualpharm (PR #203)
+- Phone app: a hub that does not answer no longer holds its window. With two hubs, the window of the one that took the
+  connection and stayed silent showed its loading skeleton with no button for up to 45 seconds, so you could not switch to
+  the other hub or add one. Now "Back to hubs" comes after a few seconds of waiting, and after 30 seconds the window says
+  the hub does not answer, with "Try again" — also for a hub the phone already opened before. Comes with the next build of
+  the app for iPhone and Android.
+- The hub can keep its old journal archives compressed: about five times less disk, nothing lost. Turn it on in
+  "Settings → General → Advanced" ("Keep old journal archives compressed") or with `hub journal compress --apply`: the
+  archives older than a week become gzip files of the same bytes, one at a time in the background, the last week stays
+  as it is. The feed's past, search, "Flow" and spending read them as before. `hub journal compress` alone counts what
+  it would free. Before going back to an earlier version, `hub journal decompress --apply` makes them plain again (an
+  earlier version does not see compressed archives: its feed past would end a week back). Off by default; takes
+  effect after the update's restart.
+- Clean on a narrow phone: while you record a voice message, the send button stays inside the input card, with a
+  larger text size and in right-to-left languages too. When the row runs out of room, "Done" becomes a tick, then the
+  sound wave hides, then the clock. Wider screens and Classic look as before. Reload the page, no restart needed
+  — thanks: @visualpharm (PR #202)
+- The hub's mark is the new logo on the page: the browser tab (with the red dot for unread), the installed page (the
+  home-screen and app icons) and the Linux launcher. It replaces the old orange dots. Reload the page (a tab may keep
+  the old icon until it is reopened), no restart needed — thanks: @Eugenius-S (PR #207)
+- Tests: the page tests need Node 22 or newer (it has the global `WebSocket` and `navigator`). With an older Node first in
+  PATH, a dozen tests failed with "navigator is not defined" or "WebSocket is not defined". They now take a Node 22+ from
+  PATH or the usual places (nvm, fnm, Volta, Homebrew, `/usr/local/bin`; on Windows nvm-windows in `%NVM_HOME%` or
+  `%APPDATA%\nvm`, fnm, Volta and `%ProgramFiles%\nodejs`), and if there is none they are skipped with "Node 22 or newer
+  is needed for the page tests; found v20.19.2" (no node at all: "Node 22 or newer is needed for the page tests; no node
+  found"). The README demo and the phone app's shot tools take the same Node. No restart needed — thanks: @visualpharm (PR #205)
+- On a hub with Codex next to Claude Code, a session moved to the other engine now picks up the conversation where it
+  was: the core's note carries what you and others wrote to it on the old engine and its replies (long ones keep their
+  start and end), its open cards to you and what it said it waits for, and how it can look up anything older. Going
+  back, only what came since the earlier move. The note is the first thing it reads even when a message marked urgent
+  came in during the move. Takes effect after `hub restart`
+- The page can show a system notification for each new question that waits for you: the session's name and the first
+  140 characters of the question; a click opens its card, an answered question takes its notification away, and a page
+  in front sends none. In a browser it is off: turn it on in Settings → Look → Notifications (the browser asks for
+  permission then; the choice is kept in that browser). Telegram notifies as before. No restart needed: reload the page
+- Ready for the Hub desktop app (coming for macOS): `hub open` opens the app's window of this hub when the app is
+  installed, and the browser as before when it is not or does not answer within 10 s. The page and "Files" can prove to
+  the app that they are this hub, so a program that takes the hub's port while it is down cannot pose as it. Nothing
+  changes for a browser. Takes effect after a restart
 - A session that needs a key or a password you keep nowhere in the hub yet now asks for it with a card in its feed: you
   type the value right into the card, it goes straight into Settings → Secrets, and the session gets only the secret's
   name. For a new secret you see the sites and whether commands may have it, as the session asked, and can untick them;
@@ -39,6 +80,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   Takes effect after the update's restart.
 
 ### For sessions
+- Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
+  with `zgrep`, `zcat` or `rg -z`; in Python list them with `journal.archives(state_dir)` (the same names as before)
+  and open them with `core.archivefile.open_archive(path)`. A plain `glob("journal-*.jsonl")` and `grep` see only the
+  plain ones.
 - `hub secret ask <name> --why "<what for>" [--site S] [--commands]`: a password or an API key you lack — the owner
   types it into a card, you get only the name in the core's message, then `hub secret fill`/`exec` as usual. Never ask
   for a value in chat or in a question form.

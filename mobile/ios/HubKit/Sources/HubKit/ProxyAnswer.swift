@@ -29,6 +29,9 @@ public enum ProxyAnswer {
     public enum Route: Equatable {
         /// The window's CSP report: logged here, 204, never to the hub.
         case report
+        /// The proxy's own paths (/__app/…, AppRoutes): answered from this phone, never the hub; `web` — the page's port
+        /// (the Files port has none of them: 404).
+        case app(web: Bool)
         /// The window's first ask of a kept file with a copy: the copy at once, the hub asked beside.
         case copy(name: String, entry: PageStore.Entry)
         /// To the hub. `kept` — a kept file (its answer decides the next start's copy); `whole` — nothing kept yet:
@@ -67,6 +70,7 @@ public enum ProxyAnswer {
     /// Where a request goes. `web` — it came to the page's port; `kept` — nil when the phone keeps no files.
     public static func route(web: Bool, method: String, target: String, lang: String, kept: Kept?) -> Route {
         if web, path(target) == Substring(ProxyRules.report) { return .report }
+        if AppRoutes.mine(target) { return .app(web: web) }
         let name = web && method == "GET" ? PageStore.name(target) : nil
         guard let name, let kept else { return .hub(kept: nil, whole: false, stream: web && target.hasPrefix("/api/stream")) }
         if kept.first(name), let e = kept.copy(name, lang) { return .copy(name: name, entry: e) }

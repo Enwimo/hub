@@ -42,9 +42,10 @@ FILE_LINES = 1000    # a file with more code lines is recorded
 SPLIT_GLUE = 2       # code lines a split may add to its file for each new function: the call to it, its return
 SLACK = 20           # code lines a record may stay over the fact before the baseline must be lowered
 # the shipped code; tests/ and evals/ are left out: a test file grows with the cases it holds
-SCOPE = ("core/", "bin/", "modules/", "tools/", "hosts/", "platforms/", "relay/", "connect/", "mobile/")
+SCOPE = ("core/", "bin/", "modules/", "tools/", "hosts/", "platforms/", "relay/", "connect/", "mobile/", "desktop/")
 OTHER_SOURCE = (".js", ".mjs", ".swift", ".kt")   # measured by file length only
-SKIP = ("*/vendor/*", "*.min.js")   # someone else's code (the embeds and the delivery server are outside SCOPE)
+# someone else's code (the embeds and the delivery server are outside SCOPE); the desktop app's tests, as tests/
+SKIP = ("*/vendor/*", "*.min.js", "desktop/test/*", "desktop/e2e/*")
 UNTRACKED = " (not in git yet: if it is no code of the hub, delete it or ignore it in .gitignore)"
 SPLIT_HOW = ("split it: move a branch or a family of cases into a function of its own (a dispatch table by kind keeps "
              "the order of a long if-chain), or move helpers into a module; then lower the baseline with "

@@ -107,7 +107,7 @@ final class DataStoreTests: XCTestCase {
         for st in steps {
             let method = st["method"] as! String, target = st["target"] as! String
             let a = AppRoutes.answer(s, nil, method: method, target: target, body: (st["body"] as? String).map { Data($0.utf8) },
-                                     marked: st["unmarked"] as? Bool != true)
+                                     marked: st["unmarked"] as? Bool != true, order: (st["order"] as? NSNumber)?.int64Value ?? 0)
             XCTAssertEqual(a.status, st["status"] as? Int, "\(method) \(target)")
             if let want = st["values"] as? [String: String] {
                 let got = try JSONSerialization.jsonObject(with: a.body) as! [String: Any]

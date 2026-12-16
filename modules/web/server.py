@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 if __name__ == "__main__":   # before the imports: output and files are UTF-8 under any locale
     import platforms
     platforms.current.utf8_mode([os.path.realpath(__file__)] + sys.argv[1:])
-from core import board, catalog, coretext, cutout, forms, httpd, i18n, journal, limitresume, minihub, modelcall, modstate, owner, parking, pluginstyle, shown, spool, tools, views  # noqa: E402
+from core import archivefile, board, catalog, coretext, cutout, forms, httpd, i18n, journal, limitresume, minihub, modelcall, modstate, owner, parking, pluginstyle, shown, spool, tools, views  # noqa: E402
 import platforms  # noqa: E402
 from modules.voice import transcribe as voice  # noqa: E402
 from modules.jira import links as jira  # noqa: E402
@@ -34,7 +34,7 @@ from modules.scheduler.clock import read_status  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
 from modules.tailnet import access  # noqa: E402
 from modules.web import attach  # noqa: E402
-from modules.web import pagecache, preload, refusallog, stream_feed  # noqa: E402
+from modules.web import apphello, pagecache, preload, refusallog, stream_feed  # noqa: E402
 from modules.web import stream_delta  # noqa: E402
 from modules.web.settings import reactions_on  # noqa: E402
 
@@ -2647,7 +2647,7 @@ class Web:
                 "core_started": core_started, "web_started": getattr(self, "started", None),
                 "plugin_api": PLUGIN_API, "python": platform.python_version(), "os": f"{platform.system()} {platform.release()}",
                 "repo": os.path.dirname(os.path.dirname(HERE)), "state": self.state_dir, "sessions": sessions,
-                "journal": size(journal_path), "archive": sum(size(p) for p in journal.archives(self.state_dir)),
+                "journal": size(journal_path), "archive": sum(map(archivefile.disk_size, journal.archives(self.state_dir))),
                 "executable": _sys.executable,
                 # the hub's own addresses for a client to keep as fallbacks (the tailnet IP changes on a Tailscale reinstall)
                 "addresses": access.addresses(access.status(self.state_dir)),
@@ -3170,10 +3170,8 @@ class Web:
                     refusallog.note(self, code)
 
             def end_headers(self):
-                # only the page itself may embed the page (plugin files under /ext/ live on it) — a foreign site cannot
-                # slip it under its own click; on every response, refusals included
-                self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
-                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                # frame-ancestors and X-Frame-Options, the desktop app's proof of this hub (modules/web/apphello.py)
+                apphello.headers(self, web.state_dir)
                 super().end_headers()
 
             def setup(self):
@@ -3261,6 +3259,7 @@ class Web:
                 marker = "<!-- plugin-styles -->\n"
                 # a page without the marker (files from before it under this server) takes them before </head>, as before
                 page = page.replace(marker, links, 1) if marker in page else page.replace("</head>", links + "</head>", 1)
+                self.script_hashes = " ".join(pagecache.inline_hashes(page))   # the desktop app's policy (send)
                 return self.send(200, page, "text/html; charset=utf-8", "no-cache", tag)
 
             def local_host(self):
@@ -3454,8 +3453,8 @@ class Web:
 
             def do_GET(self):
                 web.req.lang = self.lang   # response texts use this request's language (Web.t), only when needed
-                if access.cross_site(self):
-                    return self.send(403, self.err(self.t("web.srv.err_cross_site")))
+                if apphello.first(web, self):   # a cross-site refusal, the desktop app's hello (not the phone's)
+                    return
                 from modules.web import pagekeyweb   # the old link with a key of the state "key" (core/pagepass.py)
                 if pagekeyweb.from_link(web, self):
                     return

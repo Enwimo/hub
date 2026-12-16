@@ -4,22 +4,23 @@ value waits for the page's next turn in front), every change with X-Hub; and not
 a fake fetch and a manual clock."""
 import tests  # noqa: F401
 from pathlib import Path
-import shutil
 import subprocess
 import unittest
 
+from modules.testchrome import chrome as testchrome
+
 ROOT = Path(__file__).resolve().parents[1]
-NODE = shutil.which("node")
+NODE, NODE_WHY = testchrome.node()   # Node 22+ (global navigator, WebSocket)
 
 
-@unittest.skipUnless(NODE, "Node is required for the appdata fixture")
+@unittest.skipUnless(NODE, NODE_WHY or "Node is required for the appdata fixture")
 class AppData(unittest.TestCase):
     def js(self, body, agent="Mozilla/5.0 AgentsHub/1.0 (iOS) AgentsHubSwitch/1 AgentsHubCache/1 AgentsHubData/1"):
         prelude = r'''
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 let now = 0, serial = 0;
-const timers = new Map(), sent = [], on = {};
+const timers = new Map(), sent = [], on = {}, orders = [];
 globalThis.setTimeout = (fn, ms = 0) => { const id = ++serial; timers.set(id, {fn, at: now + ms}); return id; };
 globalThis.clearTimeout = (id) => timers.delete(id);
 const tick = (ms) => { now += ms; for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); } };
@@ -29,6 +30,7 @@ globalThis.addEventListener = (e, fn) => { (on[e] ||= []).push(fn); };
 let answer = () => ({status: 200, body: '{}'});
 globalThis.fetch = async (url, init = {}) => {
   sent.push({url, method: init.method || 'GET', keepalive: !!init.keepalive, hub: init.headers?.['X-Hub'], body: init.body});
+  orders.push(init.headers?.['X-Hub-Order']);
   const a = answer(url, init);
   return {ok: a.status < 300, status: a.status, json: async () => JSON.parse(a.body), headers: {get: (h) => (a.headers || {})[h] ?? null}};
 };
@@ -65,6 +67,19 @@ document.visibilityState = 'visible';
 for (const fn of on['doc:visibilitychange'] || []) fn();
 tick(0);
 assert.deepEqual(sent.slice(2).map((s) => [s.url, s.keepalive]), [['/__app/kv/feeds.maps', false]]);
+""")
+
+    def test_two_writes_of_a_name_on_their_way_at_once_carry_their_order_so_the_older_never_lands_last(self):
+        # review of 16.12: on the way out the newer write of a name does not wait for the older one still on its way —
+        # they may reach the app in either order; each carries its number (X-Hub-Order) and the app lets the older go
+        self.js(r"""
+answer = () => ({status: 204, body: '{}'});
+m.put('hub.drafts', '{"a":{"text":"first"}}', 0);          // on its way
+hide();
+m.put('hub.drafts', '{"a":{"text":"second"}}', 0);         // the page leaves: goes at once beside it
+assert.deepEqual(sent.map((s) => s.body), ['{"a":{"text":"first"}}', '{"a":{"text":"second"}}']);
+assert.ok(orders.every((o) => /^\d+$/.test(o)), orders);
+assert.ok(Number(orders[1]) > Number(orders[0]), orders);
 """)
 
     def test_on_pagehide_a_write_at_once_goes_with_keepalive_though_the_page_still_reads_visible(self):

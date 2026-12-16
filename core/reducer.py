@@ -10,7 +10,7 @@ import os
 import re
 import traceback
 
-from core import (appcode, appwatch, askexpired, backbone, board, budget, busstate, cardresults, catalog, chain, chats, codeedits, configwatch, coretext, corewrite, critic, criticflow, delegations, deputies, deputyroute, engines, executors, gitaccess, guards, hubrun, identity, journal, layout,
+from core import (appcode, appwatch, askexpired, backbone, board, budget, busstate, cardresults, catalog, chain, chats, codeedits, configwatch, coretext, corewrite, critic, criticflow, delegations, deputies, deputyroute, enginenote, engines, executors, gitaccess, guards, hubrun, identity, journal, layout,
                   langdata, i18n, lessons, liaison, forms, limitresume, mcpwatch, minihub, modelrule, modprompt, modrun, modstate, news, owner, parking, pathmap, profcap, questions, redact, refusals, repocard, restart, schedule, secretcard, secretfold, specmode, system,
                   tools)
 from core.coretext import T
@@ -3284,7 +3284,7 @@ def _session_requested(st, ev, data, name, kind, ts, sess, current):
             for k in ("has_history", "tools", "role", "about", "icon", "own_icon", "profile", "mode", "project",
                       "context", "solo", "parallel", "bus", "here", "owner_talks", "raised_by", "board",
                       "handed_in", "spec", "refused",
-                      "engines_seen", "engine_log"):   # its conversations on each engine come back with it
+                      "engines_seen", "engine_log", "engine_log_from"):   # its conversations on each engine come back with it
                 if old.get(k) is not None:
                     sess[k] = old[k]
             lead = old.get("backlog")
@@ -7421,10 +7421,6 @@ def _engine_follows(st, sess, keep=False):
         sess["engine"] = main
 
 
-ENGINE_LOG = 5        # results of the last turns on an engine the note after a switch carries (_engine_log)
-ENGINE_LOG_TEXT = 300   # characters of each
-
-
 def _engine_log(st, ev, data):
     """A hub with two engines: the session's last turn results on its engine (the note after an engine switch tells the
     other engine's conversation what was done here); cleared at a switch. A hub with one engine keeps nothing."""
@@ -7439,8 +7435,7 @@ def _engine_log(st, ev, data):
     text = shown_text(str(data.get("text") or "")).strip()
     if not text or (sess.get("engine_note") and sess.get("turn_marker") == sess["engine_note"]):
         return   # the turn on the core's switch note is not a result of the session's work
-    sess["engine_log"] = [*(sess.get("engine_log") or []), {"seq": ev["seq"], "text": text[:ENGINE_LOG_TEXT]}][
-        -ENGINE_LOG:]
+    enginenote.log_result(sess, ev["seq"], ev["ts"], text)
 
 
 def _engine_switched(st, ev, sess, was):
@@ -7476,7 +7471,7 @@ def _engine_note(st, ev, sess, data):
     back = engine in (sess.get("engines_seen") or []) and data.get("conversation") != "lost"
     sess.pop("engine_switch")
     was, to = sw["from"], engine
-    log = sess.pop("engine_log", None) or []
+    log, log_from = sess.pop("engine_log", None) or [], sess.pop("engine_log_from", None)
     if not (sess.get("has_history") or log):
         # no turn ran in its conversation (every turn sets has_history at its start, and a folder change with a line typed
         # sets it ahead of that line's turn; the hub raised an agent and gave it
@@ -7484,27 +7479,10 @@ def _engine_note(st, ev, sess, data):
         # reading an empty record for minutes. A note of an earlier switch is not this one's
         sess.pop("engine_note", None)
         return
-    text = T("core.reducer.engine_note_head",
-             "Your engine changed: {old} -> {new}. ").format(old=engines.label(was), new=engines.label(to))
-    text += (T("core.reducer.engine_note_back", "This is your earlier conversation on {new}; it does not have what you did "
-                                                "on {old} since.") if back else
-             T("core.reducer.engine_note_new", "This is a new conversation on {new}: what you did on {old} is not in "
-                                               "it.")).format(old=engines.label(was), new=engines.label(to))
-    if sess.get("about"):
-        text += T("core.reducer.engine_note_about", " You are: {about}.").format(about=sess["about"])
-    did, _ = delegations.open_task(st, sess["name"])
-    if did:
-        text += T("core.reducer.engine_note_task", " Your open task: {id} (hub task show {id}).").format(id=did)
-    if log:
-        text += T("core.reducer.engine_note_log", " Your last results on {old}:").format(old=engines.label(was))
-        for row in log:
-            text += "\n- " + row["text"].replace("\n", " ")
-        text += "\n"
-    text += T("core.reducer.engine_note_record", " The whole record of this session, on both engines: hub show {name}. "
-                                                 "Go on with what you were doing.").format(name=sess["name"])
-    # first in the queue: before what waited for it while the old engine's turn ran (queue_key: older first)
-    first = min((m["created"] for m in _messages_of(st, sess["name"]) if m["state"] == "queued"), default=ev["ts"])
-    msg = new_message(st, f"m{ev['seq']}", sess["name"], text, min(first - 0.001, ev["ts"]), origin=forms.ORIGIN_CORE)
+    text = enginenote.text(st, sess, was, to, back, log, ev["ts"], st["messages"].get(sess.get("engine_note") or ""),
+                           log_from)
+    created, extra = enginenote.place([m for m in _messages_of(st, sess["name"]) if m["state"] == "queued"], ev["ts"])
+    msg = new_message(st, f"m{ev['seq']}", sess["name"], text, created, origin=forms.ORIGIN_CORE, **extra)
     sess["engine_note"] = msg["id"]
 
 
@@ -8909,10 +8887,11 @@ PUMPED = ("idle", "busy")
 
 
 def queue_key(m):
-    """The typing order in a session's queue: urgent first, then older, and on equal `created` by number (m9 before m10;
-    as strings it would be the other way round). The watchdog uses the same order: its "head of the queue" is what the core types first."""
+    """The typing order in a session's queue: urgent first (and the note after an engine switch, enginenote.AT: what
+    it is read with), then older, and on equal `created` by number (m9 before m10; as strings it would be the other way
+    round). The watchdog uses the same order: its "head of the queue" is what the core types first."""
     tail = re.match(r"m(\d+)", m["id"])
-    return not m.get("urgent"), m["created"], int(tail.group(1)) if tail else -1, m["id"]
+    return not (m.get("urgent") or enginenote.AT in m), m["created"], int(tail.group(1)) if tail else -1, m["id"]
 
 
 def _pumped(st):

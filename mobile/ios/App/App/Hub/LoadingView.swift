@@ -23,6 +23,10 @@ final class LoadingView: UIView {
     private let title = UILabel()
     private let status = UILabel()
     private let actions = UIStackView()
+    /// "Try again": only once it stopped; "Back to hubs" is there with the long wait's words too.
+    private var retryButton: UIButton!
+    /// The counted wait's words are there (its `late` passed).
+    private var said = false
 
     static func text(_ key: String) -> String { NSLocalizedString(key, tableName: "HubStrings", comment: "") }
 
@@ -59,7 +63,8 @@ final class LoadingView: UIView {
         status.numberOfLines = 0
         actions.axis = .vertical
         actions.spacing = 8
-        actions.addArrangedSubview(button(Self.text("loading_retry"), primary: true) { [weak self] in self?.onRetry?() })
+        retryButton = button(Self.text("loading_retry"), primary: true) { [weak self] in self?.onRetry?() }
+        actions.addArrangedSubview(retryButton)
         actions.addArrangedSubview(button(Self.text("loading_back"), primary: false) { [weak self] in self?.onBack?() })
         body.addArrangedSubview(title)
         body.addArrangedSubview(status)
@@ -120,6 +125,9 @@ final class LoadingView: UIView {
     /// It is on the window and not on its way out: the window looks at the page often while it is (watchState).
     var covering: Bool { !isHidden && !going }
 
+    /// The screen went from the page once in this window: a cover after it (again()) is the page's own wait (HelloLimit).
+    private(set) var seen = false
+
     /// The screen goes, the page under it shows: the same plates at the same places on the same ground, so it fades (ease
     /// out, short), nothing jumps; with Reduce Motion it goes at once. Once: ground() and failed() stop it.
     private func away() {
@@ -129,6 +137,7 @@ final class LoadingView: UIView {
         let gone = {
             guard self.going else { return }   // stopped by ground() or failed(): the screen they set stays
             self.going = false
+            self.seen = true
             self.isHidden = true
             self.alpha = 1
         }
@@ -151,11 +160,15 @@ final class LoadingView: UIView {
         skeleton.accessibilityElementsHidden = false
         skeleton.accessibilityLabel = (title.text ?? "") + ", " + Self.text("loading_page")
         body.accessibilityElementsHidden = true
-        guard late == nil else { return }
+        guard late == nil else { if said { backToHubs() }; return }   // its words came already: "Back to hubs" with them again
         body.alpha = 0
         body.isHidden = false
         let w = DispatchWorkItem { [weak self] in
             guard let self, self.covering, self.stage != .failed, self.stage != .ready else { return }
+            self.said = true
+            self.backToHubs()
+            // VoiceOver says "Back to hubs" as it comes (where its focus is stays)
+            UIAccessibility.post(notification: .announcement, argument: Self.text("loading_back"))
             if UIAccessibility.isReduceMotionEnabled { self.body.alpha = 1; return }
             UIView.animate(withDuration: Self.wordsFade, delay: 0, options: [.curveEaseOut], animations: { self.body.alpha = 1 })
         }
@@ -167,6 +180,18 @@ final class LoadingView: UIView {
     private func waited() {
         late?.cancel()
         late = nil
+        said = false
+    }
+
+    /// The long wait's "Back to hubs": a hub that does not answer never holds the way to the other hubs and to adding
+    /// one (the owner, 16.12 — it waited for the hello's or the state's time limit). For VoiceOver the plates keep their
+    /// one label, the button is its own element beside them.
+    private func backToHubs() {
+        retryButton.isHidden = true
+        actions.isHidden = false
+        title.isAccessibilityElement = false
+        status.isAccessibilityElement = false
+        body.accessibilityElementsHidden = false
     }
 
     static let late: TimeInterval = 3        // a wait before the hub's name and what it waits for come in
@@ -215,7 +240,10 @@ final class LoadingView: UIView {
         layer.removeAllAnimations()
         body.layer.removeAllAnimations()
         skeleton.isHidden = true   // the words on the bare ground: plates under them would read as a list that is there
+        retryButton.isHidden = false
         actions.isHidden = false
+        title.isAccessibilityElement = true
+        status.isAccessibilityElement = true
         body.isHidden = false
         body.alpha = 1
         body.accessibilityElementsHidden = false   // the name, why and the buttons, each its own element for VoiceOver

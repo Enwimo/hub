@@ -192,6 +192,7 @@ public class PairPlugin: CAPPlugin, CAPBridgedPlugin {
         guard LinkPolicy.matches(r, "^[a-z2-7]{26}$") else { return call.reject("bad route") }
         Vault.forget(r)
         PageStore.forget(route: r)   // the page's document and strings kept for its start
+        DataStore.forget(route: r)   // what its page kept (Vault.forget dropped its key just above)
         Pushes.clearHub(r)
         call.resolve()
     }

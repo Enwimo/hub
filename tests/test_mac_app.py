@@ -12,7 +12,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 import unittest
+from unittest import mock
 
 import platforms
 
@@ -94,6 +96,138 @@ class Plists(unittest.TestCase):
         self.assertTrue(info["LSUIElement"])  # no Dock icon
 
 
+def fake_bundle(where, identifier, name="Hub"):
+    """An app bundle as far as the agent's file reads it: its folder and Info.plist."""
+    bundle = os.path.join(where, name + ".app")
+    os.makedirs(os.path.join(bundle, "Contents", "MacOS"), exist_ok=True)
+    with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump({"CFBundleIdentifier": identifier, "CFBundleExecutable": name}, f)
+    return bundle
+
+
+@unittest.skipIf(os.name == "nt", "a macOS launchd agent: its paths are POSIX")
+class Desktop(unittest.TestCase):
+    """The desktop app's link to the service (spec of the Mac app §8): <state>/desktop.json, read by every write of the
+    agent — "Login Items" show the service under the app's name, and no write of the agent loses it."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="hub-desktop-link-")
+        self.addCleanup(platforms.current.rmtree, self.tmp)
+        self.state = os.path.join(self.tmp, "state")
+        os.makedirs(self.state)
+        self.home = os.path.join(self.tmp, "home")
+        self.app = fake_bundle(os.path.join(self.tmp, "Applications"), "com.icons8.hub.desktop")
+        self.launcher = fake_bundle(self.state, "com.hub-core", "Agents Hub")
+        self.teams = {self.app: "ABCDE12345", self.launcher: "ABCDE12345"}   # one Team ID: the pair the service carries
+        team = mock.patch.object(app, "team_of", lambda bundle: self.teams.get(bundle))
+        team.start()
+        self.addCleanup(team.stop)
+
+    def write_agent(self, agent):
+        path = app.agent_path(home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            plistlib.dump(agent, f)
+        return path
+
+    def agent(self):
+        with open(app.agent_path(home=self.home), "rb") as f:
+            return plistlib.load(f)
+
+    def test_the_app_comes_first_and_the_launcher_stays(self):
+        self.assertEqual(app.write_desktop(self.state, self.app), "com.icons8.hub.desktop")
+        self.assertEqual(os.stat(os.path.join(self.state, "desktop.json")).st_mode & 0o777, 0o600)
+        with open(os.path.join(self.state, "desktop.json")) as f:
+            self.assertEqual(json.load(f), {"bundle_id": "com.icons8.hub.desktop", "path": self.app})
+        agent = app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
+        self.assertEqual(agent["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", "com.hub-core"])
+        # Python run directly: no signed launcher to pair the app with — the service names nothing
+        self.assertNotIn("AssociatedBundleIdentifiers", app.agent_plist("/py/python3", "/repo", self.state))
+        self.teams["/Applications/Agents Hub.app"] = "ABCDE12345"
+        self.assertEqual(app.app_agent_plist("/state/code", self.state, "/Applications/Agents Hub.app")
+                         ["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", app.APP_ID])
+
+    def test_a_link_to_no_app_is_no_link(self):
+        cases = {
+            "gone": {"bundle_id": "com.icons8.hub.desktop", "path": os.path.join(self.tmp, "Gone.app")},
+            "another app at the path": {"bundle_id": "com.example.other", "path": self.app},
+            "a relative path": {"bundle_id": "com.icons8.hub.desktop", "path": "Applications/Hub.app"},
+            "not a bundle": {"bundle_id": "com.icons8.hub.desktop", "path": self.tmp},
+            "an odd identifier": {"bundle_id": "com.icons8.hub.desktop</string>", "path": self.app},
+            "a list": [],
+        }
+        for why, data in cases.items():
+            with self.subTest(why), open(os.path.join(self.state, "desktop.json"), "w") as f:
+                json.dump(data, f)
+            self.assertIsNone(app.desktop_app(self.state), why)
+            self.assertEqual(app.agent_plist("/py", "/repo", self.state, self.launcher)["AssociatedBundleIdentifiers"],
+                             ["com.hub-core"], why)
+        self.assertIsNone(app.write_desktop(self.state, self.tmp))   # a folder with no app: nothing written
+
+    def test_associate_changes_the_identifiers_and_nothing_else(self):
+        before = app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
+        self.write_agent(before)
+        self.assertEqual(app.associate(self.state, home=self.home), "same")   # no app yet
+        app.write_desktop(self.state, self.app)
+        self.assertEqual(app.associate(self.state, home=self.home), "written")
+        after = self.agent()
+        self.assertEqual(after["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", "com.hub-core"])
+        self.assertEqual({k: v for k, v in after.items() if k != "AssociatedBundleIdentifiers"},
+                         {k: v for k, v in before.items() if k != "AssociatedBundleIdentifiers"})
+        self.assertEqual(app.associate(self.state, home=self.home), "same")
+        # what the line writes next is the very same file: a run again keeps the link and has nothing to restart
+        self.assertEqual(app.agent_plist("/py/python3", "/repo", self.state, self.launcher), after)
+        platforms.current.rmtree(self.app)   # the app went to the Trash: the service is the launcher's again
+        self.assertEqual(app.associate(self.state, home=self.home), "written")
+        self.assertEqual(self.agent()["AssociatedBundleIdentifiers"], ["com.hub-core"])
+
+    def test_an_ad_hoc_pair_or_another_team_is_never_written(self):
+        # a hub of a checkout (its launcher ad hoc, no Team ID) next to the app: its service's file stays as it is
+        before = app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
+        path = self.write_agent(before)
+        app.write_desktop(self.state, self.app)
+        for teams in ({self.app: "ABCDE12345", self.launcher: None}, {self.app: "ABCDE12345", self.launcher: "ZZZZZ99999"},
+                      {self.app: None, self.launcher: None}):
+            self.teams = teams
+            self.assertEqual(app.associate(self.state, home=self.home), "unpaired", teams)
+            with open(path, "rb") as f:
+                self.assertEqual(plistlib.load(f), before)
+            # nor does the line's own write of the agent name the app
+            self.assertEqual(app.agent_plist("/py/python3", "/repo", self.state, self.launcher)
+                             ["AssociatedBundleIdentifiers"], ["com.hub-core"])
+        # an app that went in when it paired (a Developer ID app, replaced since by an ad hoc build) comes out
+        self.teams = {self.app: "ABCDE12345", self.launcher: "ABCDE12345"}
+        self.assertEqual(app.associate(self.state, home=self.home), "written")
+        self.teams = {self.app: None, self.launcher: "ABCDE12345"}
+        self.assertEqual(app.associate(self.state, home=self.home), "written")
+        with open(path, "rb") as f:
+            self.assertEqual(plistlib.load(f)["AssociatedBundleIdentifiers"], ["com.hub-core"])
+        self.assertEqual(app.associate(self.state, home=self.home), "unpaired")
+
+    def test_a_codesign_that_cannot_say_leaves_a_pair_as_it_is(self):
+        app.write_desktop(self.state, self.app)
+        path = self.write_agent(app.agent_plist("/py/python3", "/repo", self.state, self.launcher))
+        with open(path, "rb") as f:
+            paired_file = plistlib.load(f)
+        self.assertEqual(paired_file["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", "com.hub-core"])
+
+        def slow(bundle):
+            raise app.Unknown("timed out after 30 s")
+        with mock.patch.object(app, "team_of", slow):
+            self.assertEqual(app.associate(self.state, home=self.home), "unknown")
+        with open(path, "rb") as f:
+            self.assertEqual(plistlib.load(f), paired_file)   # a slow codesign is no reason to take the app out
+
+    def test_associate_leaves_another_hubs_agent_and_a_missing_one_alone(self):
+        self.assertEqual(app.associate(self.state, home=self.home), "none")
+        other = app.agent_plist("/py/python3", "/repo", os.path.join(self.tmp, "other"), self.launcher)
+        path = self.write_agent(other)
+        app.write_desktop(self.state, self.app)
+        self.assertEqual(app.associate(self.state, home=self.home), "foreign")
+        with open(path, "rb") as f:
+            self.assertEqual(plistlib.load(f), other)
+
+
 class Logo(unittest.TestCase):
     def test_oklch_to_srgb(self):
         self.assertEqual(app.oklch_hex(0.627955, 0.257683, 29.234), "#ff0000")
@@ -102,7 +236,22 @@ class Logo(unittest.TestCase):
 
     def test_logo_svg_is_readable_by_sips(self):
         with open(os.path.join(ROOT, "modules", "web", "favicon.svg")) as f:
-            self.assertNotIn("oklch", app.logo_svg(f.read()))
+            svg = app.logo_svg(f.read())
+        self.assertNotIn("oklch", svg)
+        # sips takes no colour of a gradient stop from its style attribute: it draws the stop black
+        self.assertNotIn("stop-color:", svg)
+
+    def test_gradient_stops_get_their_colour_as_attributes(self):
+        svg = app.logo_svg('<svg viewBox="0 0 8 8"><linearGradient id="g">'
+                           '<stop offset="0.5" style="stop-color:#F54400;stop-color:color(display-p3 0.96 0.27 0);'
+                           'stop-opacity:0.2;"/><stop stop-color="#FF8230" style="stop-color:none;stop-opacity:0;"/>'
+                           '<stop stop-color="white"/><stop stop-color="#FF8230" stop-opacity="1" offset="1" '
+                           'style="stop-color:white;"/></linearGradient></svg>')
+        self.assertIn('<stop offset="0.5" stop-color="#F54400" stop-opacity="0.2"/>', svg)
+        self.assertIn('<stop stop-color="#FF8230" stop-opacity="0"/>', svg)   # "none" is no colour: the attribute stays
+        self.assertIn('<stop stop-color="white"/>', svg)
+        self.assertIn('<stop stop-opacity="1" offset="1" stop-color="white"/>', svg)   # style outranks the attribute
+        ET.fromstring(app.logo_svg(open(os.path.join(ROOT, "modules", "web", "favicon.svg")).read()))   # still XML
 
     def test_logo_has_margin_like_other_mac_icons(self):
         svg = app.logo_svg('<svg viewBox="0 0 32 32"><rect width="32" height="32" fill="#fff"/></svg>')

@@ -72,7 +72,10 @@ WITH_BODY = ("POST", "PUT", "PATCH")
 SIGN_IN = ("authorization",)
 SIGN_IN_PREFIXES = ("x-hub-", "cf-access-")
 SIGN_IN_COOKIES = ("hub_", "CF_")
-ANSWER_DROPPED = ("server", "date", "clear-site-data", "www-authenticate")
+# What the hub says to the desktop app in its own name is never a module's either: X-Hub-Proof (this hub answers, not a
+# program on its port — a module's would come first and make the app take its hub for another) and X-Hub-Script-Hashes
+# (the inline scripts its window's policy allows)
+ANSWER_DROPPED = ("server", "date", "clear-site-data", "www-authenticate", "x-hub-proof", "x-hub-script-hashes")
 
 
 def sign_in_cookie(name):

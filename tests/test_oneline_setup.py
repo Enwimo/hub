@@ -27,7 +27,7 @@ import unittest
 from unittest import mock
 
 import platforms
-from core import appcode, shortcut
+from core import appcode, i18n, shortcut
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETUP = os.path.join(ROOT, "deploy", "oneline", "setup.py")
@@ -226,6 +226,12 @@ class Base(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.setup = load("hub_test_oneline_setup", SETUP)
+        # the app's install follows the hub's first downloads (fetch_programs): never a real job.py from a test — both
+        # in place unless a test says otherwise (Fetch)
+        done = mock.patch("modules.setup.setup.Setup", FakeSetup(claude=[{"state": "ok", "own": True}],
+                                                                 chrome=[{"state": "ok"}]))
+        done.start()
+        self.addCleanup(done.stop)
         root = mock.patch.object(self.setup, "ROOT", os.path.join(self.env, "code-seed"))   # as the seed's setup.py runs
         root.start()
         self.addCleanup(root.stop)
@@ -271,6 +277,8 @@ class Base(unittest.TestCase):
                 "--state", self.state, "--no-open", *more]
 
     hand_to = None   # a setup.py the hand-over to a layer's installer runs in this process (else it is only recorded)
+    real_ports = False   # the ports a new hub needs looked at for real (else: ports_held, [(port, holder)])
+    ports_held = ()
 
     def install(self, *more, ask=None, channel="stable", environ=None, out=None):
         out = out or io.StringIO()
@@ -290,6 +298,8 @@ class Base(unittest.TestCase):
         """The stand-ins of an installer module's steps that reach the machine (the page; root — the code it runs from)."""
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(mod.Install, "page_up", lambda job: self.page()))
+            if not self.real_ports and hasattr(mod.Install, "taken_ports"):   # this machine's own hub holds 8787
+                stack.enter_context(mock.patch.object(mod.Install, "taken_ports", lambda job: list(self.ports_held)))
             stack.enter_context(mock.patch.object(mod.Install, "wait_page", lambda job, seconds=0: self.page()))
             if root:
                 stack.enter_context(mock.patch.object(mod, "ROOT", root))
@@ -520,6 +530,58 @@ class New(Base):
         self.assertEqual(self.install(), 1, self.out)
         self.assertIn("Port 8787 is taken", self.out)
         self.assertFalse(os.path.exists(self.state))
+
+    def test_a_port_held_by_what_does_not_answer_as_a_page_is_refused_and_named(self):
+        # a tunnel or another server on the hub's "Files" port answers no page: before, the service failed quietly
+        import socket
+        self.real_ports = True
+        held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        held.bind(("127.0.0.1", 0))
+        held.listen(1)
+        self.addCleanup(held.close)
+        port = held.getsockname()[1]
+        free = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        free.bind(("127.0.0.1", 0))
+        web = free.getsockname()[1]
+        free.close()
+        code = self.install(environ={"HUB_WEB_PORT": str(web), "HUB_FILES_PORT": str(port)})
+        self.assertEqual(code, 1, self.out)
+        self.assertIn(f"Port {port} is taken by", self.out)
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_a_port_a_stopped_hub_left_in_time_wait_is_free(self):
+        # the hub's own servers bind with address reuse: the connections of one just stopped hold no port
+        import socket
+        self.real_ports = True
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        cli = socket.create_connection(("127.0.0.1", port))
+        conn, _ = srv.accept()
+        conn.close()   # the server's side closes first: its end of the connection waits in TIME_WAIT
+        cli.close()
+        srv.close()
+        plain = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:   # (where this system lets a plain bind through anyway, the case is not there to test)
+            plain.bind(("127.0.0.1", port))
+            self.skipTest("this system keeps no TIME_WAIT hold on a bind")
+        except OSError:
+            pass
+        finally:
+            plain.close()
+        free = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        free.bind(("127.0.0.1", 0))
+        web = free.getsockname()[1]
+        free.close()
+        self.assertEqual(self.install(environ={"HUB_WEB_PORT": str(web), "HUB_FILES_PORT": str(port)}), 0, self.out)
+
+    def test_a_port_whose_holder_is_not_known_says_so_in_words(self):
+        self.ports_held = [(8788, "")]   # another account's program, no lsof: no "?" for a name
+        self.assertEqual(self.install(), 1, self.out)
+        self.assertIn("Port 8788 is taken by another program", self.out)
+        self.assertNotIn("?", self.out)
 
     def test_ports_given_to_the_line_go_into_the_service(self):
         self.assertEqual(self.install(environ={"HUB_WEB_PORT": "18787", "HUB_FILES_PORT": "18788"}), 0, self.out)
@@ -1020,6 +1082,233 @@ class FromGit(Base):
         self.assertEqual(sorted(os.listdir(self.state)), ["journal.jsonl"])
 
 
+class Seeded(Base):
+    """The desktop app's install (install.sh --seed: HUB_INSTALL_SEED): the release is the app's own — no releases.json,
+    no hand-over. The seed holds the environment only: Claude Code and Chrome for the agents are the hub's to download
+    from their makers (Fetch below) — a seed an earlier build left them in is never taken from."""
+    CLAUDE = "2.1.300"
+    CHROME = "154.0.1"
+
+    def setUp(self):
+        super().setUp()
+        self.release("9.9.4")   # a newer release on the server: the seeded run does not ask for it
+        self.seed = os.path.join(self.tmp, "Hub.app", "Contents", "Resources", "seed")
+        write(os.path.join(self.seed, "seed.json"), json.dumps({"v": 2, "environment": {}}))
+
+    def placed(self):
+        exe = os.path.join(self.state, "claude-code", self.CLAUDE, "claude")
+        part = os.path.join(self.state, "downloads", f"chrome-{self.CHROME}.zip.part")
+        return exe if os.path.isfile(exe) else None, part if os.path.isfile(part) else None
+
+    def test_the_seed_asks_the_server_nothing_and_puts_no_claude_code_or_chrome_in_place(self):
+        # what a build of an earlier day left in the seed: never taken — the hub downloads them from their makers
+        write(os.path.join(self.seed, "claude", "claude"), f"#!/bin/sh\necho '{self.CLAUDE} (Claude Code)'\n", 0o755)
+        write(os.path.join(self.seed, "chrome-x.zip"), "PK")
+        write(os.path.join(self.seed, "seed.json"), json.dumps({"claude": {"version": self.CLAUDE},
+                                                                "chrome": {"name": "chrome-x.zip", "size": 2}}))
+        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
+        self.assertNotIn("/v1/releases.json", [p for p, _ in Server.asked])
+        self.assertFalse([c for c in self.run_.calls if c[3:4] and "9.9.4" in c[3]])   # no hand-over
+        self.assertEqual(self.placed(), (None, None))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "claude-code")))
+
+    def test_a_seed_whose_seed_json_is_unreadable_still_asks_the_server_nothing(self):
+        write(os.path.join(self.seed, "seed.json"), "[")
+        self.assertEqual(self.install(environ={"HUB_INSTALL_SEED": self.seed}), 0, self.out)
+        self.assertNotIn("/v1/releases.json", [p for p, _ in Server.asked])
+        self.assertEqual(self.placed(), (None, None))   # left to the hub
+
+    def test_without_a_seed_the_line_asks_the_server_as_ever(self):
+        self.assertEqual(self.install(), 0, self.out)
+        self.assertIn("/v1/releases.json", [p for p, _ in Server.asked])
+        self.assertEqual(self.placed(), (None, None))
+
+
+class FakeSetup:
+    """modules.setup.setup.Setup of a hub as fetch_programs reads it: every look at an item takes the next of its
+    script (the last one stays); run — the steps it was asked to start."""
+
+    def __init__(self, claude, chrome, app=True, cfg=None):
+        self.script = {"claude": list(claude), "chrome": list(chrome)}
+        self.app, self.config, self.runs = app, cfg or {}, []
+
+    def __call__(self, state, config, repo=None, **kw):
+        self.repo = repo
+        return self
+
+    def cfg(self):
+        return self.config
+
+    def _next(self, name):
+        got = self.script[name]
+        return dict(got.pop(0) if len(got) > 1 else got[0])
+
+    def item_claude(self):
+        return {"id": "claude", **self._next("claude")}
+
+    def item_chrome(self, cfg):
+        return {"id": "chrome", **self._next("chrome")}
+
+    refuse = ()   # steps the hub's code refuses to start (Setup.run's 400)
+
+    def run(self, step, lang=None, arg=None):
+        self.runs.append(step)
+        self.env = {k: os.environ.get(k) for k in ("HUB_STATE_DIR", "HUB_CONFIG_DIR")}   # the folders it was asked for
+        return (400, {"error": "step"}) if step in self.refuse else (202, {"ok": True})
+
+
+class Fetch(Base):
+    """The desktop app's screen after the hub's first start (install.sh --from-app): the steps `claude` and `chrome` —
+    Claude Code and Chrome for the agents, which the app never carries and the hub downloads from their makers
+    (modules/setup/auto.py, job.py) — followed with their bytes to their end. The network gone: the hub stays installed,
+    code 6 and words that say so; a step that failed before this run (the screen's «Try again») is started again."""
+
+    def setUp(self):
+        super().setUp()
+        self.app = os.path.join(self.tmp, "Hub.app")
+        os.makedirs(self.app)
+        self.course = os.path.join(self.tmp, "course.jsonl")
+        self.now = __import__("time").time()
+
+    def job(self, state, why=None, ago=-5, progress=None, text=None):
+        """A step's job file as job.py writes it: started `ago` seconds before this test (negative: after it began)."""
+        j = {"state": state, "started": self.now - ago}
+        j.update({k: v for k, v in (("why", why), ("progress", progress), ("text", text)) if v is not None})
+        return j
+
+    def run_with(self, fake, app=True):
+        environ = {"HUB_INSTALL_PROGRESS": self.course, **({"HUB_INSTALL_APP": self.app} if app else {})}
+        open(self.course, "w").close()   # this run's course only
+        with mock.patch("modules.setup.setup.Setup", fake):
+            code = self.install(environ=environ)
+        with open(self.course, encoding="utf-8") as f:
+            lines = [json.loads(x) for x in f if x.strip()]
+        return code, lines
+
+    def test_both_downloads_followed_to_their_end_with_their_bytes(self):
+        fake = FakeSetup(
+            claude=[{"state": "todo", "pending": True, "job": None},
+                    {"state": "running", "job": self.job("running", progress=[100, 1000])},
+                    {"state": "running", "job": self.job("running", progress=[100, 1000])},   # said once
+                    {"state": "running", "job": self.job("running", progress=[1000, 1000])},
+                    {"state": "ok", "own": True}],
+            chrome=[{"state": "todo", "available": True, "job": None},
+                    {"state": "running", "available": True, "job": self.job("running", progress=[50, 200])},
+                    {"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 0, self.out)
+        self.assertEqual(sorted(fake.runs), ["chrome", "claude"])   # neither under way at the first look: begun here
+        self.assertFalse([x for x in lines if x.get("step") == "git"])   # git is the environment's install.py's
+        steps = [x for x in lines if x.get("step") in ("claude", "chrome")]
+        self.assertEqual([x for x in steps if x["step"] == "claude"],
+                         [{"step": "claude"}, {"step": "claude", "done": 100, "total": 1000},
+                          {"step": "claude", "done": 1000, "total": 1000}, {"step": "claude", "ok": True}])
+        self.assertEqual([x for x in steps if x["step"] == "chrome"],
+                         [{"step": "chrome"}, {"step": "chrome", "done": 50, "total": 200}, {"step": "chrome", "ok": True}])
+        start = lines.index({"step": "start", "ok": True})
+        self.assertLess(start, lines.index({"step": "claude"}))   # after the hub's first start: it downloads them
+        self.assertFalse([x for x in lines if "fail" in x])
+        self.assertEqual(fake.repo, os.path.realpath(os.path.join(self.state, "code")))   # the hub's own code says
+
+    def test_no_network_the_hub_stays_installed_and_the_words_say_so(self):
+        fake = FakeSetup(claude=[{"state": "todo", "pending": True, "job": None},
+                                 {"state": "failed", "pending": True, "job": self.job("failed", why="network")}],
+                         chrome=[{"state": "todo", "available": True, "job": None},
+                                 {"state": "failed", "available": True, "job": self.job("failed", why="broken")}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        self.assertIn({"step": "start", "ok": True}, lines)                  # the hub is up
+        self.assertTrue(os.path.isfile(os.path.join(self.home, ".config", "systemd", "user", "agents-hub.service")))
+        fail = [x for x in lines if "fail" in x]
+        self.assertEqual(len(fail), 1)
+        self.assertIs(fail[0]["offline"], True)
+        self.assertEqual(fail[0]["fail"], i18n.tr("en", "cli.oneline.fetch_offline", what="Claude Code, Chrome"))
+        self.assertIn("Claude Code, Chrome", fail[0]["fail"])
+
+    def test_a_failure_of_another_kind_names_its_reason(self):
+        # auto.py began it before this run looked (its job older than the run): its end is still this run's
+        fake = FakeSetup(claude=[{"state": "running", "job": self.job("running", progress=[1, 9], ago=30)},
+                                 {"state": "failed", "job": self.job("failed", why="disk", text="no room in /home/x",
+                                                                     ago=30)}],
+                         chrome=[{"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        self.assertEqual(fake.runs, [])                                       # under way already: not begun again
+        fail = [x for x in lines if "fail" in x][0]
+        self.assertIs(fail["offline"], False)
+        self.assertIn("no room in /home/x", fail["fail"])
+        self.assertIn("Claude Code", fail["fail"])
+        self.assertNotIn("Chrome", fail["fail"])
+        self.assertIn({"step": "chrome", "ok": True}, lines)
+
+    def test_a_failure_before_this_run_is_started_again_at_once(self):
+        """«Try again» on the screen is the run again: what failed before it begins now, not after auto.py's pause —
+        and that old failure is not this run's."""
+        old = self.job("failed", why="network", ago=600)
+        fake = FakeSetup(claude=[{"state": "failed", "pending": True, "job": old},
+                                 {"state": "failed", "pending": True, "job": old},      # job.py not begun yet
+                                 {"state": "running", "job": self.job("running", progress=[5, 10])},
+                                 {"state": "ok", "own": True}],
+                         chrome=[{"state": "failed", "available": True, "job": old},
+                                 {"state": "running", "available": True, "job": self.job("running")},
+                                 {"state": "running", "available": True, "job": self.job("done")}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 0, self.out)
+        self.assertEqual(sorted(fake.runs), ["chrome", "claude"])
+        self.assertIn({"step": "chrome", "ok": True}, lines)       # its job's end of this run, before the item says so
+
+    def test_what_the_hub_does_not_download_here_is_not_waited_for(self):
+        """Chrome the system does not let start (a Linux sandbox), a pin with no build here, a hub on Codex — the
+        page's band says those; Claude Code a hub on Codex needs none."""
+        for chrome in ({"state": "todo", "available": True, "sandbox": ""}, {"state": "todo", "available": False}):
+            with self.subTest(chrome=chrome):
+                fake = FakeSetup(claude=[{"state": "ok", "own": True}], chrome=[chrome], cfg={"host": "codex"})
+                code, lines = self.run_with(fake)
+                self.assertEqual((code, fake.runs), (0, []))
+                self.assertIn({"step": "claude", "ok": True}, lines)
+                self.assertIn({"step": "chrome", "ok": True}, lines)
+
+    def test_a_job_that_never_begins_is_a_failure_not_a_wait_for_ever(self):
+        fake = FakeSetup(claude=[{"state": "todo", "pending": True, "job": None}], chrome=[{"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        self.assertEqual(fake.runs, ["claude"])
+        self.assertEqual(fake.env["HUB_STATE_DIR"], self.state)   # the probes asked this hub's folder
+
+    def test_a_step_the_hub_s_code_refuses_is_said_at_once(self):
+        fake = FakeSetup(claude=[{"state": "ok", "own": True}], chrome=[{"state": "todo", "available": True, "job": None}])
+        fake.refuse = ("chrome",)
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        fail = [x for x in lines if "fail" in x][0]["fail"]
+        # its refusal, not "the download did not begin", and no promise that the hub tries again (it will not)
+        self.assertEqual(fail, i18n.tr("en", "cli.oneline.fetch_refused", what="Chrome", why="chrome: step"))
+
+    def test_a_download_is_followed_as_long_as_its_job_lives(self):
+        """No time limit of its own: a slow download is followed to its end (a long run of looks under way), and a job
+        whose process went (Setup.job: "gone") is a failure, never "done"."""
+        running = {"state": "running", "job": self.job("running", progress=[1, 9])}
+        fake = FakeSetup(claude=[running] * 500 + [{"state": "ok", "own": True}], chrome=[{"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 0, self.out)
+        self.assertIn({"step": "claude", "ok": True}, lines)
+        fake = FakeSetup(claude=[running, {"state": "failed", "job": {**self.job("failed", why="gone")}}],
+                         chrome=[{"state": "ok"}])
+        code, lines = self.run_with(fake)
+        self.assertEqual(code, 6, self.out)
+        self.assertNotIn({"step": "claude", "ok": True}, lines)
+        self.assertIn(i18n.tr("en", "web.setup.gone"), [x for x in lines if "fail" in x][0]["fail"])   # in words
+
+    def test_the_line_and_a_hub_from_git_follow_nothing(self):
+        fake = FakeSetup(claude=[{"state": "todo", "job": None}], chrome=[{"state": "todo", "available": True}])
+        for app, is_app in ((False, True), (True, False)):
+            with self.subTest(app=app, is_app=is_app):
+                fake.app, fake.runs = is_app, []
+                code, lines = self.run_with(fake, app=app)
+                self.assertEqual((code, fake.runs), (0, []))
+                self.assertFalse([x for x in lines if x.get("step") in ("claude", "chrome")])
+
+
 class Early(Base):
     """The installer of the environment's seed only downloads and checks the channel's newer layer and hands over to its
     setup.py before it reads the state folder: what the line refuses, asks and does is the latest release's."""
@@ -1344,9 +1633,49 @@ class Instance(Base):
         self.assertEqual(self.install("--instance", "maps"), 0, self.out)
         self.assertEqual(self.run_.ran("instance", "new")[0][-3:], ["new", "maps", "--yes"])
 
-    def test_no_main_hub_first_the_line_without_it(self):
-        self.assertEqual(self.install("--instance", "maps"), 1, self.out)
-        self.assertIn("install it first", self.out)
+    def test_no_main_hub_the_line_puts_the_named_hub_on_its_own(self):
+        # a machine with no hub (the check build of the desktop app installs its own hub by name): what `hub instance
+        # new` takes from the main hub the line has itself — its anchor, its own folders, ports, service and command
+        from core import instance
+        self.assertEqual(self.install("--instance", "maps"), 0, self.out)
+        self.assertFalse(self.run_.ran("instance", "new"))
+        where = instance.folders("maps")
+        anchor = instance.load(where["state"])
+        self.assertEqual((anchor["name"], anchor["config_dir"], anchor["code"]["kind"]), ("maps", where["config"], "layer"))
+        self.assertEqual([e["name"] for e in instance.entries()], ["maps"])
+        web, files = anchor["ports"]["web"], anchor["ports"]["files"]
+        self.assertNotIn(web, (8787, 8788))
+        with open(os.path.join(self.home, ".config", "systemd", "user", "agents-hub-maps.service")) as f:
+            unit = f.read()
+        for line in (f"Environment=HUB_STATE_DIR={where['state']}", f"Environment=HUB_WEB_PORT={web}",
+                     f"Environment=HUB_FILES_PORT={files}", f"Environment=HUB_CONFIG_DIR={where['config']}"):
+            self.assertIn(line + "\n", unit)
+        self.assertNotIn("agents-hub.service", os.listdir(os.path.join(self.home, ".config", "systemd", "user")))
+        self.assertTrue(os.path.isfile(os.path.join(self.home, ".local", "bin", "hub-maps")))
+        self.assertFalse(os.path.exists(os.path.join(self.config, "state-dir")))   # no main hub was put
+        self.assertFalse(os.path.exists(os.path.join(self.state, "app")))
+        with open(os.path.join(where["config"], "hub.json")) as f:
+            self.assertEqual(json.load(f)["tailnet"]["expose"], {"web": web, "files": files})
+        self.assertEqual(os.path.realpath(os.path.join(where["state"], "app")), os.path.realpath(self.env))
+        self.run_.calls.clear()
+        self.assertEqual(self.install("--instance", "maps"), 0, self.out)   # the line again: the same hub, its ports kept
+        self.assertEqual(instance.load(where["state"])["ports"], anchor["ports"])
+        self.assertFalse(self.run_.ran("instance", "new"))
+
+    def test_no_main_hub_a_refused_install_leaves_no_hub_listed(self):
+        # its port taken: refused before anything of the hub is in place — the anchor, the registry entry and the folders
+        # this run made go, so the machine (and the desktop app) does not list a hub with nothing installed
+        from core import instance
+        where = instance.folders("maps")
+        self.ports_held = [(8789, "nginx (pid 7)")]
+        self.assertEqual(self.install("--instance", "maps"), self.setup.FAILED, self.out)
+        self.assertIn("nginx (pid 7)", self.out)
+        self.assertEqual(instance.entries(), [])
+        self.assertFalse(os.path.lexists(where["state"]))
+        self.assertFalse(os.path.lexists(where["config"]))
+        self.ports_held = ()
+        self.assertEqual(self.install("--instance", "maps"), 0, self.out)   # tried again once the port is free
+        self.assertEqual([e["name"] for e in instance.entries()], ["maps"])
 
 
 class OpenBuild(Base):
@@ -1405,6 +1734,7 @@ class Mac(Base):
     def mac_stub(self, src=None, flavor="team"):
         """deploy/mac/app.py of this tree, signatures taken as checked; the seed carries the bundle src (this tree's)."""
         real = load("hub_test_mac_app", os.path.join(ROOT, "deploy", "mac", "app.py"))
+        real.team_of = lambda bundle: "ABCDE12345"   # the launcher and the app of one Team ID (their pairing, app.py paired)
         stub = mock.Mock(wraps=real)
         stub.NAME, stub.NAMES, stub.LSREGISTER, stub.agent_plist = real.NAME, real.NAMES, real.LSREGISTER, real.agent_plist
         stub.verified = lambda bundle: True
@@ -1417,14 +1747,128 @@ class Mac(Base):
         appcode.make(os.path.join(self.env, "code-seed"), "9.9.1", flavor, "c0ffee991", mtime=1700000000)
         return stub, os.path.basename(src)
 
-    def install_mac(self, stub):
+    def install_mac(self, stub, environ=None):
         def ditto(cmd, **kw):
-            if cmd[0] == "ditto":
+            if cmd[0] == "ditto" and not os.path.exists(cmd[2]):
                 shutil.copytree(cmd[1], cmd[2], symlinks=True)
             return Recorder.__call__(self.run_, cmd, **kw)
         self.run_.__class__ = type("MacRecorder", (Recorder,), {"__call__": lambda s, cmd, **kw: ditto(cmd, **kw)})
         with mock.patch.object(self.setup.Install, "mac", lambda job: stub):
-            self.assertEqual(self.install(), 0, self.out)
+            self.assertEqual(self.install(environ=environ), 0, self.out)
+
+    def agent(self):
+        import plistlib
+        with open(os.path.join(self.home, "Library", "LaunchAgents", "com.hub-core.plist"), "rb") as f:
+            return plistlib.load(f)
+
+    def desktop_app(self):
+        import plistlib
+        bundle = os.path.join(self.tmp, "Applications", "Hub.app")
+        os.makedirs(os.path.join(bundle, "Contents"))
+        with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": "com.icons8.hub.desktop"}, f)
+        return bundle
+
+    def test_the_agents_browser_port_taken_is_said_and_the_install_goes_on(self):
+        # an earlier hub's Chrome for the agents may still hold it: only the browser waits, not the hub
+        stub, _ = self.mac_stub()
+        self.ports_held = [(self.setup.Install.MAC_MAIN_CDP, "Google Chrome for Testing (pid 7)")]
+        self.install_mac(stub)
+        self.assertIn("Port 9224 of the agents' browser is taken by Google Chrome for Testing (pid 7)", self.out)
+
+    def test_the_desktop_app_names_the_service_and_a_run_again_of_the_line_keeps_it(self):
+        # the app runs the line (install.sh --from-app): the service carries the app's name in "Login Items" from its
+        # first write; the person runs the line again later, without the app: the link stays, nothing is restarted
+        stub, name = self.mac_stub()
+        launcher = stub.bundle_id(os.path.join(self.env, "code-seed", "deploy", "mac", name)) or "com.hub-core"
+        bundle = self.desktop_app()
+        course = os.path.join(self.tmp, "course.jsonl")
+        self.install_mac(stub, environ={"HUB_INSTALL_APP": bundle, "HUB_INSTALL_PROGRESS": course})
+        with open(os.path.join(self.state, "desktop.json")) as f:
+            self.assertEqual(json.load(f), {"bundle_id": "com.icons8.hub.desktop", "path": bundle})
+        self.assertEqual(os.stat(os.path.join(self.state, "desktop.json")).st_mode & 0o777, 0o600)
+        self.assertEqual(self.agent()["AssociatedBundleIdentifiers"], ["com.icons8.hub.desktop", launcher])
+        with open(course) as f:
+            lines = [json.loads(line) for line in f]
+        steps = [(x["step"], bool(x.get("ok"))) for x in lines if "step" in x]
+        # then the hub's first downloads (Fetch): both already in place here
+        self.assertEqual(steps, [("code", False), ("code", True), ("service", False), ("service", True),
+                                 ("start", False), ("start", True), ("claude", False), ("chrome", False),
+                                 ("claude", True), ("chrome", True)])
+        first = self.agent()
+        self.run_.calls.clear()
+        self.running = True   # the hub the first run started answers
+        self.install_mac(stub)
+        self.assertEqual(self.agent(), first)
+        self.assertEqual(self.run_.ran("launchctl", "bootout"), [])
+
+    def test_an_app_that_comes_later_changes_the_file_only(self):
+        stub, name = self.mac_stub()
+        self.install_mac(stub)
+        self.assertEqual(len(self.agent()["AssociatedBundleIdentifiers"]), 1)
+        stub.write_desktop(self.state, self.desktop_app())   # what the app writes before its --associate
+        self.run_.calls.clear()
+        self.running = True
+        self.install_mac(stub)   # a run again of the line (or a repair) before the app's own --associate came
+        self.assertEqual(self.agent()["AssociatedBundleIdentifiers"][0], "com.icons8.hub.desktop")
+        self.assertEqual(self.run_.ran("launchctl", "bootout"), [])   # an icon is no reason to restart the hub
+        self.assertEqual(self.run_.ran("launchctl", "bootstrap"), [])
+
+    def test_the_check_build_of_the_app_puts_its_named_hub_on_a_mac_with_no_hub(self):
+        # the app's check build runs the line with --instance <name> on a Mac with no hub of this install (the person's
+        # own hub elsewhere stays untouched): its own agent, ports and settings folder, the app's desktop.json
+        import plistlib
+        from core import instance
+        stub, _ = self.mac_stub()
+        bundle = self.desktop_app()
+        base = self.argv
+        self.argv = lambda *more, channel="stable": base("--instance", "hubapp", *more, channel=channel)
+        with mock.patch.object(self.setup.shutil, "which", lambda name, *a, **kw: None if name == "clang" else
+                               shutil.which(name, *a, **kw)):
+            self.install_mac(stub, environ={"HUB_INSTALL_APP": bundle})
+        where = instance.folders("hubapp")
+        anchor = instance.load(where["state"])
+        agents = os.path.join(self.home, "Library", "LaunchAgents")
+        self.assertEqual(os.listdir(agents), ["com.hub-hubapp.plist"])
+        with open(os.path.join(agents, "com.hub-hubapp.plist"), "rb") as f:
+            agent = plistlib.load(f)
+        self.assertEqual(agent["Label"], "com.hub-hubapp")
+        self.assertEqual({k: agent["EnvironmentVariables"].get(k) for k in ("HUB_STATE_DIR", "HUB_WEB_PORT", "HUB_CONFIG_DIR")},
+                         {"HUB_STATE_DIR": where["state"], "HUB_WEB_PORT": str(anchor["ports"]["web"]),
+                          "HUB_CONFIG_DIR": where["config"]})
+        with open(os.path.join(where["state"], "desktop.json")) as f:   # its "Login Items" name, once the pair is signed
+            self.assertEqual(json.load(f)["path"], bundle)
+        with open(os.path.join(where["config"], "hub.json")) as f:
+            self.assertEqual(json.load(f)["browsers"]["mac"]["port"], anchor["ports"]["browsers"]["mac"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "app")))
+
+    def test_a_refusal_in_the_apps_window_names_no_flag_or_variable_of_the_line(self):
+        # the app shows the words in its window with its own "Try again": a person there has no line to change
+        stub, _ = self.mac_stub()
+        course = os.path.join(self.tmp, "course.jsonl")
+        self.ports_held = [(8787, "nginx (pid 7)")]
+        with mock.patch.object(self.setup.Install, "mac", lambda job: stub):
+            self.assertEqual(self.install(environ={"HUB_INSTALL_APP": self.desktop_app(), "HUB_INSTALL_PROGRESS": course}),
+                             self.setup.FAILED)
+        with open(course) as f:
+            fail = [json.loads(line)["fail"] for line in f if '"fail"' in line]
+        self.assertEqual(fail, [self.setup.t("cli.oneline.port_taken_app", port=8787, holder="nginx (pid 7)")])
+        self.assertNotRegex(fail[0], r"HUB_|--|\bline\b")
+        self.assertEqual(self.install(), self.setup.FAILED)   # the line in a terminal: its own ports, said as before
+        self.assertIn("HUB_WEB_PORT", self.out)
+        line_ru = "".join(map(chr, (1089, 1090, 1088, 1086, 1082)))   # the stem of "the line" in Russian
+        for key in ("busy", "foreign", "foreign_stopped", "port_taken_unknown"):
+            for lang in ("en", "ru"):
+                self.assertNotRegex(i18n.tr(lang, f"cli.oneline.{key}_app", port=1, state="/x", holder="h"),
+                                    r"HUB_|--|\bline\b|" + line_ru)
+
+    def test_the_app_shows_the_page_itself_no_browser(self):
+        stub, name = self.mac_stub()
+        base = self.argv
+        self.argv = lambda *more, channel="stable": [w for w in base(*more, channel=channel) if w != "--no-open"]
+        self.install_mac(stub, environ={"HUB_INSTALL_APP": self.desktop_app()})
+        opens = [c for c in self.run_.calls if "open" in c and any(os.path.basename(w) == "hub" for w in c)]
+        self.assertTrue(opens and all("--print" in c for c in opens), self.run_.calls)
 
     def test_the_open_flavors_ad_hoc_bundle_takes_the_place_of_the_one_before(self):
         # the open flavor's layer carries "Hub by Icons8.app" (ad hoc, core/appcode.OPEN_SWAP): the agent runs through
