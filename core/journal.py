@@ -13,7 +13,7 @@ import tempfile
 import time
 
 import platforms
-from core import coretext, forms, i18n, modrun, redact
+from core import archivefile, coretext, forms, i18n, modrun, redact
 
 REJECTED = coretext.T("core.journal.rejected", "rejected")   # a refusal without a reason (core.rejected without one)
 
@@ -58,9 +58,9 @@ def is_cut(data):
 
 
 def read(path):
-    """All complete events in order."""
+    """All complete events in order (an archive is read whichever way it lies: core/archivefile.py)."""
     try:
-        with open(path, "rb") as f:
+        with archivefile.open_archive(path) as f:
             lines = f.read().split(b"\n")
     except FileNotFoundError:
         return []
@@ -256,14 +256,17 @@ def archives(state_dir):
 
 
 def _archive_paths(folder):
-    """The archive names in folder, as paths, in order of the last event (FileNotFoundError without the folder)."""
-    return [os.path.join(folder, n) for n in sorted(filter(_seqs, os.listdir(folder)), key=archive_last)]
+    """The archive names in folder, as paths, in order of the last event (FileNotFoundError without the folder). An
+    archive kept compressed (<name>.gz, core/archivefile.py) is listed under its name, once with the plain one."""
+    names = {n[:-len(archivefile.GZ)] if n.endswith(archivefile.GZ) else n for n in os.listdir(folder)}
+    return [os.path.join(folder, n) for n in sorted(filter(_seqs, sorted(names)), key=archive_last)]
 
 
 def _file(path):
-    """What names the file itself: (device, inode) — one stat; the path when that says nothing (gone, no inode)."""
+    """What names the file itself: (device, inode) — one stat; the path when that says nothing (gone, no inode). An
+    archive name is the file on disk under it, plain or .gz."""
     try:
-        st = os.stat(path)
+        st = os.stat(archivefile.disk(path))
     except OSError:
         return path
     return (st.st_dev, st.st_ino) if st.st_ino else path
@@ -355,7 +358,7 @@ def events_at(state_dir, seqs, accepted=False):
         if not ns:
             continue
         try:
-            with open(path, "rb") as f:
+            with archivefile.open_archive(path) as f:
                 line = f.readline()
                 while line and ns:
                     n, after = _line_seq(line), None
@@ -387,7 +390,7 @@ def closing_of(state_dir, seq, request_id):
     found = None   # the candidate waits for the next line, which may be in the next file: is it the rejection?
     for path in [*(p for p in archives(state_dir) if archive_last(p) >= seq), os.path.join(state_dir, "journal.jsonl")]:
         try:
-            with open(path, "rb") as f:
+            with archivefile.open_archive(path) as f:
                 for line in f:
                     if found is not None:
                         if not _rejected(line, found["seq"]):
@@ -580,7 +583,7 @@ def needs_backfill(state_dir):
         return False
     d = first.get("data") or {}
     return (first.get("type") == "core.snapshot" and d.get("why") == "rotate-start" and "per_session" not in d
-            and os.path.exists(os.path.join(state_dir, ARCHIVE, d.get("archive") or "-")))
+            and archivefile.exists(os.path.join(state_dir, ARCHIVE, d.get("archive") or "-")))
 
 
 def rotate(state_dir, state, keep=None, per_session=None, scrub=False, compact_previous=False):
@@ -702,7 +705,7 @@ def _previous(path, head):
     """The archive a rotation snapshot line (its start, head) names, next to archive path, if it is in place."""
     got = _ROTATED.search(head) if _SNAPSHOT in head[:200] else None
     previous = got and os.path.join(os.path.dirname(path), os.path.basename(got[1].decode()))
-    return previous if previous and os.path.exists(previous) else None
+    return previous if previous and archivefile.exists(previous) else None
 
 
 def before(path):
@@ -710,7 +713,7 @@ def before(path):
     nothing to carry) and that archive is in place; else None. A reader that folds one archive at a time (the feed
     history, the "Flow") reads it first: a turn or a tool call started there ends in path."""
     try:
-        with open(path, "rb") as f:
+        with archivefile.open_archive(path) as f:
             return _previous(path, f.readline(300))
     except OSError:
         return None
@@ -883,7 +886,7 @@ def decided_events(state_dir, kept, archived=True):
     found = {}
     for path in files:
         try:
-            with open(path, "rb") as f:
+            with archivefile.open_archive(path) as f:
                 for line in f:
                     if b'"owner.decided' not in line:
                         continue
