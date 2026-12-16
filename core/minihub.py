@@ -85,7 +85,8 @@ NOTE = ("You are a mini-hub: you do not carry out tasks yourself — you break t
 BUS_NOTE = ("You are an executor of the mini-hub {boss}: the owner talks only to it. You ask the owner no questions (the "
             "form is closed by the core) — ask {boss}: `hub send {boss} \"…\"`; an owner's decision you need — into your "
             "result, {boss} will ask them itself. A missing tool — `hub tools request <id> \"<why>\"`: what {boss} has "
-            "comes at once, otherwise the request goes to {boss}, never to the owner.")
+            "comes at once, otherwise the request goes to {boss}, never to the owner. A key or a password you lack — "
+            "ask {boss} in words too: it puts the owner's card up (`hub secret ask` is closed to you).")
 ASK_REFUSED = ("You are an executor of the mini-hub {boss}: you ask the owner no questions — ask {boss}: hub send {boss} "
                "\"…\"; an owner's decision you need — into your result, {boss} will ask them itself.")
 BUS_ASKS = ("the owner's decisions — not to the owner directly: ask {boss} (`hub send {boss} \"…\"`) or put them into your "

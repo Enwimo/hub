@@ -1003,6 +1003,35 @@ final class HubE2E: XCTestCase {
         XCTAssertEqual(loads, 0, "\(what): back from Usage loads no document anew")
     }
 
+    /// A secret card (core/secretcard.py) in the hub's window: the stand's session "keyprobe" asks for a key, the value is
+    /// typed on the phone's keyboard into the card's field and saved by the card's own button; no system "save this
+    /// password?" after it. The orchestrator seeds the card and checks the vault, the journal and the logs.
+    func test50SecretCard() {
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the hub's page")
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "keyprobe")).firstMatch
+        if !row.waitForExistence(timeout: 5) { app.buttons["All sessions"].firstMatch.tap() }
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the session that asked, in the list")
+        row.tap()
+        let field = app.secureTextFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 60), "the card's value field")
+        field.tap()
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)   // (none with a hardware keyboard: typed all the same)
+        field.typeText(env["HUB_E2E_SECRET"] ?? "")
+        // the keyboard over the card's button: a tap beside the field puts it away first (a tap on the keyboard is a key)
+        let save = app.buttons["Save to Secrets"].firstMatch
+        app.staticTexts["Value"].firstMatch.tap()
+        let t0 = Date()
+        while app.keyboards.firstMatch.exists && Date().timeIntervalSince(t0) < 10 { Thread.sleep(forTimeInterval: 0.25) }
+        save.tap()
+        XCTAssertTrue(text("Saved to Secrets", 30), "the card says it is saved")
+        shot("secret-card-saved")
+        let offered = ["Save Password", "Not Now", "Never for This Website"].filter { app.buttons[$0].waitForExistence(timeout: 3) }
+        XCTAssertEqual(offered, [], "no system offer to keep the value")
+        back()
+    }
+
     func test49BackFromUsage() throws {
         continueAfterFailure = true
         launch()

@@ -767,9 +767,9 @@ from core.daemon import Hub
 from tests.test_snapshot import NullHost
 h = Hub(sys.argv[2], NullHost(), registry_dir=sys.argv[2])
 o = {"channel": "web", "owner": True}
-h.record("session.requested", "maps", {"session_id": "s-m", "cwd": sys.argv[3], **o}); h.record("session.started", "maps", {})
-h.record("session.said", "maps", {"text": "The plan: " + sys.argv[3] + "/plan.md"})
-h.record("session.said", "maps", {"text": "Load times: " + sys.argv[3] + "/load.csv"})`, HUB_CORE, path.join(tmp, "state"), docs], { cwd: HUB_CORE });
+h.record("session.requested", "tiles", {"session_id": "s-t", "cwd": sys.argv[3], **o}); h.record("session.started", "tiles", {})
+h.record("session.said", "tiles", {"text": "The plan: " + sys.argv[3] + "/plan.md"})
+h.record("session.said", "tiles", {"text": "Load times: " + sys.argv[3] + "/load.csv"})`, HUB_CORE, path.join(tmp, "state"), docs], { cwd: HUB_CORE });
   await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
   const port = await until("the window", async () => {
     const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
@@ -796,7 +796,7 @@ h.record("session.said", "maps", {"text": "Load times: " + sys.argv[3] + "/load.
   }
   await until("the layer gone", () => !screen().includes('content-desc="Back to the hub"'), 10000);
   assert.equal(await cdp(page, "window.__stay"), 1, "the section as it was, not loaded again");
-  await cdp(page, "(location.hash = '#/s/maps', 1)");
+  await cdp(page, "(location.hash = '#/s/tiles', 1)");
   await until("the chat's menu", () => cdp(page, "!!document.querySelector('.head .menu-btn')"));
   await cdp(page, "(document.querySelector('.head .menu-btn').click(), 1)");
   await cdp(page, "([...document.querySelectorAll('.head .menu [role^=menuitem]')].find((b) => b.textContent.trim() === 'Files').click(), 1)");
@@ -813,6 +813,47 @@ h.record("session.said", "maps", {"text": "Load times: " + sys.argv[3] + "/load.
   // it (the list of the shell is always in the tree, so "closed" is the window's page gone, not the list's title)
   await cdp("localhost", "Capacitor.Plugins.HubView.close().then(() => 1)");
   await until("the window closed", async () => !(await windowPage()));
+});
+
+// a secret card (core/secretcard.py) in the hub's window: the value typed on the phone's keyboard into the card's field
+// goes into the stand's vault, and the journal, the page's log and the screen after the save hold no trace of it (no
+// "save the password?" of the system's autofill)
+test("a secret card in the hub's window: the typed value goes into the vault and nowhere else", { skip, timeout: 180000 }, async () => {
+  const value = "zq" + "7".repeat(14) + "probe";
+  const py = (code) => execFileSync("python3", ["-c", code], { cwd: HUB_CORE, encoding: "utf8",
+    env: { ...process.env, HUB_STATE_DIR: path.join(tmp, "state"), HUB_CONFIG_DIR: path.join(tmp, "cfg"),
+      PYTHONPATH: [HUB_CORE, PYLIB].join(path.delimiter) } });
+  py(`from core import journal; j = journal.Journal(${JSON.stringify(path.join(tmp, "state", "journal.jsonl"))})
+j.append("session.requested", "maps", {"session_id": "s-maps", "cwd": "/w", "channel": "cli", "owner": True})
+j.append("session.started", "maps", {"session_id": "s-maps"})
+j.append("secret.asked", "maps", {"item": "maps-key", "why": "call the maps API", "sites": [], "commands": True,
+  "channel": "session", "owner": False, "sender": "maps"})`);
+  await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
+  const port = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 30000);
+  const at = `127.0.0.1:${port}`;
+  await cdp(at, "location.hash = '#/s/maps', 1");
+  await until("the card's field", () => cdp(at, "!!document.querySelector('.secret-field .sc-value')"), 30000);
+  // a tap on the field, as a person's (a page's focus() gives the WebView no input focus of the system's), then the
+  // system's keyboard types
+  const node = await until("the field on the screen", () => screen().split("<node").find((n) => /password="true"/.test(n)));
+  const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
+  adb("shell", "input", "tap", String((b[0] + b[2]) >> 1), String((b[1] + b[3]) >> 1));
+  await sleep(1000);
+  adb("shell", "input", "text", value);
+  assert.equal(await until("typed", () => cdp(at, "document.querySelector('.secret-field .sc-value').value")), value);
+  await cdp(at, "(document.querySelector('.secret-field .sc-save').click(), 1)", 15000, true);
+  await until("saved, the line seen", () => cdp(at, "(() => { const d = document.querySelector('.ask-card .sc-done'); return !!d && d.offsetParent !== null; })()"), 20000);
+  await sleep(1500);
+  await shots("secret-card-saved");
+  assert.doesNotMatch(screen(), /[Ss]ave password|[Ss]ave to |Autofill/, "no system offer to keep it");
+  assert.equal(py("from modules.secrets import vault; import os; print(vault.value(os.environ['HUB_STATE_DIR'], 'maps-key', 'password'))").trim(), value);
+  for (const f of ["state/journal.jsonl", "page.log", "fakehub.log"]) {
+    assert.ok(!fs.readFileSync(path.join(tmp, f), "utf8").includes(value), `${f} holds no value`);
+  }
+  adb("shell", "input", "keyevent", "KEYCODE_BACK");   // the keyboard may take the first back
+  await sleep(1000);
+  if (await windowPage()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
+  await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
 });
 
 // the page measured in the window (spec §16-6, the same perf.js as on iOS): frames, long tasks, settle times; the

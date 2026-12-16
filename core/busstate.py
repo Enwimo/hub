@@ -64,6 +64,8 @@ JOIN_STEPS = ("parsed", "joined", "contact", "intro_sent", "linked")
 JOIN_OPEN = ("active", "expired", "cancelling")   # a join that still takes A's answer
 OUTCOMES = ("passed", "answered", "declined", "asked_owner")
 CARD_TAG = "bus-"          # the request_id of the core's cards on the liaison: bus-o<seq>, bus-b<seq>, bus-i<fp>
+# the core's cards that are not the bus's, by their hubbus.kind: their module's answered(st, ev, ask, pick, actions)
+CORE_CARDS = {"repo": "core.repocard", "secret": "core.secretcard"}
 # the core's own marks the liaison reads in its prompt: the label of a message (reducer.MARKER: [hub:mN], [hub:mN from
 # X, …]) and the fence lines around another hub's words (liaison.fence: <<<bus-… / bus-…>>>) — this hub's frame, not
 # words; they do not go out in the liaison's own text (own_words). A session's words by reference go as written
@@ -2953,9 +2955,8 @@ def card_answered(st, ev, data, sess, actions, behavior=None):
     # files he attached on the page come under the label as a list of paths (owner.answer_words): still that press
     pick = next((k for k, v in labels.items() if isinstance(said, str) and v == owner.answer_words(said)), None)
     what = ask["hubbus"].get("kind")
-    if what == "repo":   # not the bus's: the core's card "make this folder a repository" (core/repocard.py)
-        from core import repocard
-        repocard.answered(st, ev, ask, pick, actions)
+    if what in CORE_CARDS:   # not the bus's: the core's own cards (CORE_CARDS)
+        __import__(CORE_CARDS[what], fromlist=["answered"]).answered(st, ev, ask, pick, actions)
         return True
     bus = _bus(st)
     tag = ask["request_id"][len(CARD_TAG):]

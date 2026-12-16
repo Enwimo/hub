@@ -10,7 +10,7 @@ import time
 import unicodedata
 import uuid
 from core import appwatch, budget, coretext, corewrite, deputies, deputyroute, executors, flow, forms, hubrun, i18n, journal, minihub, modprompt, reducer, schedule, tools
-from core import langdata, limitresume, machines, mcpwatch, owner, parking, questions, refusals, specmode, system
+from core import langdata, limitresume, machines, mcpwatch, owner, parking, questions, refusals, secretfold, specmode, system
 # getattr: a process of v1.4.0 ("Files" during the update's self-check) imports this file with its own core.machines
 # in memory, without these names (tests/test_old_page_server)
 ENDED = getattr(machines, "ENDED", ("done", "archived"))
@@ -1445,14 +1445,8 @@ def _items(st, ev):
         text = i18n.t("core.views.secret.filled", item=item, origin=str(data.get("origin") or "")) \
             if kind == "secret.filled" else i18n.t("core.views.secret.used", item=item, program=str(data.get("program") or ""))
         return [(name, {**base, "kind": "sys", "text": text})]
-    if kind == "secret.saved" and name in st["sessions"]:
-        # `hub secret add` (spec d2441132): the session put a value into the vault or changed one — the owner sees it,
-        # and from which file; the previous value stays for "Return" on the Secrets tab
-        item, source, key = str(data.get("item") or ""), str(data.get("source") or ""), str(data.get("key") or "")
-        source = f"{source} ({key})" if key else source   # a file and its line: "path (KEY)"
-        text = i18n.t("core.views.secret.added", item=item, source=source) if "new" in (data.get("changed") or []) \
-            else i18n.t("core.views.secret.changed", item=item, source=source)
-        return [(name, {**base, "kind": "sys", "text": text})]
+    if kind == "secret.saved" and name in st["sessions"]:   # `hub secret add` or the owner's card (core/secretfold.py)
+        return [(name, {**base, "kind": "sys", "text": secretfold.saved_line(data)})]
     if kind in ("session.said", "turn.tool") and data.get("parent"):
         return []   # a step or text of a helper agent — under its Agent step ("Agent steps"), not in the session timeline
     if kind == "session.said":

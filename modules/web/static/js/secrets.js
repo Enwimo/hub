@@ -189,6 +189,10 @@ function sourceText(by) {
 // who put a value in, as a text (the window's line under its title); none once the owner set a value or returned one here
 // (a note or a switch the owner edits leaves the value the session's)
 function byText(m) {
+  // the owner's own value from a secret card (secretcard.js): which session asked for it
+  if (m.by && !m.by.who && m.by.card && !m.by.restored) {
+    return t("web.secrets.by_card", { name: m.by.card.split(":")[1] || "", when: ago(m.by.ts || m.changed) });
+  }
   if (!m.by || !m.by.who || m.by.restored) return "";
   return t(m.prev && m.prev.length ? "web.secrets.changed_by" : "web.secrets.added_by",
     { who: whoName(m.by.who), source: sourceText(m.by), when: ago(m.by.ts || m.changed) });

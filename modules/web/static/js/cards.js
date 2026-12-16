@@ -11,6 +11,7 @@ import { fieldMic } from "./dictate.js";
 import { fileFaceEl, openAskBox, reportFrame } from "./askbox.js";
 import { addFiles, chipNodes, droppedFiles, pickFiles } from "./attachments.js";
 import { boxes } from "./boxes.js";
+import { secretField } from "./secretcard.js";
 
 function reasonInput() {
   const why = el("input");
@@ -350,7 +351,10 @@ export function askCard(s, req) {
   reply.setAttribute("aria-pressed", "false");
   reply.append(icon("reply"));
   reply.addEventListener("click", () => f.__aim?.());
-  head.append(el("h3", null, asker === s.name ? t("web.cards.ask_head") : t("web.cards.ask_head_of", { name: sessionName(asker) })), reply, close);
+  // a card only its buttons answer (a core card: a repository, a secret — words there would put a value into the journal)
+  // takes no words from the session's field either: no "reply"
+  const buttonsOnly = (req.input.questions || []).length > 0 && req.input.questions.every((q) => q.options_only === true);
+  head.append(el("h3", null, asker === s.name ? t("web.cards.ask_head") : t("web.cards.ask_head_of", { name: sessionName(asker) })), ...(buttonsOnly ? [] : [reply]), close);
   f.append(head);
   const qs = req.input.questions || [];
   // a single question with a single choice — tapping an option is the answer, with no radio circle and no "Answer"
@@ -373,6 +377,7 @@ export function askCard(s, req) {
     if (qs.length > 1) legend.append(el("div", "q-of", t("web.cards.q_of", { n: i + 1, total: qs.length })));
     legend.append(rich(readable(q.question), s));
     fs.append(legend);
+    if (q.secret) fs.append(secretField(f, asker, req, q.secret));   // a secret card: its value field (secretcard.js)
     // what the session's helpers handed it in this turn (core/cardresults.py): the work it asks about, to open from here
     if (i === 0 && req.results?.length) fs.append(askResults(req.results, s));
     const shown = [];   // the options that have a preview, for the big view
@@ -594,7 +599,7 @@ export function askCard(s, req) {
     f.__box?.close();
   };
   f.__comment = (text, lost) => {
-    if (f.dataset.frozen || f.dataset.sending) return false;
+    if (f.dataset.frozen || f.dataset.sending || buttonsOnly) return false;
     const own = qs.map((q, i) => f.elements["other" + i].value.trim());
     const labels = qs.map((q, i) => checked(i).map((x) => x.value));
     const picks = qs.map((q, i) => own[i] || labels[i].join(", "));

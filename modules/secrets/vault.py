@@ -43,6 +43,7 @@ SOURCE_MAX = 300       # the file a session took a value from, as the tab shows 
 HISTORY = 3            # the previous values the owner can return
 KEY = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")   # the .env line or JSON field a value came from (`hub secret add --key`)
 WHO = re.compile(r"^(|:terminal|[A-Za-z0-9][A-Za-z0-9._-]{0,39})$")   # "" — the owner on the page
+CARD = re.compile(r"secret:[A-Za-z0-9][A-Za-z0-9._-]{0,79}:\d{1,15}")   # a secret card's number (core/secretcard.CARD)
 AAD = b"hub-secrets-v1\0"
 FIELD_AAD = b"hub-secrets-field-v1\0"
 KINDS = ("text", "secret", "totp")   # open (a login, an id), hidden (a password, a key), a one-time sign-in code
@@ -148,6 +149,8 @@ def _by(by):
         out["ts"] = by["ts"]
     if isinstance(by.get("restored"), str) and re.fullmatch(r"[0-9a-f]{8}", by["restored"]):
         out["restored"] = by["restored"]
+    if isinstance(by.get("card"), str) and CARD.fullmatch(by["card"]):   # the owner's value from a secret card
+        out["card"] = by["card"]
     return out
 
 

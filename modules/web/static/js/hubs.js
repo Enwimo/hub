@@ -23,6 +23,7 @@ import { spaceHint } from "./voice.js";
 import { jumpDown } from "./jumpdown.js";
 import { linkUrls } from "./markdown.js";
 
+const BUS_TEXT_MAX = 8192;   // bytes of the owner's chat text the bus takes from the page: AUTO_MAX in core/busstate.py, keep the two equal
 const PRESS_MAX = 5000;   // a press that never ended (released outside the window) does not hold the page back longer
 const SEEN = "hub.busSeen";   // {contact: how many words of the other owner were seen} — the "new" count is the page's
 const TOLD = "hub.busHeardTold";   // this browser's own marks were told to the core once (told0)
@@ -1162,9 +1163,10 @@ function buildView(name) {
   const label = () => (S.snap?.bus?.contacts || []).find((x) => x.name === name)?.label || name;
   const composer = buildComposer({
     // the paperclip: files for that hub (spec bus-files), up to the bus's ceiling; the hub seals each once
-    key: "hub:" + name, files: true, cls: "bus-composer",
-    label: t("web.bus.write_to", { label: label() }),
-    placeholder: t("web.dock.message_ph") + spaceHint(),
+    // foldAboveBytes: a hub of an older core, or behind a relay without files, refuses a letter with a file, yet the chat
+    // takes a text up to the owner's chat ceiling (bus.chat_requested): only a paste over it becomes a file (BUS_TEXT_MAX)
+    key: "hub:" + name, files: true, cls: "bus-composer", foldAboveBytes: BUS_TEXT_MAX,
+    label: t("web.bus.write_to", { label: label() }), placeholder: t("web.dock.message_ph") + spaceHint(),
     hint: t("web.bus.to_hub_hint", { label: label() }),
     body: (text, files) => ({ session: ":hub:" + name, text, attachments: (files || []).map((p) => p.meta).filter(Boolean) }),
     send: async (body) => {
