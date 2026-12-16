@@ -1309,6 +1309,26 @@ element with `opener: false` in `hub.addSlot("session.aside", {…})` gets no "o
 header: the plugin puts its own into `session.header` and calls `ctx.open()`/`ctx.close()`; the panel's divider stays.
 An older core ignores `opener` and keeps its button, so a plugin there leaves it alone.
 
+**An item of a chat's "More" menu (API 1.48)**, when `hub.capabilities.sessionActions === 1`:
+`hub.addSessionAction({ id, label, title?, checked?(session), run(session) })` puts the plugin's item at the top of the
+"More" menu of every chat's header, above the core's own items. `label` is a string or `label(session)` (an empty one —
+no item in that chat), `checked(session)` makes it an item with a check (a panel that is open), and `run(session)` is
+called on a click. The preinstalled "Files" opens its panel this way. In the same version `ctx.open()` of a
+`session.aside` element brings that element to the front of the panel: the other elements of the panel step behind it
+(they keep their roots and are drawn again when it empties or another one opens itself), so two plugins with panels do
+not stack in one column. An older core has no `addSessionAction`: check the capability first.
+
+**Every agent's files (API 1.48).** `GET /api/library[?session=&group=&type=&q=&sort=&snap=&page=]` answers the
+section "Files" and a chat's panel: `{snap, page, items, more, counts, groups, changed, expired, progress}`. An item is a
+file the feeds show — `{key, name, path, copy, kind, how, caption, folder, ts, session, seq, by, agent, gone, size, api?,
+files?}`, where `how` is `sent`, `attached`, `member`, `linked` or `written`, `api` is the path `/api/file` serves and
+`files: true` means "Files" opens it for this client; a file this client may open neither way is not listed. `group` is
+`all`, `recent`, `sent`, `removed`, `agent:<name>` or `executors:<name>`; `type` is a tab of `counts` (`image`, `doc`,
+`code`, `table`, `media`, `other`); `sort` is `new`, `old` or `name`. Pages of 60 come from one sorted snapshot: pass the
+`snap` of the first page with `page`; `expired: true` says it is gone (ask again without `snap`), `changed` how many files
+came since it was made. `{building: true}` while the page has not read the journal yet; 404 `{off: true}` with
+`files.library: false` in hub.json.
+
 A file in the panel is a "Files" window in an iframe: `<Files address>/open?path=<path>&embed=1` (the Files port is
 `files_port` in the snapshot): only the file, without the folder list; navigating to a folder (the path above the file, the
 cross, Esc) leaves this view for the full Files window. HTML reports are not shown in the embedded window: their `/render`
