@@ -1,0 +1,33 @@
+import XCTest
+@testable import HubKit
+
+/// The hello's limit beside a page from the phone — the same cases as the Android side's HelloLimitTest.
+final class HelloLimitTests: XCTestCase {
+    func testAHubThatNeverAnswersIsSaidOutOfReach() {
+        XCTAssertEqual(HelloLimit().due(covering: true, failed: false, seen: false), "unreachable")
+    }
+
+    func testAnEarlyFailureIsSaidWithItsReason() {
+        let l = HelloLimit()
+        l.failedEarly("offline")
+        XCTAssertEqual(l.due(covering: true, failed: false, seen: false), "offline")
+    }
+
+    func testAFailureSaidAlreadyOrAPageShownStays() {
+        XCTAssertNil(HelloLimit().due(covering: true, failed: true, seen: false))
+        XCTAssertNil(HelloLimit().due(covering: false, failed: false, seen: true))
+    }
+
+    /// A blip failed the hello, the hello asked again was answered: a big hub's state takes its own longer limit.
+    func testAHubThatAnsweredAHelloAskedAgainIsNotCut() {
+        let l = HelloLimit()
+        l.failedEarly("channel")
+        l.heard()
+        XCTAssertNil(l.due(covering: true, failed: false, seen: false))
+    }
+
+    /// The page was on the screen, then covered again (its process brought back): its own wait, not the hello's.
+    func testAPageSeenOnceAndCoveredAgainIsNotCut() {
+        XCTAssertNil(HelloLimit().due(covering: true, failed: false, seen: true))
+    }
+}
