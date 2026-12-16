@@ -621,8 +621,8 @@ def apply(st, ev, data, ctx=None):
     # grant and "yes": checks without a process work in any state; "no live session" only where a live one is needed
     # (17.10: grant to a sleeping session with an already granted tool refused before closing the hanging request)
     live = sess["state"] in LIVE
-    # its risk with what comes with it (`with`): a server without risk that brings a plugin running code is risky
-    info = toolsuggest.with_risk(st, st["catalog"].get(tool))
+    # its risk with what comes with it (`with`), from a core that says so (tools_self): an earlier journal folds as before
+    info = toolsuggest.info_of(st, tool)
     many = kind in ("tools.requested", "tools.granted") and info is None and ambiguous(st, sess, tool)
     if many:
         raise Rejected(many)
@@ -851,8 +851,8 @@ def _self_grant(st, sess, info, tool, ev, ctx):
     """A session's own request of a safe tool (no risk with what comes with it, not one for all, in the catalog), from a
     core that says so (core.started tools_self): the core grants it at once — any session may grant it to any other
     anyway (spec d2548654 R7), the hub's turn added nothing. The rest goes to the hub as before."""
-    if not st.get("tools_self") or info is None or info.get("risk") or info.get("exclusive"):
-        return False
+    if not st.get("tools_self") or info is None or info.get("risk") or info.get("exclusive") or info.get("base"):
+        return False   # a base one every session has: not into its set (the hub's answer, as before)
     req = sess["requests"][-1]
     _grant(sess, req, tool, ev["ts"], st)
     pass_down(st, sess, tool, ev, ctx)

@@ -155,6 +155,18 @@ class Suggest(unittest.TestCase):
         self.busy()
         self.assertEqual(self.open_(), [])
 
+    def test_the_owners_word_to_a_busy_session_outlives_the_turn_that_ran_before_it(self):
+        # review: the turn running while his message waited ended, the message's own turn began — and the band went
+        self.busy()
+        self.says("connect conduit")
+        self.ev("turn.result", "maps", result="done", subtype="success")
+        self.busy()   # the turn that takes his message
+        self.assertEqual(len(self.open_()), 1)
+        self.ev("turn.result", "maps", result="done", subtype="success")
+        self.assertEqual(len(self.open_()), 1, "he may still press after it")
+        self.busy()
+        self.assertEqual(self.open_(), [])
+
     def test_a_session_that_goes_to_sleep_drops_it(self):
         self.says("connect conduit")
         self.st["sessions"]["maps"]["state"] = "parked"   # the parking itself is core/parking's: here — what follows it
@@ -174,6 +186,18 @@ class Suggest(unittest.TestCase):
             self.assertIsNone(self.ev("tools.requested", "maps", tool=tool, why="x", **by("maps")))
             self.assertNotIn(tool, self.st["sessions"]["maps"]["tools"], tool)
         self.assertEqual(toolsuggest.with_risk(self.st, self.st["catalog"]["atlas"])["risk"], ["code"])
+
+    def test_a_base_tool_is_not_put_into_the_set(self):
+        # review: every session has it; granting it put a copy no revoke can take and restarted the session for nothing
+        self.ev("tools.requested", "maps", tool="core:hub-base", why="x", **by("maps"))
+        self.assertNotIn("core:hub-base", self.st["sessions"]["maps"]["tools"])
+        self.assertFalse(self.st["sessions"]["maps"].get("dirty"))
+
+    def test_an_earlier_core_folds_a_grant_with_what_comes_with_it_as_it_did(self):
+        # review: the risk of `with` must not turn an old direct grant into the owner's card on a replay
+        self.ev("core.started", None, lead_tools=2)
+        self.assertIsNone(self.ev("tools.granted", "maps", tool="atlas", **by("hub")))
+        self.assertIn("atlas", self.st["sessions"]["maps"]["tools"])
 
     def test_an_earlier_core_sends_a_safe_request_to_the_hub(self):
         self.ev("core.started", None, lead_tools=2)
@@ -211,6 +235,8 @@ class Suggest(unittest.TestCase):
         self.assertIn("design@shop", lines[0])
         self.assertEqual(toolsuggest.brief_hint(self.st, lead, "check the page by the shop design skill",
                                                 ["design@shop"]), [])
+        self.assertEqual(toolsuggest.brief_hint(self.st, lead, "check the page by the shop design skill", ["design"]), [],
+                         "--tools takes a short name too")
 
 
 if __name__ == "__main__":

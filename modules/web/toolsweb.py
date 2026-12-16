@@ -75,8 +75,8 @@ def _approve_shown(web, name, items):
     """ "Connect all shown": the rows that were on the screen, each with its request's id and fingerprint; the core
     approves only what it still holds as shown. The answer: {tool: "ok" | the core's refusal}."""
     got = {}
-    for item in items[:20]:
-        if not isinstance(item, dict) or not isinstance(item.get("tool"), str) or "rid" not in _shown(item):
+    for item in items[:20]:   # a request without an id (a lead's card, one from before the update) goes by its fp alone
+        if not isinstance(item, dict) or not isinstance(item.get("tool"), str):
             continue
         code, out = web.put_decided("tools.approved", name, {"tool": item["tool"], **_shown(item)})
         got[item["tool"]] = "ok" if code == 202 else out

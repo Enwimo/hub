@@ -96,23 +96,41 @@ function deliver(f, key, path, body, said, reopen, retry = true) {
   go();
 }
 
+// the card's line of what the tool is: its description, why it is asked for, the risk, what of it runs code (hooks,
+// servers, programs) — the owner decides on exactly that
+function toolHint(r, info) {
+  const risk = (info.risk || []).length ? t("web.cards.risk", { list: info.risk.map((x) => RISKS[x] || x).join(", ") }) : "";
+  const runs = (info.runs || []).length ? t("web.cards.runs", { list: [...info.runs, ...(info.runs_more ? [t("web.cards.runs_more", { count: info.runs_more })] : [])].join("; ") }) : "";
+  return [info.description, r.why ? t("web.cards.why", { why: r.why }) : "", risk, runs].filter(Boolean).join(", ");
+}
+
+// what the card shows still holds (the snapshot's fp of the entry): else it shows the new conditions and asks for a new
+// press, instead of sending the old ones for the core to refuse every time
+function stillShown(shown, r, repaint, err) {
+  const fresh = S.snap.catalog[r.tool] || {};
+  if (!shown.info.fp || !fresh.fp || fresh.fp === shown.info.fp) return true;
+  shown.info = fresh;
+  repaint();
+  err.textContent = t("web.cards.tools_changed");
+  return false;
+}
+
 export function toolCard(s, r) {
   const f = el("form", "card");
-  const info = S.snap.catalog[r.tool] || {};
-  const risk = (info.risk || []).length ? t("web.cards.risk", { list: info.risk.map((x) => RISKS[x] || x).join(", ") }) : "";
-  // what of the plugin runs code (hooks, servers, programs): the owner decides on exactly that
-  const runs = (info.runs || []).length ? t("web.cards.runs", { list: [...info.runs, ...(info.runs_more ? [t("web.cards.runs_more", { count: info.runs_more })] : [])].join("; ") }) : "";
+  const shown = { info: S.snap.catalog[r.tool] || {} };
   // the header has the same style as the question window's
   const head = el("div", "card-head");
   head.append(el("h3", null, t("web.cards.connect_title", { tool: r.tool })));
-  f.append(head, el("p", "hint", [info.description, r.why ? t("web.cards.why", { why: r.why }) : "", risk, runs].filter(Boolean).join(", ")));
+  const hint = el("p", "hint", toolHint(r, shown.info));
+  f.append(head, hint);
   const why = reasonInput(), err = errorLine(), btns = el("div", "btns");
   const yes = button("primary", "allow", t("web.cards.connect")), no = button("", "deny", t("web.cards.decline"));
   // the question was withdrawn — the card is frozen (dock.js freeze), deliver sends nothing from it
   // what the owner was shown goes with the press: the core grants only while it holds (spec d3716993: core/tools.shown_now)
-  const act = (action, b) => deliver(f, `${s.name}:tool:${r.tool}`, "/api/tools",
-    { session: s.name, tool: r.tool, action, reason: why.value, ...shownOf(r, info) }, b.textContent,
-    (e) => { err.textContent = e; }, false);
+  const act = (action, b) => (action === "deny" || stillShown(shown, r, () => { hint.textContent = toolHint(r, shown.info); }, err))
+    && deliver(f, `${s.name}:tool:${r.tool}`, "/api/tools",
+      { session: s.name, tool: r.tool, action, reason: why.value, ...shownOf(r, shown.info) }, b.textContent,
+      (e) => { err.textContent = e; }, false);
   yes.addEventListener("click", () => act("approve", yes));
   no.addEventListener("click", () => act("deny", no));
   btns.append(yes, no);
@@ -133,17 +151,21 @@ export function toolsCard(s, reqs) {
   f.append(head);
   const err = errorLine();
   const rows = reqs.map((r) => {
-    const info = S.snap.catalog[r.tool] || {};
+    const shown = { info: S.snap.catalog[r.tool] || {} };
     const row = el("div", "tools-card-row");
     const what = el("div", "tools-card-what");
-    const risk = (info.risk || []).map((x) => RISKS[x] || x).join(", ");
-    what.append(el("b", null, r.tool), ...(risk ? [el("span", "tools-card-risk", risk)] : []),
-      el("p", "hint", [info.description, r.why ? t("web.cards.why", { why: r.why }) : "",
-        (info.runs || []).length ? t("web.cards.runs", { list: info.runs.join("; ") }) : ""].filter(Boolean).join(", ")));
+    const paint = () => {
+      const risk = (shown.info.risk || []).map((x) => RISKS[x] || x).join(", ");
+      what.replaceChildren(el("b", null, r.tool), ...(risk ? [el("span", "tools-card-risk", risk)] : []),
+        el("p", "hint", [shown.info.description, r.why ? t("web.cards.why", { why: r.why }) : "",
+          (shown.info.runs || []).length ? t("web.cards.runs", { list: shown.info.runs.join("; ") }) : ""].filter(Boolean).join(", ")));
+    };
+    paint();
     const yes = button("primary", "allow", t("web.cards.connect")), no = button("", "deny", t("web.cards.decline"));
     const done = (text) => { row.classList.add("sent"); yes.disabled = no.disabled = true; row.append(el("p", "sent-line", text)); };
     yes.addEventListener("click", async () => {
-      const got = await post("/api/tools", { session: s.name, tool: r.tool, action: "approve", ...shownOf(r, info) });
+      if (!stillShown(shown, r, paint, err)) return;
+      const got = await post("/api/tools", { session: s.name, tool: r.tool, action: "approve", ...shownOf(r, shown.info) });
       if (got.error) err.textContent = got.error; else done(t("web.cards.tools_connected", { tool: r.tool }));
     });
     no.addEventListener("click", async () => {
@@ -153,15 +175,18 @@ export function toolsCard(s, reqs) {
     const btns = el("div", "btns");
     btns.append(yes, no);
     row.append(what, btns);
-    row.__done = done;
+    Object.assign(row, { __done: done, __shown: shown, __paint: paint, __open: () => !yes.disabled });
     return row;
   });
   const all = button("primary", "allow", t("web.cards.tools_all")), btns = el("div", "btns tools-card-all");
   all.addEventListener("click", async () => {
-    const items = reqs.map((r) => ({ tool: r.tool, ...shownOf(r, S.snap.catalog[r.tool] || {}) }));
+    const open = reqs.map((r, i) => [r, rows[i]]).filter(([, row]) => row.__open());
+    // every row as it is on the screen; one whose conditions changed shows the new ones and nothing is sent
+    if (!open.map(([r, row]) => stillShown(row.__shown, r, row.__paint, err)).every(Boolean)) return;
+    const items = open.map(([r, row]) => ({ tool: r.tool, ...shownOf(r, row.__shown.info) }));
     const got = await post("/api/tools", { session: s.name, action: "approve", items });
-    if (got.error && !got.data?.items) { err.textContent = got.error; return; }
     const by = got.data?.items || {};
+    if (!Object.keys(by).length) { err.textContent = got.error || t("web.api.rejected"); return; }
     reqs.forEach((r, i) => { if (r.tool in by) rows[i].__done(by[r.tool] === "ok" ? t("web.cards.tools_connected", { tool: r.tool }) : String(by[r.tool]?.error ?? by[r.tool])); });
   });
   btns.append(all, el("span", "hint", t("web.cards.tools_all_hint", { count: reqs.length })));

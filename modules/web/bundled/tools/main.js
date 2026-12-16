@@ -6,14 +6,15 @@
 // opens what will run and from whom it goes, the second press gives it; the press carries the catalog entry's `fp`, so
 // the core grants only while what was shown holds. Off: POST /api/tools/revoke (a lead's tool goes from its executors
 // too — named before). With agent-tools on (the team's plugin of the same panel), its panel stays the one: this one draws
-// nothing and its triggers open that one. The model of the tools and their uses comes from agent-tools (@ManyLattice,
-// MIT — LICENSE-agent-tools).
+// nothing, and "More" → "Tools" and "All tools" fall back to "Skills and MCP". The model of the tools and their uses
+// comes from agent-tools (@ManyLattice, MIT — LICENSE-agent-tools).
 let hub = null, canRevoke = null;
 const el = (...a) => hub.el(...a);
 const FRESH = 30000;
 const DAYS = 7;
 const GONE = ["asleep", "parked", "retired", "removed", "closed", "failed"];
 const want = new Set();      // sessions whose panel was asked for
+const openNow = new Set();   // asked just now: the next draw opens the right panel once (closed by other means — stays closed)
 const asides = new Map();    // session -> the panel's ctx of its last draw (open() from a trigger)
 const kits = new Map();      // session -> { at, data, pending }
 const busy = new Map();      // `${session}|${id}` -> "on" | "off": pressed, the snapshot has not shown it yet
@@ -310,7 +311,7 @@ function render(root, snap, ctx) {
   const found = m.add.filter((r) => match(r, q));
   p.list.replaceChildren(...found.map((r) => line(s, r, { add: true, sub: [kindOf(r), r.about].filter(Boolean).join(", ") })),
     ...(q && !found.length ? [el("div", "tl-sub", hub.t("web.tools.search_none", { query: q }))] : []));
-  if (!ctx.isOpen()) ctx.open();
+  if (openNow.delete(s.name) && !ctx.isOpen()) ctx.open();
 }
 
 // the header button: a session's tools, with the number of the hub's advice; agent-tools has its own opener
@@ -327,6 +328,7 @@ function headerButton(root, snap, ctx) {
 
 function open(name) {
   want.add(name);
+  openNow.add(name);
   const ctx = asides.get(name);
   // the panel may count as open already (a wide screen keeps it open) while its slot was empty: draw it now as well
   if (ctx) { ctx.open(); ctx.redraw?.(); } else hub.redraw();
@@ -339,5 +341,6 @@ export default function register(h) {
   hub.addSlot("session.header", { id: "tools-open", render: headerButton });
   // "More" → "Tools" and the band's "All tools" (js/toolsuggest.js): taken here, so the page does not fall back to
   // "Skills and MCP"
-  addEventListener("hub-tools-open", (e) => { e.preventDefault(); open(e.detail); });
+  // With agent-tools on, the page goes on to "Skills and MCP" (its panel has its own button in the header)
+  addEventListener("hub-tools-open", (e) => { if (!theirs()) { e.preventDefault(); open(e.detail); } });
 }

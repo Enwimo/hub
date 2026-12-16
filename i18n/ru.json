@@ -5010,6 +5010,7 @@
  "web.cards.spec_open": "Открыть",
  "web.cards.tools_all": "Подключить все показанные",
  "web.cards.tools_all_hint": "Одно нажатие подключает только строки на экране",
+ "web.cards.tools_changed": "Изменилось, что запускает инструмент, или его риск: посмотрите карточку ещё раз и нажмите снова",
  "web.cards.tools_connected": "{tool} подключён",
  "web.cards.tools_refused": "{tool}: отказано",
  "web.cards.tools_title": {"one": "{name} просит {count} инструмент", "few": "{name} просит {count} инструмента", "many": "{name} просит {count} инструментов", "other": "{name} просит {count} инструмента"},

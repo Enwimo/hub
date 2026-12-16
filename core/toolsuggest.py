@@ -22,6 +22,7 @@ Also here, for the panel, the card and the requests: a tool's risk with what com
 the conditions the owner was shown, and the hint of `hub task run` about a tool its brief names.
 
 stdlib and core only; reducer is imported lazily (it imports this module)."""
+import functools
 import glob
 import hashlib
 import json
@@ -89,6 +90,13 @@ def with_risk(st, info):
     return {**info, "risk": sorted(risk), **({"runs": runs[:5]} if runs else {})}
 
 
+def info_of(st, tool):
+    """The catalog entry tools.apply decides by: with the risk of what comes with it from a core that says so
+    (core.started tools_self), as it was for an earlier core's journal."""
+    info = (st.get("catalog") or {}).get(tool)
+    return with_risk(st, info) if st.get("tools_self") else info
+
+
 def holder(st, tool):
     """Who holds a one-for-all tool now (a session that is not gone), or None."""
     for other in st["sessions"].values():
@@ -126,6 +134,7 @@ def _tool_words():
     return f"{EN_TOOL_WORDS}|{langdata.alt('words', 'tool_words')}"
 
 
+@functools.lru_cache(maxsize=4096)   # names repeat on every owner message: a pattern is built once
 def _pattern(name):
     from core import tools   # lazily: tools imports a lot
     return re.compile(EDGE_BEFORE + tools.name_pattern(name.lower()) + EDGE_AFTER)
@@ -177,13 +186,18 @@ def named(st, text, candidates):
     return by_entry
 
 
+def _reads_skill(data):
+    if data.get("name") not in STEP_TOOLS:
+        return False
+    text = json.dumps(data.get("input") or {}, ensure_ascii=False)
+    return "/skills" in text or "SKILL.md" in text
+
+
 def read_skill(st, data, candidates):
     """(tool, skill) of a step that reads a skill file inside the folder of one of the candidates (rule skill_file)."""
-    if data.get("name") not in STEP_TOOLS:
+    if not _reads_skill(data):
         return None
     text = json.dumps(data.get("input") or {}, ensure_ascii=False)
-    if "/skills" not in text and "SKILL.md" not in text:
-        return None
     home = os.path.expanduser("~")
     for tid in candidates:
         path = st["catalog"][tid].get("path")
@@ -239,7 +253,9 @@ def _offer(st, sess, ev, tid, why, name, actions, quote=None, evidence=None):
     """One open advice and the session's note of it."""
     from core import delegations, forms, reducer
     did, _ = delegations.open_task(st, sess["name"])
-    item = {"tool": tid, "why": why, "name": name, "evidence": evidence or ev["seq"], "since": ev["ts"],
+    # the turn it came up in: a step's — the running one; the owner's message — the turn that takes it, a later one
+    item = {"tool": tid, "why": why, "name": name, "evidence": evidence or ev["seq"], "since": ev["ts"], "after": ev["seq"],
+            **({"turn": sess.get("turn_seq") or 0} if why == "skill_file" else {}),
             **({"quote": str(quote)[:QUOTE]} if quote else {}), **({"task": did} if did else {})}
     text = SUGGESTED.format(tool=tid, what=_what(st["catalog"][tid]),
                             why=(WHY_NAMED if why == "owner_named" else WHY_FILE).format(name=name))
@@ -319,7 +335,7 @@ def _look(st, sess, ev, kind, data, owner_msg, actions):
         found = named(st, data.get("text"), candidates(st, sess))
         for tid, n in list(found.items())[:OFFERS_MAX]:
             _offer(st, sess, ev, tid, "owner_named", n, actions, quote=data.get("text"), evidence=f"m{ev['seq']}")
-    elif kind == "turn.tool" and not data.get("parent"):
+    elif kind == "turn.tool" and not data.get("parent") and _reads_skill(data):   # the cheap test first: every step
         hit = read_skill(st, data, [t for t in candidates(st, sess) if not t.startswith("core:")])
         if hit:
             _offer(st, sess, ev, hit[0], "skill_file", hit[1], actions)
@@ -349,8 +365,15 @@ def _settle(st, sess, ev, kind):
             granted(sess, item["tool"])
         if state:
             _close(st, sess, item, ev["ts"], state)
-        elif kind == "turn.result" and not item.get("task"):
+        elif kind == "turn.result" and not item.get("task") and _its_turn(sess, item):
             item["ended"] = True
+
+
+def _its_turn(sess, item):
+    """The turn that ends is the one the advice came up in (a step's: the running one; the owner's message: a turn
+    begun after it — not the turn that ran while his message waited in the queue)."""
+    seq = sess.get("turn_seq") or 0
+    return seq >= item["turn"] if "turn" in item else seq > item.get("after", 0)
 
 
 def say_brief(st, me, text, given, sent=True):
@@ -366,9 +389,9 @@ def brief_hint(st, lead, text, given):
     if not st.get("tool_suggest"):
         return []
     lead = lead or {"name": "", "tools": [], "requests": [], "kit": {}}
-    held = set(given or [])
+    given = set(given or [])   # --tools may give a short name (the core resolves it): design for design@shop
     out = []
-    for tid, n in named(st, text, [t for t in candidates(st, lead) if t not in held]).items():
+    for tid, n in named(st, text, [t for t in candidates(st, lead) if t not in given and _entry_name(t) not in given]).items():
         risky = bool((with_risk(st, st["catalog"][tid]) or {}).get("risk"))
         out.append(BRIEF_HINT.format(name=n, tool=tid, risky=BRIEF_RISKY if risky else ""))
     return out

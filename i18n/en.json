@@ -4916,6 +4916,7 @@
  "web.cards.spec_open": "Open",
  "web.cards.tools_all": "Connect all shown",
  "web.cards.tools_all_hint": "One press connects only the rows on the screen",
+ "web.cards.tools_changed": "What this tool runs or its risk changed: look at the card again and press once more",
  "web.cards.tools_connected": "{tool} connected",
  "web.cards.tools_refused": "{tool}: refused",
  "web.cards.tools_title": {"one": "{name} asks for {count} tool", "other": "{name} asks for {count} tools"},
