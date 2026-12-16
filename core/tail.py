@@ -185,8 +185,10 @@ class Tail:
 
     def _feed(self, events, last=None):
         """Fold events into the reader; the feed rows they made go to rows (the files library, core/library.py): the
-        reader keeps only a chat's last rows, a row it drops later has been handed over. New rows are those numbered past
-        the reader's count before (views.Reader.keys); a chat whose last row is older made none."""
+        reader keeps only a chat's last rows, a row it drops in a later read has been handed over. A row dropped inside
+        the same read is not — that happens only on a read from the journal's start (startup, a language change), which
+        the library's own read of the whole live journal covers. New rows are those numbered past the reader's count
+        before (views.Reader.keys); a chat whose last row is older made none."""
         before = self.reader.keys
         self.reader.feed_all(events, last=last)
         if self.rows is None or self.reader.keys == before:

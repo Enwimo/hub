@@ -10,13 +10,19 @@ Sources, oldest first:
   the parse, the parse version and language): a parse made again (`hub journal scrub`, a new history version) makes
   the side again. It is written by a separate process (a parse is read whole: hundreds of MB at the peak) under the
   lock archive replacements take (journal.replacing), and checked against the parse once more under it;
-- the live journal: parsed by a separate process the first time the library is asked in this page process
-  (cache/library-live.json), then every new feed row the page's reader makes (Tail.rows): the page keeps only the
-  last rows of a chat (views.TIMELINE_LIMIT), a row it drops later is already here.
+- the live journal: read whole by a separate process (a reader without the page's row limit) the first time the
+  library is asked in this page process — after the page's first read of the journal (the caller waits for
+  Tail.ready) — and never taken from an earlier process (cache/library-live.json carries this process's token);
+- every feed row the page's reader makes after its first read (Tail.rows): the page keeps only the last rows of a
+  chat (views.TIMELINE_LIMIT), a row it drops later is here already. A row is turned into its small appearances at
+  once; only a Write still running is held until it finishes.
+`hub journal scrub` starts the journal anew (journal.scrubbed): what the library held in memory goes, and it is read
+again from the cleaned sources.
 
 An appearance is {session, seq, ts, how, key, path, copy?, caption, by?, name?, mime?}: `key` is the file as the
-session knows it (a sent copy and its source are one file), `path` is what the feed row shows. Which of them a
-client may open, and how, is not decided here (modules/web/library.py) — this module only knows what the feeds say.
+session knows it (a sent copy and its source are one file), `path` is what the feed row shows. The session is the name
+the feed row had: all(name_of) puts the current name of a renamed session. Which files a client may open, and how,
+is not decided here (the page's server) — this module only knows what the feeds say.
 """
 import json
 import os
@@ -25,16 +31,18 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 import platforms
-from core import history, journal
+from core import history, journal, views
 
 SIDE = ".library.json"
 LIVE = os.path.join("cache", "library-live.json")
 VERSION = 1
 ORDER = ("sent", "attached", "member", "linked", "written")   # the strongest label of a file first
 CAPTION = 140
-HOOK_MAX = 50000   # rows the page's reader handed over since the live parse; beyond — the oldest go (they are archived)
+HOOK_MAX = 50000   # appearances from the page's reader kept; beyond — the oldest go (their journal is archived by then)
+FULL = 10 ** 9     # rows of a feed the live read keeps: all of them (as history.parse keeps an archive's)
 # a full path in words: from "/" or "~", greedy over path characters, ending in the last ".ext" not followed by a word
 # character, "/" or "-" — "/tmp/report.v2.pdf." is /tmp/report.v2.pdf, "~/.hub-core/box" is a folder, not "~/.hub"
 # (views.file_pattern only says whether a line has one)
@@ -42,11 +50,12 @@ PATH = re.compile(r"(?<![\w:/\\.~-])(?:~|/)[^\s`'\"<>|*?()\[\]{},;]+\.[A-Za-z0-9
 ANY_PATH = re.compile(r"(?<![\w:/\\.~-])(?:~/|/)[^\s`'\"<>|*?()\[\]{},;]*")   # for a caption: folders go too
 LABEL = re.compile(r"\[[^\]\n]{0,20}#\d+\]\s*")   # an attachment's label in the words: [Image #1], in any language
 # files the library does not gather in one place (they stay openable from the feed)
-SECRET = re.compile(r"(?:^|/)(?:\.env(?:\.[^/]*)?|[^/]*\.(?:ejson|pem|key|p12|pfx))$", re.I)
-HIDDEN = {"agents.md", "claude.md"}
+SECRET = re.compile(r"(?:^|/)(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|id_(?:rsa|dsa|ecdsa|ed25519)"
+                    r"|credentials\.json|[^/]*\.(?:ejson|pem|key|p12|pfx|keystore|jks|kdbx))$", re.I)
+HIDDEN = {"agents.md", "claude.md", "claude.local.md"}
 TYPES = {
     "image": "png jpg jpeg gif webp heic heif avif svg bmp",
-    "doc": "md txt pdf html htm doc docx rtf odt pptx key pages log",
+    "doc": "md txt pdf html htm doc docx rtf odt pptx pages log",
     "code": "py js mjs cjs ts tsx jsx sh swift kt go rs rb java c h cpp css json jsonl yml yaml toml xml sql",
     "table": "csv tsv xlsx xls numbers ods",
     "media": "mp3 m4a wav ogg opus flac mp4 mov webm mkv m4v",
@@ -145,8 +154,9 @@ def _attached(session, row):
         if isinstance(a, dict) and a.get("path"):
             app = {**_base(session, row), "how": "member" if member else "attached", "key": a["path"], "path": a["path"],
                    "caption": words, "name": a.get("name"), "mime": a.get("mime")}
-            if member:
-                app["by"] = str(member.get("name") if isinstance(member, dict) else member)
+            who = member.get("name") if isinstance(member, dict) else member
+            if who:
+                app["by"] = str(who)
             out.append(app)
     return out
 
@@ -260,34 +270,41 @@ def main(folder, name):
     build_side(os.path.join(folder, name))
 
 
-def build_live(state_dir):
-    """A separate process: the appearances of the whole live journal as it is now (a full feed parse, as an archive's)
-    into cache/library-live.json, with the journal's identity and the size read."""
+def build_live(state_dir, token):
+    """A separate process: the appearances of the whole live journal as it is now — the page's own feeds, without
+    its row limit — into cache/library-live.json, marked with the asking process's token and the journal's identity."""
     path = os.path.join(state_dir, "journal.jsonl")
     ino = journal.identity(path)
-    try:
-        size = os.path.getsize(path)
-    except OSError:
-        return
-    apps = of_feeds(history.parse(path))
+    reader = views.Reader(limit=FULL)
+    reader.feed_all(journal.read(path))
     out = os.path.join(state_dir, LIVE)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    _write(out, {"v": VERSION, "ino": ino, "size": size, "apps": apps})
+    _write(out, {"v": VERSION, "token": token, "ino": ino, "apps": of_feeds(reader.timelines)})
 
 
-def read_live(state_dir):
-    """The live parse's appearances, while it is of the live journal on disk; otherwise None."""
+def read_live(state_dir, token):
+    """The live read's appearances, when it was made for token and of the live journal on disk; otherwise None (an
+    earlier page process's read misses what came since, the page's reader did not hand it over to this one)."""
     try:
         with open(os.path.join(state_dir, LIVE), encoding="utf-8") as f:
             got = json.load(f)
     except (OSError, ValueError):
         return None
-    if not isinstance(got, dict) or got.get("v") != VERSION:
+    if not isinstance(got, dict) or got.get("v") != VERSION or got.get("token") != token:
         return None
     if got.get("ino") != journal.identity(os.path.join(state_dir, "journal.jsonl")):
         return None
     apps = got.get("apps")
     return apps if isinstance(apps, list) else None
+
+
+def _quick(archive):
+    """The parse file's identity, by one stat: whether a side read before is still of it."""
+    try:
+        st = os.stat(archive + history.CACHE)
+    except OSError:
+        return None
+    return [st.st_ino, st.st_size, st.st_mtime_ns]
 
 
 # --- the library of a page process -----------------------------------------------------------------------------------
@@ -298,55 +315,91 @@ class Library:
     background, one separate process at a time, and what is ready is answered at once (progress tells how much)."""
 
     def __init__(self, state_dir):
-        self.state_dir = state_dir
-        self.dir = os.path.join(state_dir, journal.ARCHIVE)
+        self.state_dir = os.path.abspath(state_dir)   # the separate processes run in the code folder
+        self.dir = os.path.join(self.state_dir, journal.ARCHIVE)
+        self.journal = os.path.join(self.state_dir, "journal.jsonl")
+        self.token = uuid.uuid4().hex   # this process's live read (read_live)
         self.lock = threading.Lock()
-        self.sides = {}       # archive name -> its appearances
-        self.live = None      # the live parse's appearances (None — not made in this process yet)
-        self.hooked = []      # (session, row) handed over by the page's reader: evaluated when asked (a step finishes later)
-        self.gen = 0          # grows when what the library holds changes (a side, the live parse, a new row)
+        self.sides = {}       # archive name -> (its parse's identity, its appearances)
+        self.live = None      # the live read's appearances (None — not made in this process yet)
+        self.hooked = []      # appearances from the page's reader, in order
+        self.writes = {}      # a Write step still running: call id -> (session, its row)
+        self.gen = 0          # grows when what the library holds changes (a side, the live read, a new row)
         self.wanted = False
         self.running = False
-        self.failed = {}      # archive name -> when making its side failed (not again before history.RETRY)
+        self.failed = {}      # archive name or "live" -> when making it failed (not again before history.RETRY)
+        self.ino = journal.identity(self.journal)
 
-    # the page's reader (core/tail.Tail.rows): every new feed row, cheap — only rows that can carry a file are kept
     def rows(self, produced):
-        keep = [(who, row) for who, row in produced
-                if row.get("kind") in ("file", "out", "reply") or row.get("kind") == "in" and row.get("attachments")
-                or row.get("kind") == "tool" and row.get("name") == "Write"]
-        if not keep:
-            return
+        """The page's reader made these feed rows (core/tail.Tail.rows): their appearances are kept at once, a Write
+        still running waits for its end."""
+        apps = []
         with self.lock:
-            self.hooked += keep
-            if len(self.hooked) > HOOK_MAX:
-                del self.hooked[:len(self.hooked) - HOOK_MAX]
-            self.gen += 1
+            for who, row in produced:
+                if row.get("kind") == "tool" and row.get("name") == "Write" and row.get("status") == "running":
+                    self.writes[row.get("id")] = (who, row)
+                else:
+                    apps += appearances(who, row)
+            apps += self._finished()
+            if apps:
+                self.hooked += apps
+                if len(self.hooked) > HOOK_MAX:
+                    del self.hooked[:len(self.hooked) - HOOK_MAX]
+                self.gen += 1
+
+    def _finished(self):
+        """Writes that ended since (the reader updates the row in place): their appearances; under the lock."""
+        done = [k for k, (_, row) in self.writes.items() if row.get("status") != "running"]
+        apps = [a for k in done for a in appearances(*self.writes.pop(k))]
+        while len(self.writes) > HOOK_MAX:   # a step whose end never comes (a stopped process is marked "stopped")
+            self.writes.pop(next(iter(self.writes)))
+        return apps
 
     def started(self):
-        """The first question: from now on sides and the live parse are kept up to date in the background."""
+        """The first question — asked once the page's reader has read the journal (Tail.ready): from now on sides and
+        the live read are kept up to date in the background."""
         self.wanted = True
         self.refresh()
 
     def archives(self):
         return [os.path.basename(p) for p in journal.archives(self.state_dir)]
 
+    def _scrubbed(self):
+        """`hub journal scrub` started the journal anew: what is held in memory may hold what it cleaned — all of it
+        goes, the sources are read again (the page's reader reads the cleaned journal from its start)."""
+        ino = journal.identity(self.journal)
+        if ino == self.ino:
+            return
+        self.ino = ino
+        if not journal.scrubbed(self.journal):
+            return   # an ordinary rotation: the live read is the new archive's now, nothing to clean
+        with self.lock:
+            self.sides, self.live, self.hooked, self.writes = {}, None, [], {}
+            self.token = uuid.uuid4().hex
+            self.gen += 1
+
     def refresh(self):
-        """Read the sides that are ready; start the background making of the missing ones."""
+        """Read the sides that are ready (again, when their parse was made again); start the background making of the
+        missing ones."""
         if not self.wanted:
             return
+        self._scrubbed()
         missing = False
         for name in self.archives():
-            if name in self.sides:
+            path = os.path.join(self.dir, name)
+            held = self.sides.get(name)
+            if held and held[0] == _quick(path):
                 continue
-            got = read_side(os.path.join(self.dir, name))
-            if got is None:
-                missing = True
-                continue
+            got = read_side(path)
             with self.lock:
-                self.sides[name] = got
-                self.gen += 1
+                if got is None:
+                    self.gen += self.sides.pop(name, None) is not None
+                else:
+                    self.sides[name] = (_quick(path), got)
+                    self.gen += 1
+            missing = missing or got is None
         if self.live is None:
-            got = read_live(self.state_dir)
+            got = read_live(self.state_dir, self.token)
             missing = missing or got is None
             if got is not None:
                 with self.lock:
@@ -360,21 +413,19 @@ class Library:
         names = self.archives()
         return sum(1 for n in names if n in self.sides), len(names), self.live is not None
 
-    def forget(self, name):
-        """The archive's parse was made again (scrub, a history version): its side is read again."""
+    def all(self, name_of=None):
+        """Every appearance, each once — oldest source first: a live row repeating an archived one is the same. name_of
+        gives a session's name now (a renamed session's rows were made under the old name)."""
         with self.lock:
-            if self.sides.pop(name, None) is not None:
-                self.gen += 1
-
-    def all(self):
-        """Every appearance, each once — oldest source first: a live row repeating an archived one is the same."""
-        with self.lock:
-            sides = [a for name in sorted(self.sides) for a in self.sides[name]]
+            sides = [a for name in sorted(self.sides) for a in self.sides[name][1]]
             live = list(self.live or [])
-            hooked = list(self.hooked)
+            hooked = self.hooked + self._finished()
+            self.hooked = hooked
         seen, out = set(), []
-        fresh = [a for who, row in hooked for a in appearances(who, row)]
-        for a in (*sides, *live, *fresh):
+        for a in (*sides, *live, *hooked):
+            if name_of:
+                now = name_of(a["session"])
+                a = a if now == a["session"] else {**a, "session": now}
             k = ident(a)
             if k not in seen:
                 seen.add(k)
@@ -395,17 +446,6 @@ class Library:
         finally:
             with self.lock:
                 self.running = False
-        self.refresh_ready()
-
-    def refresh_ready(self):
-        """After a background pass: read what it made, without starting another pass for what failed."""
-        for name in self.archives():
-            if name not in self.sides:
-                got = read_side(os.path.join(self.dir, name))
-                if got is not None:
-                    with self.lock:
-                        self.sides[name] = got
-                        self.gen += 1
 
     def _run(self, code):
         """A separate process below the hub (it yields CPU); -> why it failed, or None."""
@@ -421,16 +461,19 @@ class Library:
         return r.returncode and f"exit code {r.returncode}: {r.stderr.decode('utf-8', 'replace').strip()[-500:]}"
 
     def _make_live(self):
-        if self.live is not None:
+        if self.live is not None or time.time() - self.failed.get("live", 0) < history.RETRY:
             return
-        why = self._run(f"library.build_live({self.state_dir!r})")
-        got = read_live(self.state_dir)
-        if got is not None:
-            with self.lock:
+        token = self.token
+        why = self._run(f"library.build_live({self.state_dir!r}, {token!r})")
+        got = read_live(self.state_dir, token)
+        if got is None:
+            self.failed["live"] = time.time()
+            print(f"files library: reading the live journal failed — {why or 'no result'}", file=sys.stderr, flush=True)
+            return
+        with self.lock:
+            if self.token == token:   # a scrub in between asks for a new read
                 self.live = got
                 self.gen += 1
-        elif why:
-            print(f"files library: the live journal parse failed — {why}", file=sys.stderr, flush=True)
 
     def _make_sides(self):
         """Each archive without a side: its feed parse first (history makes it, as for scrolling), then the side."""
@@ -454,5 +497,5 @@ class Library:
                     print(f"files library: the side of {name} failed — {why}", file=sys.stderr, flush=True)
                 continue
             with self.lock:
-                self.sides[name] = got
+                self.sides[name] = (_quick(path), got)
                 self.gen += 1

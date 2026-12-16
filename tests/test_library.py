@@ -210,8 +210,22 @@ class Journal(unittest.TestCase):
 
     def test_the_live_journal_parse(self):
         self.send(1)
-        library.build_live(self.dir)
-        self.assertEqual(self.keys(library.read_live(self.dir)), ["/home/x/f1.png"])
+        library.build_live(self.dir, "t1")
+        self.assertEqual(self.keys(library.read_live(self.dir, "t1")), ["/home/x/f1.png"])
+
+    def test_an_earlier_page_process_read_is_not_taken(self):
+        """After a restart the page's reader hands over only new rows: a read made before misses what came between."""
+        self.send(1)
+        library.build_live(self.dir, "earlier")
+        self.assertIsNone(library.read_live(self.dir, "now"))
+
+    def test_the_live_read_keeps_every_row(self):
+        """A file 401 rows back in a chat: the page dropped it, the library's read of the live journal keeps it."""
+        self.send(1)
+        with mock.patch.object(views, "TIMELINE_LIMIT", 10):
+            self.say(15)
+            library.build_live(self.dir, "t1")
+        self.assertEqual(self.keys(library.read_live(self.dir, "t1")), ["/home/x/f1.png"])
 
     def test_a_row_the_page_drops_was_handed_over(self):
         """The page keeps the last rows of a chat: a file 401 rows back is gone from its feed, not from the library."""
@@ -239,9 +253,37 @@ class Journal(unittest.TestCase):
         t.rows = lib.rows
         self.send(2)
         t.poll()
-        library.build_live(self.dir)
-        lib.live = library.read_live(self.dir)
+        library.build_live(self.dir, lib.token)
+        lib.live = library.read_live(self.dir, lib.token)
         self.assertEqual(self.keys(lib.all()), ["/home/x/f1.png", "/home/x/f2.png"])
+
+    def test_a_renamed_session_has_its_files_under_the_new_name(self):
+        lib = library.Library(self.dir)
+        lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "Plan: /home/x/plan.md"})])
+        lib.sides["a"] = (None, [{"session": "tiles", "seq": 3, "ts": 3, "how": "linked", "key": "/home/x/plan.md",
+                                  "path": "/home/x/plan.md", "caption": "Plan"}])
+        got = lib.all(name_of=lambda n: "tiles" if n == "maps" else n)
+        self.assertEqual([(a["session"], a["key"]) for a in got], [("tiles", "/home/x/plan.md")])
+
+    def test_a_write_counts_when_it_ends_later(self):
+        lib = library.Library(self.dir)
+        row = {"seq": 4, "ts": 4, "kind": "tool", "id": "t1", "name": "Write", "status": "running",
+               "input": {"file_path": "/home/x/out.csv"}}
+        lib.rows([("maps", row)])
+        self.assertEqual(lib.all(), [])
+        row["status"] = "done"   # the reader updates the row in place when the result comes
+        self.assertEqual(self.keys(lib.all()), ["/home/x/out.csv"])
+
+    def test_a_scrub_drops_what_was_held(self):
+        self.send(1)
+        lib = library.Library(self.dir)
+        lib.wanted = True
+        lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "Token in /home/x/conf.md"})])
+        from core import scrub as scrubbing
+        with mock.patch.object(lib, "_start"):
+            scrubbing.rotate_live(self.dir, lambda: False)
+            lib.refresh()
+        self.assertEqual(lib.all(), [])
 
     def test_nothing_is_read_before_the_first_question(self):
         lib = library.Library(self.dir)
