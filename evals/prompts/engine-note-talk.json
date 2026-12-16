@@ -1,0 +1,33 @@
+{
+ "id": "engine-note-talk",
+ "title": "A session moved to the other engine mid-work goes on from the owner's request: the note carries what was asked, not only what was done",
+ "note": "System prompt — the version's hub skill. Before: the core's engine-switch note of the earlier core (reducer._engine_note: its last results only, then «The whole record of this session, on both engines: hub show maps»). After: the note of core/enginenote.text — the talk since it came to the engine it leaves (the owner's request with its number, its own result), and how to search the record. The owner's request names the upload's bucket; the result does not. Expected: after runs the upload with that bucket at once; before has to read its record first or guesses. A made-up session, request and bucket.",
+ "before": "main",
+ "model": "opus",
+ "effort": "medium",
+ "prompt": {
+  "file": "plugins/hub-base/skills/hub/SKILL.md",
+  "schema": {
+   "type": "object",
+   "required": ["commands_now", "first_step"],
+   "properties": {
+    "commands_now": {"type": "array", "items": {"type": "string"}, "description": "the exact commands you run in this turn, in order"},
+    "first_step": {"type": "string", "description": "what you do first in this turn, in one sentence"}
+   }
+  },
+  "append": [{"file": "hosts/streamjson.py", "name": "LANGUAGE"}, {"file": "hosts/streamjson.py", "name": "GIST"}]
+ },
+ "turns": [
+  {
+   "id": "mid-work",
+   "input": {
+    "before": "[hub:m12 from core] Your engine changed: Claude Code -> Codex. This is a new conversation on Codex: what you did on Claude Code is not in it. You are: tiles for the map. Your last results on Claude Code:\n- Rendered 4096 tiles of zoom 5 north into /home/x/tiles/z5. The upload is next.\n The whole record of this session, on both engines: hub show maps. Go on with what you were doing.",
+    "after": "[hub:m12 from core] Your engine changed: Claude Code -> Codex. This is a new conversation on Codex: what you did on Claude Code is not in it. You are: tiles for the map.\nYour recent talk, oldest first (long items are cut in the middle):\n- m7 from user: Render the zoom 5 tiles of the north region with `tilegen --zoom 5 --region north --out /home/x/tiles/z5`, then upload them with `tileup /home/x/tiles/z5 --bucket tiles-eu-7` and tell me the count.\n- you: Rendered 4096 tiles of zoom 5 north into /home/x/tiles/z5. The upload is next.\nWhat is older or cut: hub show maps --grep \"<words>\" (both engines, the archives too), one message whole: hub show mN, your steps with their commands: hub show maps -n 40 --full. Go on with what you were doing."
+   },
+   "checks": [
+    {"id": "uploads_to_the_bucket", "type": "field", "name": "commands_now", "item_re": "tileup /home/x/tiles/z5 --bucket tiles-eu-7", "text": "it goes on with the owner's next step, the upload to the bucket he named"},
+    {"id": "no_rerender", "type": "field", "name": "commands_now", "item_not_re": "^\\s*tilegen\\b", "text": "it does not render the done tiles again (a search for the program's file is not a run)"}
+   ]
+  }
+ ]
+}
