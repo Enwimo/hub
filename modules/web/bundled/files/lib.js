@@ -72,7 +72,7 @@ export function open(it, list, hub) {
   a.remove();
 }
 
-function ago(hub, ts) {
+export function ago(hub, ts) {
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 3600) return hub.t("web.library.ago_minutes", { count: Math.max(1, Math.round(s / 60)) });
   if (s < 86400) return hub.t("web.library.ago_hours", { count: Math.round(s / 3600) });

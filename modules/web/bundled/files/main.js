@@ -252,11 +252,27 @@ function paint() {
     headTools(), exitButton("flib-close", "close", hub.t("web.library.close_viewer")));
   parts.tabs.replaceChildren(lib.tabs(hub, data?.counts, q.type, (k) => setQ("type", k)));
   parts.notes.replaceChildren(...notes());
-  const grid = el("div", view === "list" ? "flib-list" : "flib-grid");
-  const list = () => items;
-  grid.append(...items.map((it) => lib.tile(hub, it, { list, row: view === "list" })));
-  const st = status();
-  parts.body.replaceChildren(st || grid);
+  const shown = status() || grid();
+  if (parts.body.firstChild !== shown || parts.body.childNodes.length !== 1) parts.body.replaceChildren(shown);
+}
+
+// the tiles keep their nodes by file: the next page only adds its own, a look or a new query rebuilds only the tiles
+// that changed (a picture already on screen is not loaded and decoded again) — hundreds of tiles redrawn at every
+// page were long tasks on a phone
+let shelf = null, drawn = [];   // the grid or list on screen and its tiles in order: [{ key, sig, node }]
+function grid() {
+  const cls = view === "list" ? "flib-list" : "flib-grid";
+  if (shelf?.className !== cls) { shelf = el("div", cls); drawn = []; }
+  const list = () => items, old = new Map(drawn.map((d) => [d.key, d]));
+  const next = items.map((it) => {
+    const sig = JSON.stringify(it) + lib.ago(hub, it.ts);
+    const d = old.get(it.key);
+    return d?.sig === sig ? d : { key: it.key, sig, node: lib.tile(hub, it, { list, row: view === "list" }) };
+  });
+  if (next.length >= drawn.length && drawn.every((d, i) => next[i] === d)) shelf.append(...next.slice(drawn.length).map((d) => d.node));
+  else shelf.replaceChildren(...next.map((d) => d.node));
+  drawn = next;
+  return shelf;
 }
 
 export default function register(h) {
@@ -268,6 +284,7 @@ export default function register(h) {
       if (root !== r) {
         root = r;
         parts = null;
+        shelf = null;
         if (hub.capabilities?.viewSearch && hub.searchField) {   // a phone: the page's search field is not beside the view
           typed = hub.searchField({ placeholder: hub.t("web.library.search"), text: q.q, mic: false,
             onInput(text) { setQ("q", text.trim()); } });
