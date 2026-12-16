@@ -1,0 +1,14 @@
+{
+  "name": "studio-tools",
+  "description": "Plugins a small team shares between its hubs (an invented catalog of the site demo)",
+  "owner": {"name": "Theo's studio"},
+  "hub": "^1.1",
+  "plugins": [
+    {"name": "standup", "type": "plugin", "category": "work", "source": "./plugins/standup",
+     "description": "A morning digest of what every agent did overnight and what waits for you, in one panel"},
+    {"name": "pr-radar", "type": "plugin", "category": "sessions", "source": "./plugins/pr-radar",
+     "description": "Marks the sessions whose pull requests wait for a review, right in the session list"},
+    {"name": "warm-paper", "type": "plugin", "category": "look", "source": "./plugins/warm-paper",
+     "description": "A calm warm theme for long reading in the feed"}
+  ]
+}

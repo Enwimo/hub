@@ -8163,5 +8163,13 @@
  "mobile.shell.remove_title": "Remove “{name}” from this phone?",
  "mobile.shell.remove_text": "To open it here again, pair it anew on the hub's page",
  "mobile.shell.selected": "Selected: {n}",
- "mobile.shell.close": "Close"
+ "mobile.shell.close": "Close",
+ "sitedemo.nora": "Nora's hub",
+ "sitedemo.nora_built": "Nora's hub · Hub {version}",
+ "sitedemo.nora_frame": "Nora's hub, a live demo on invented data",
+ "sitedemo.theo": "Theo's phone · Hub app",
+ "sitedemo.theo_frame": "Theo's hub in the Hub app on his phone, a live demo on invented data",
+ "sitedemo.install": "Install Hub",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "This is a demo: here the agents follow a script. Install Hub to talk to yours."
 }

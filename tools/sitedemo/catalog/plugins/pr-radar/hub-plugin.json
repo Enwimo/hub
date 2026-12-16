@@ -1,0 +1,8 @@
+{
+  "name": "pr-radar",
+  "description": "Marks the sessions whose pull requests wait for a review, right in the session list",
+  "why": "You see which agent waits for a reviewer without opening its feed",
+  "version": "1.1.0",
+  "hub": "^1.1",
+  "web": "main.js"
+}
