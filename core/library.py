@@ -436,8 +436,8 @@ class Library:
             return held[2]
         got = read_side(path)
         fresh = got is not None
-        if not fresh:
-            got = held[1] if held and held[0] == now else read_side(path, OLDER)
+        if not fresh:   # here the side or its parse changed since it was held (or it never was): read as it is now
+            got = read_side(path, OLDER)
         if got is not None and _quick(path) != now:   # the parse was made again while it was read
             got = None
         with self.lock:
@@ -556,9 +556,11 @@ class Library:
         folder = os.path.abspath(self.dir)
         for name in self.archives():
             path = os.path.join(self.dir, name)
-            if self.sides.get(name, (0, 0, False))[2] or read_side(path) is not None:
+            held = self.sides.get(name)
+            if held and held[2] or time.time() - self.failed.get(name, 0) < history.RETRY:
                 continue
-            if time.time() - self.failed.get(name, 0) < history.RETRY:
+            # an older side held as it is on disk is known not to be of this version: no need to parse it to learn that
+            if not (held and held[3] == _side_mark(path)) and read_side(path) is not None:
                 continue
             if stamp(path) is None:   # no parse of this version: history's own process makes it
                 why = self._run(f"from core import history as h; h.main({folder!r}, {name!r})")

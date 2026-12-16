@@ -32,7 +32,8 @@ _snaps = {}            # id -> {"made", "used", "gen", "keys", "files", "counts"
 _WORKTREES = {}        # Files' worktree cache, shared by the requests
 DISK_TTL = 300         # seconds (to twice that, spread) what the disk said of a file holds: one removed opens as gone
 MADE_TTL = 60          # seconds a list of tiles is answered again while its library has not changed
-NONE_TTL = 10          # seconds "not listed" holds: the file may be written in a moment
+NONE_TTL = 10          # seconds "not listed" of a missing file holds; made by other than a Write (no new row), it shows
+                       # once the list itself is made again (MADE_TTL)
 _DISK = {}             # (library, key, path, copy, written, local) -> (until when, (ways, size) or None)
 _MADE = {}             # (library, session, local) -> (its generation, its people, when, tiles): _tiles of an unchanged library
 
@@ -87,7 +88,7 @@ class Gate:
 
     def __init__(self, web, local):
         self.web, self.local, self._files, self.read = web, local, None, False
-        cfg = web.config()   # the folders "Files" serves: a project taken out of them changes what is listed at once
+        self.cfg = cfg = web.config()   # one read: the folders "Files" serves key what is kept, and are the ones used
         self.roots_sig = json.dumps([cfg.get("projects"), (cfg.get("files") or {}).get("roots")], sort_keys=True, default=str)
         self.git = {}
 
@@ -96,7 +97,7 @@ class Gate:
         """"Files" with its roots read once — at the first file not known from before (_DISK): most requests need none."""
         if self._files is None:
             from modules.files.server import Files
-            cfg = self.web.config()
+            cfg = self.cfg
             self._files = Files(config=lambda: cfg, state_dir=self.web.state_dir)
             self._files._worktrees = _WORKTREES   # `git worktree list` per project: cached across requests (Files' own TTL)
             roots = self._files.roots(self.local)
@@ -204,8 +205,10 @@ def _disk(f, gate, copy):
             except OSError:
                 size = None
             got = (ways, size)
+    # "not listed" of a file that is there (a branch's code, outside this client's folders) is as lasting as a yes
+    there = got or os.path.exists(os.path.expanduser(last["path"])) or (copy and os.path.exists(copy))
     with _lock:
-        _DISK[k] = (now + (DISK_TTL * (1 + random.random()) if got else NONE_TTL), got)
+        _DISK[k] = (now + (DISK_TTL * (1 + random.random()) if there else NONE_TTL), got)
     return got
 
 

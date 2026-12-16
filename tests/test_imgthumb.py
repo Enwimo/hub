@@ -93,6 +93,10 @@ class Thumb(unittest.TestCase):
             f.write(b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1
                     + b"\xff\xc0\x00\x11\x08" + struct.pack(">HH", 20, 900) + b"\x03" + b"\0" * 9)
         self.assertIsNone(imgthumb.header(short))
+        cut = os.path.join(self.dir, "cut.webp")   # a VP8X header cut before its sizes: no made-up width
+        with open(cut, "wb") as f:
+            f.write(b"RIFF\0\0\0\0WEBPVP8X\0\0\0\0\x10\0\0\0\x83\x03")
+        self.assertIsNone(imgthumb.header(cut))
         self.assertIsNone(imgthumb.header(mirrored))
         for path in (narrow, huge, named, short, mirrored):
             self.assertIsNone(self.thumb(path), path)

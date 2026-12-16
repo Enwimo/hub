@@ -25,14 +25,14 @@ def has_ffmpeg(ff):
 
 
 def _png(head):
-    if not head.startswith(b"\x89PNG\r\n\x1a\n") or head[12:16] != b"IHDR":
+    if not head.startswith(b"\x89PNG\r\n\x1a\n") or head[12:16] != b"IHDR" or len(head) < 26:
         return None
     w, h = struct.unpack(">II", head[16:24])
     return "png_pipe", w, h, head[25] in (4, 6) or b"tRNS" in head   # a grey or colour picture with alpha, or a key colour
 
 
 def _webp(head):
-    if head[:4] != b"RIFF" or head[8:12] != b"WEBP":
+    if head[:4] != b"RIFF" or head[8:12] != b"WEBP" or len(head) < 30:   # every kind's sizes are within 30 bytes
         return None
     chunk = head[12:16]
     if chunk == b"VP8X":   # extended: flags, then width-1 and height-1 in 24 bits
@@ -62,7 +62,7 @@ def header(real):
     if got:
         return got
     frame = jpegframe.oriented(head)
-    if frame and frame[0] and frame[1] and frame[2] == 1:   # any EXIF turn or mirror: the browser applies it, ffmpeg not
+    if frame and frame[0] and frame[1] and frame[2] not in range(2, 9):   # an EXIF turn or mirror: the browser applies it, ffmpeg not
         return "jpeg_pipe", frame[0], frame[1], False
     return None
 
@@ -130,7 +130,8 @@ class Scaler:
                 os.replace(tmp, out)
                 keep(out)
                 return out, st
-            broken = done.returncode == 0 or b"Invalid data" in (done.stderr or b"")
+            said = done.stderr or b""   # a useless copy, no picture after all, or one over the decoder's pixel limit
+            broken = done.returncode == 0 or any(w in said for w in (b"Invalid data", b"max pixel", b"Picture size"))
             catalog.write_private(none_w, "x" if broken else "late")
         finally:
             try:
