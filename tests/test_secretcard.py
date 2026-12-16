@@ -78,7 +78,11 @@ class Asking(Card):
         self.assertIn("--site", self.ask(sites=["ftp:/x"]))
 
     def test_the_liaison_asks_for_no_secret(self):
-        name, data = reducer.liaison.spec("/state")
+        import tempfile
+        import platforms
+        state = tempfile.mkdtemp()   # spec makes the liaison's folder in the state folder: never the root of the disk
+        self.addCleanup(platforms.current.rmtree, state)
+        name, data = reducer.liaison.spec(state)
         self.ev("session.requested", name, session_id="s-l", **data)
         self.ev("session.started", name)
         self.assertTrue(reducer.liaison.is_liaison(self.st, name))
