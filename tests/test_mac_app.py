@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 import unittest
 
 import platforms
@@ -102,7 +103,22 @@ class Logo(unittest.TestCase):
 
     def test_logo_svg_is_readable_by_sips(self):
         with open(os.path.join(ROOT, "modules", "web", "favicon.svg")) as f:
-            self.assertNotIn("oklch", app.logo_svg(f.read()))
+            svg = app.logo_svg(f.read())
+        self.assertNotIn("oklch", svg)
+        # sips takes no colour of a gradient stop from its style attribute: it draws the stop black
+        self.assertNotIn("stop-color:", svg)
+
+    def test_gradient_stops_get_their_colour_as_attributes(self):
+        svg = app.logo_svg('<svg viewBox="0 0 8 8"><linearGradient id="g">'
+                           '<stop offset="0.5" style="stop-color:#F54400;stop-color:color(display-p3 0.96 0.27 0);'
+                           'stop-opacity:0.2;"/><stop style="stop-color:none;stop-opacity:0;"/>'
+                           '<stop stop-color="white"/><stop stop-color="#FF8230" stop-opacity="1" offset="1" '
+                           'style="stop-color:white;"/></linearGradient></svg>')
+        self.assertIn('<stop offset="0.5" stop-color="#F54400" stop-opacity="0.2"/>', svg)
+        self.assertIn('<stop stop-color="none" stop-opacity="0"/>', svg)
+        self.assertIn('<stop stop-color="white"/>', svg)
+        self.assertIn('<stop stop-opacity="1" offset="1" stop-color="white"/>', svg)   # style outranks the attribute
+        ET.fromstring(app.logo_svg(open(os.path.join(ROOT, "modules", "web", "favicon.svg")).read()))   # still XML
 
     def test_logo_has_margin_like_other_mac_icons(self):
         svg = app.logo_svg('<svg viewBox="0 0 32 32"><rect width="32" height="32" fill="#fff"/></svg>')
