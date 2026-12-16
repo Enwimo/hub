@@ -88,6 +88,15 @@ attaches to each session's next message only what it has not seen yet; the page 
   `download/mac-x64/` that open the .dmg of the app's newest release. `tools/package/pages.py` now needs
   `--desktop desktop-vX.Y.Z` (it checks both .dmg files are out) or `--desktop none` for no front page, as before;
   `factory.py --desktop` writes it into the release plan. Nothing changes for a hub
+- A session opened with an unread answer no longer leaves the end of the feed when a later row comes (an effort change,
+  a new message) after you have seen the answer: the feed follows the new row. If what you had not reached yet no
+  longer fits the window, the "New" line stays in view instead. Reload the page after updating — thanks: @eniwito
+  (PR #197)
+- A long paste in the message field now becomes a text attachment (a small tile with the start of the text) from more
+  than 3000 characters or 60 lines, not from 20000 characters or 400 lines: an ordinary article or log no longer lands in
+  the field as a wall of text. What you type or dictate is never folded, a shorter paste stays as it is. In a linked
+  hub's chat a paste stays text up to the bus chat's text limit (8 KB) and only a longer one becomes a file. Reload the
+  page, no restart needed — thanks: @Eugenius-S (PR #193)
 - A session that needs a key or a password you keep nowhere in the hub yet now asks for it with a card in its feed: you
   type the value right into the card, it goes straight into Settings → Secrets, and the session gets only the secret's
   name. For a new secret you see the sites and whether commands may have it, as the session asked, and can untick them;
