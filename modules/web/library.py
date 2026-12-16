@@ -32,6 +32,7 @@ _snaps = {}            # id -> {"made", "used", "gen", "keys", "files", "counts"
 _WORKTREES = {}        # Files' worktree cache, shared by the requests
 DISK_TTL = 300         # seconds (to twice that, spread) what the disk said of a file holds: one removed opens as gone
 MADE_TTL = 60          # seconds a list of tiles is answered again while its library has not changed
+NONE_TTL = 10          # seconds "not listed" holds: the file may be written in a moment
 _DISK = {}             # (library, key, path, copy, written, local) -> (until when, (ways, size) or None)
 _MADE = {}             # (library, session, local) -> (its generation, its people, when, tiles): _tiles of an unchanged library
 
@@ -86,6 +87,8 @@ class Gate:
 
     def __init__(self, web, local):
         self.web, self.local, self._files, self.read = web, local, None, False
+        cfg = web.config()   # the folders "Files" serves: a project taken out of them changes what is listed at once
+        self.roots_sig = json.dumps([cfg.get("projects"), (cfg.get("files") or {}).get("roots")], sort_keys=True, default=str)
         self.git = {}
 
     @property
@@ -180,10 +183,13 @@ def _short(path):
 
 def _disk(f, gate, copy):
     """(ways, size) of the file — what the disk and the gate say, None when it is not listed; kept DISK_TTL to twice that
-    (each its own, so they do not all run out at one request) per file as asked (its last path, its copy, written or not, this client's kind): a library of thousands of files is
-    not looked up on the disk again at every page and every look for new files."""
+    (each its own, so they do not all run out at one request) per file as asked (its last path, its copy, written or
+    not, this client's kind, the folders "Files" serves): a library of thousands of files is not looked up on the disk
+    again at every page and every look for new files. "Not listed" holds NONE_TTL only: a file named before it is
+    written comes in as soon as it is there."""
     last = f["last"]
-    k = (gate.web.library, f["key"], last["path"], copy, f["how"] == "written", gate.local)
+    # its appearances' count too: a Write of a file named before it existed is a new answer, not the cached "not listed"
+    k = (gate.web.library, f["key"], last["path"], copy, f["how"] == "written", len(f["apps"]), gate.local, gate.roots_sig)
     now = time.monotonic()
     with _lock:
         held = _DISK.get(k)
@@ -199,7 +205,7 @@ def _disk(f, gate, copy):
                 size = None
             got = (ways, size)
     with _lock:
-        _DISK[k] = (now + DISK_TTL * (1 + random.random()), got)
+        _DISK[k] = (now + (DISK_TTL * (1 + random.random()) if got else NONE_TTL), got)
     return got
 
 
@@ -278,13 +284,15 @@ def _tiles(web, session, local, reading):
     The library's generation is read before its appearances: one coming in meanwhile makes the next request build."""
     with reading():   # the reader's lock only for the copies: the files' stats below do not hold the page's reader
         state = _people(web.tail.reader.state)
-    gen, now, mine = web.library.gen, time.monotonic(), (web.library, session, local)   # the library itself: another hub's (a test's) is not this one
+    gate = Gate(web, local)
+    web.library.settle()   # a Write that ended in place raises gen now, not at the next new row
+    # the library itself in the key: another hub's (a test's) is not this one
+    gen, now, mine = web.library.gen, time.monotonic(), (web.library, session, local, gate.roots_sig)
     with _lock:
         held = _MADE.get(mine)
     if held and held[0] == gen and held[1] == state and now - held[2] < MADE_TTL:
         return held[3]
     apps = web.library.all(renamer(state))
-    gate = Gate(web, local)
     made = [t for t in (tile(f, gate, state) for f in files_of(apps, session).values()) if t]
     with _lock:
         for k in [k for k, v in _DISK.items() if now >= v[0]]:

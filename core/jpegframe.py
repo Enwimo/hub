@@ -9,9 +9,16 @@ def frame(data):
     """(width, height, turned) from the head of a JPEG (its bytes from the start of the file), or None when there is no frame
     header in it: not a JPEG, cut short, or further than the bytes given. turned — the EXIF block says orientation 5-8: the
     browser shows the picture with width and height swapped, they are given as the file's frame has them."""
+    got = oriented(data)
+    return got and (got[0], got[1], got[2] in (5, 6, 7, 8))
+
+
+def oriented(data):
+    """(width, height, the EXIF orientation 1-8, 1 when none) — frame() with the mark as it is: a thumbnail maker that
+    does not turn the picture needs to know of a mirror or an upside down one too (2-4)."""
     if data[:2] != b"\xff\xd8":
         return None
-    i, turned = 2, False
+    i, turned = 2, 1
     while i + 4 <= len(data):   # segments up to the frame header (SOF0-SOF15 but DHT, JPG, DAC)
         if data[i] != 0xFF:
             i += 1
@@ -28,7 +35,7 @@ def frame(data):
         else:
             end = i + 2 + int.from_bytes(data[i + 2:i + 4], "big")
             if marker == 0xE1 and data[i + 4:i + 10] == b"Exif\0\0":
-                turned = _turned(data[i + 10:end])
+                turned = _orientation(data[i + 10:end])
             i = end
     return None
 
@@ -41,6 +48,11 @@ def read(f):
 
 def _turned(tiff):
     """Whether the EXIF block (a TIFF) says the picture is shown turned a quarter (orientation 5-8)."""
+    return _orientation(tiff) in (5, 6, 7, 8)
+
+
+def _orientation(tiff):
+    """The orientation the EXIF block (a TIFF) says, 1 when it says none."""
     try:
         order = "little" if tiff[:2] == b"II" else "big"
         at = int.from_bytes(tiff[4:8], order)
@@ -49,7 +61,7 @@ def _turned(tiff):
             if len(entry) < 12:   # the block ends before the count it claims (up to 65535): nothing more to read
                 break
             if int.from_bytes(entry[:2], order) == 0x0112:
-                return int.from_bytes(entry[8:10], order) in (5, 6, 7, 8)
+                return int.from_bytes(entry[8:10], order)
     except (ValueError, IndexError):
         pass
-    return False
+    return 1

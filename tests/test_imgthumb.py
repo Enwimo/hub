@@ -63,6 +63,9 @@ class Thumb(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-codec_whitelist") + 1], "png,mjpeg,webp")
         self.assertEqual(cmd[cmd.index("-f") + 1], "png_pipe")   # the demuxer named by the content, not guessed
         self.assertEqual(cmd[cmd.index("-protocol_whitelist") + 1], "file")
+        # the decoder's own limit, before the input: a bitstream larger than its header says is refused by ffmpeg
+        self.assertLess(cmd.index("-max_pixels"), cmd.index("-i"))
+        self.assertEqual(int(cmd[cmd.index("-max_pixels") + 1]), files_server.THUMB_PIXELS)
         self.assertEqual(self.thumb(pic)[0], out)   # the copy again: no second run
         self.assertEqual(len(self.runs), 1)
 
@@ -80,7 +83,18 @@ class Thumb(unittest.TestCase):
         named = os.path.join(self.dir, "fake.png")   # a text named .png
         with open(named, "w") as f:
             f.write("not a picture\n")
-        for path in (narrow, huge, named):
+        short = os.path.join(self.dir, "short.png")   # cut short after its signature and chunk name (still being written)
+        with open(short, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0")
+        mirrored = os.path.join(self.dir, "upside.jpg")   # EXIF orientation 3: the browser turns it, ffmpeg would not
+        exif = b"MM\0*\0\0\0\x08\0\x01" + b"\x01\x12\0\x03\0\0\0\x01\0\x03\0\0" + b"\0\0\0\0"
+        app1 = b"Exif\0\0" + exif
+        with open(mirrored, "wb") as f:
+            f.write(b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1
+                    + b"\xff\xc0\x00\x11\x08" + struct.pack(">HH", 20, 900) + b"\x03" + b"\0" * 9)
+        self.assertIsNone(imgthumb.header(short))
+        self.assertIsNone(imgthumb.header(mirrored))
+        for path in (narrow, huge, named, short, mirrored):
             self.assertIsNone(self.thumb(path), path)
         self.assertEqual(self.runs, [])
 

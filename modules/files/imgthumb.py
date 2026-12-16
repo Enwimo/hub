@@ -55,11 +55,14 @@ def header(real):
             head = f.read(64 * 1024)
     except OSError:
         return None
-    got = _png(head) or _webp(head)
+    try:
+        got = _png(head) or _webp(head)
+    except (struct.error, IndexError):   # a header cut short (a file still being written)
+        return None
     if got:
         return got
-    frame = jpegframe.frame(head)
-    if frame and frame[0] and frame[1] and not frame[2]:
+    frame = jpegframe.oriented(head)
+    if frame and frame[0] and frame[1] and frame[2] == 1:   # any EXIF turn or mirror: the browser applies it, ffmpeg not
         return "jpeg_pipe", frame[0], frame[1], False
     return None
 
@@ -69,12 +72,13 @@ def _same(real, st):
     return (now.st_mtime_ns, now.st_size, now.st_ino) == (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
-def _run(ff, demuxer, real, w, alpha, tmp):
-    """One ffmpeg run: the CompletedProcess, "late" (out of time) or None (no program at that path)."""
+def _run(ff, demuxer, real, w, alpha, tmp, limit):
+    """One ffmpeg run: the CompletedProcess, "late" (out of time) or None (no program at that path). The decoder itself
+    refuses a picture over limit pixels: a webp's or jpeg's header may say less than its bitstream holds."""
     codec = ["-c:v", "png"] if alpha else ["-c:v", "mjpeg", "-q:v", "4"]
     try:
         return subprocess.run([ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file",
-                               "-codec_whitelist", CODECS, "-f", demuxer, "-i", "file:" + real, "-frames:v", "1",
+                               "-codec_whitelist", CODECS, "-max_pixels", str(limit), "-f", demuxer, "-i", "file:" + real, "-frames:v", "1",
                                "-vf", f"scale={w}:-2", "-f", "image2", "-update", "1", *codec, "-y", tmp],
                               capture_output=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
@@ -116,7 +120,7 @@ class Scaler:
         demuxer, alpha = got
         tmp = f"{stem}.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
-            done = _run(self.ff, demuxer, real, w, alpha, tmp)
+            done = _run(self.ff, demuxer, real, w, alpha, tmp, limit)
             if done is None or done == "late" or not _same(real, st):   # no program; out of time; rewritten meanwhile
                 if done == "late":
                     catalog.write_private(none_w, "late")

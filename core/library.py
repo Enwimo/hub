@@ -327,6 +327,15 @@ def _quick(archive):
     return [st.st_ino, st.st_size, st.st_mtime_ns]
 
 
+def _side_mark(archive):
+    """The side file's identity, by one stat: an old side is read again only once something wrote a new one."""
+    try:
+        st = os.stat(archive + SIDE)
+    except OSError:
+        return None
+    return [st.st_ino, st.st_size, st.st_mtime_ns]
+
+
 # --- the library of a page process -----------------------------------------------------------------------------------
 
 class Library:
@@ -422,9 +431,9 @@ class Library:
         """Read an archive's side, when it is not held as it is on disk; -> whether it is of this VERSION. A side of an
         earlier one shows its files while the background makes this one."""
         path = os.path.join(self.dir, name)
-        held, now = self.sides.get(name), _quick(path)
-        if held and held[0] == now and held[2]:
-            return True
+        held, now, mark = self.sides.get(name), _quick(path), _side_mark(path)
+        if held and held[0] == now and (held[2] or held[3] == mark):   # an old side: read again once a new one is written
+            return held[2]
         got = read_side(path)
         fresh = got is not None
         if not fresh:
@@ -435,8 +444,10 @@ class Library:
             if got is None:
                 self.gen += self.sides.pop(name, None) is not None
             elif not held or held[1] is not got:
-                self.sides[name] = (now, got, fresh)
+                self.sides[name] = (now, got, fresh, mark)
                 self.gen += 1
+            else:
+                self.sides[name] = (*held[:3], mark)
         return fresh
 
     def refresh(self):
@@ -460,22 +471,29 @@ class Library:
         if missing:
             self._start()
 
-    def progress(self):
-        """(archives with their side read, archives) and whether the live part is in."""
-        names = self.archives()
-        return sum(1 for n in names if n in self.sides), len(names), self.live is not None
-
-    def all(self, name_of=None):
-        """Every appearance, each once — oldest source first: a live row repeating an archived one is the same. name_of
-        gives a session's name now (a renamed session's rows were made under the old name)."""
+    def settle(self):
+        """Writes that ended in place since (their row changed, no new row told the library): kept now, gen raised — a
+        caller keeping what it made of the library by gen asks this first."""
         with self.lock:
-            sides = [a for name in sorted(self.sides) for a in self.sides[name][1]]
-            live = list(self.live or [])
-            ended = self._finished()   # a Write's row ends in place: no new row tells the library
+            ended = self._finished()
             if ended:
                 self.hooked = self.hooked + [a for a in ended if ident(a) not in self.seen]
                 self.seen.update(ident(a) for a in ended)
                 self.gen += 1
+
+    def progress(self):
+        """(archives with their side of this VERSION read, archives) and whether the live part is in: a side of an
+        earlier one shows its files, the page keeps asking until its captions are new too."""
+        names = self.archives()
+        return sum(1 for n in names if self.sides.get(n, (0, 0, False))[2]), len(names), self.live is not None
+
+    def all(self, name_of=None):
+        """Every appearance, each once — oldest source first: a live row repeating an archived one is the same. name_of
+        gives a session's name now (a renamed session's rows were made under the old name)."""
+        self.settle()
+        with self.lock:
+            sides = [a for name in sorted(self.sides) for a in self.sides[name][1]]
+            live = list(self.live or [])
             hooked = list(self.hooked)
         seen, out = set(), []
         for a in (*sides, *live, *hooked):
@@ -558,5 +576,5 @@ class Library:
                     print(f"files library: the side of {name} failed — {why}", file=sys.stderr, flush=True)
                 continue
             with self.lock:
-                self.sides[name] = (now, got, True)
+                self.sides[name] = (now, got, True, _side_mark(path))
                 self.gen += 1

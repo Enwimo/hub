@@ -238,6 +238,20 @@ class Api(unittest.TestCase):
             self.assertEqual(self.names(got), ["a.png", "n.md", "plan.md"])
             self.assertEqual((read.call_count, disk.call_count), (1, 1))   # only the new file is looked up
 
+    def test_a_file_named_before_it_is_written_comes_with_its_write(self):
+        """"I'll put the report in X", then the Write of X: the first answer said "not listed" (no file yet); the Write
+        is listed at once, not after the cache of that answer runs out."""
+        report = os.path.join(self.work, "out", "report.md")
+        self.say(f"I'll put the report in {report}")
+        get = self.serve()
+        self.assertEqual(self.names(get("/api/library")[1]), [])
+        self.file("out/report.md")
+        row = {"seq": 99, "ts": 99, "kind": "tool", "id": "w1", "name": "Write", "status": "running",
+               "input": {"file_path": report}}
+        self.web.library.rows([("maps", row)])
+        row["status"] = "done"   # ends in place: no new row tells the library
+        self.assertEqual(self.names(get("/api/library")[1]), ["report.md"])
+
     def test_an_odd_page_number_is_page_zero(self):
         self.send(self.file("a.png"), "a picture")
         get = self.serve()

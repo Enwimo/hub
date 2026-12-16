@@ -262,13 +262,17 @@ class Journal(unittest.TestCase):
         with mock.patch.object(library.Library, "_start", lambda me: started.append(1)):
             lib.refresh()
         self.assertEqual([a["caption"] for a in lib.all()], ["said before"])
-        self.assertEqual(lib.progress()[:2], (1, 1))
+        self.assertEqual(lib.progress()[:2], (0, 1))   # the page keeps asking: the captions are not the new ones yet
         self.assertTrue(started)   # and the background is asked to make it again
+        with mock.patch.object(library, "read_side", side_effect=AssertionError("read again")):
+            lib.refresh()   # the old side as it was: not parsed again at every request
+        self.assertEqual([a["caption"] for a in lib.all()], ["said before"])
         with mock.patch.object(library.Library, "_run", lambda me, code: library.main(*eval(code[len("library.main"):]))):
             lib._make_sides()
         self.assertEqual([a["caption"] for a in lib.all()], ["file 1"])
         lib.refresh()
         self.assertEqual([a["caption"] for a in lib.all()], ["file 1"])
+        self.assertEqual(lib.progress()[:2], (1, 1))
 
     def test_scrub_drops_the_side_with_the_parse(self):
         self.assertIn(library.SIDE, scrub.PARSES)
