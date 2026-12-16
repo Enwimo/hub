@@ -66,8 +66,15 @@ import platforms  # noqa: E402
 from core import appcode, i18n, instance, shortcut  # noqa: E402
 from core.uninstall import PATH_LINE, PATH_MARK  # noqa: E402 — the PATH line hub uninstall takes away by its text
 
-OK, FAILED, NOBODY, NOT_UP, MOVED_BACK, USAGE = 0, 1, 3, 4, 5, 64
+OK, FAILED, NOBODY, NOT_UP, MOVED_BACK, FETCH_FAILED, USAGE = 0, 1, 3, 4, 5, 6, 64
 PAGE_WAIT = 90        # s for the page to answer after the service started (a cold machine, the first start)
+# the app's screen follows the hub's first downloads (fetch_programs): a look this often; a step started here that has
+# not begun this long after — failed. A step under way is followed for as long as its job lives: a job whose process is
+# gone is a failure (Setup.job: "gone"), a download that stalls ends with core/fetch's own timeouts
+FETCH_TICK, FETCH_START = 0.5, 60
+# the steps of the hub's first downloads, as the app's screen names them (git comes before: the environment's own
+# install.py downloads it, tools/package/envfetch.py, and says it on the screen itself)
+FETCHED = ("claude", "chrome")
 SETUP = os.path.join("deploy", "oneline", "setup.py")
 KEY = re.compile(r"[A-Za-z0-9_-]{16,200}\Z")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}\Z")
@@ -201,6 +208,140 @@ class Install:
         if not self._ui(lambda look: look.say(text)):
             print(text, file=self.out, flush=True)
         self.log(text)
+        self.progress(say=text)
+
+    def progress(self, **fields):
+        """A line of the install's course for the desktop app (install.sh --from-app: HUB_INSTALL_PROGRESS names the file
+        it passes on to the app, one JSON object a line — {"step"}, {"step", "ok"}, {"say"}, {"fail", "log"}). An older
+        install.sh names none, and nothing is written."""
+        path = self.environ.get("HUB_INSTALL_PROGRESS")
+        if not path:
+            return
+        with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(fields, ensure_ascii=False) + "\n")
+
+    def app(self):
+        """The desktop app that runs this install (install.sh --from-app: HUB_INSTALL_APP, its absolute path), or None."""
+        app = self.environ.get("HUB_INSTALL_APP") or ""
+        return app if os.path.isabs(app) and os.path.isdir(app) else None
+
+    def seed(self):
+        """The desktop app's seed (install.sh --seed: HUB_INSTALL_SEED, its absolute path), or None: the release is the
+        app's own and nothing is asked of the network. It holds the environment only: Claude Code and Chrome for the
+        agents the hub downloads from their makers at its first start (fetch_programs shows it on the app's screen)."""
+        seed = self.environ.get("HUB_INSTALL_SEED") or ""
+        return seed if os.path.isabs(seed) else None
+
+    def fetch_programs(self, tick=None):
+        """The desktop app's screen (install.sh --from-app): the steps `claude` and `chrome` — Claude Code and Chrome for
+        the agents, which an app hub downloads from their makers at its first start (modules/setup/auto.py, each step in
+        its own job.py: the app carries neither; git came before, with the environment's install.py) — followed to
+        their end, their bytes on fd 3. A step not in place
+        and not under way is started here at once, as the page's «Retry» starts it (the job's lock keeps it one with
+        auto.py's): a run again is the screen's «Try again». A hub from git, or a code older than these steps — nothing
+        to follow. The network gone, or any other failure: the hub and its environment stay installed, the words say
+        what did not come and why; the hub takes it again by itself. -> OK or FETCH_FAILED."""
+        try:
+            from core import catalog
+            from modules.setup import auto, setup as hub_setup
+        except ImportError:
+            return OK
+        # the probes ask this hub's folders, never the main hub's (an instance's Chrome is its own: runtime.chrome falls
+        # back on HUB_STATE_DIR); what this process had is put back after
+        own = {"HUB_STATE_DIR": self.state, **self.own_config()}
+        held = {k: os.environ.get(k) for k in own}
+        os.environ.update(own)
+        try:
+            s = hub_setup.Setup(self.state, lambda: catalog.config_or_last(self.state),
+                                repo=os.path.realpath(self.code()))
+            return self._fetch(s, auto, FETCH_TICK if tick is None else tick) if s.app else OK
+        finally:
+            for k, v in held.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def _fetch(self, s, auto, tick):
+        """fetch_programs of an app hub's Setup `s`."""
+        cfg = s.cfg()
+        steps = tuple(n for n in FETCHED if not (n == "claude" and cfg.get("host") == "codex"))   # Codex: no Claude Code
+        for name in FETCHED:
+            if name not in steps:
+                self.progress(step=name, ok=True)
+        # began: the wall clock the jobs' files are written by; t0: this run's own clock for how long it waits
+        began, t0, shown, lang = time.time(), self.clock(), {}, self.environ.get("HUB_LANG") or None
+        started, watched = set(), set()   # steps begun here or seen under way; seen under way
+
+        def look(name):
+            """(state ok|run|wait|failed, the step's job)."""
+            it = s.item_claude() if name == "claude" else s.item_chrome(cfg)
+            j = it.get("job") or {}
+            if name == "claude" and it.get("state") == "ok" and not it.get("pending") or \
+                    name == "chrome" and (it.get("state") == "ok" or "sandbox" in it or it.get("available") is False):
+                return "ok", j   # (one the hub cannot download here — Chrome in a Linux sandbox — is the page's band's)
+            if j.get("state") == "running":
+                started.add(name)   # under way in this run (auto.py's, or begun here): its end is this run's
+                watched.add(name)
+                return "run", j
+            if name not in started:   # not there, not under way (never begun, or failed before this run): begin it
+                started.add(name)
+                code, body = s.run(name, lang)
+                if code not in (200, 202):   # the hub's code refuses the step: said now, not after a minute's wait
+                    return "failed", {"why": "refused", "text": f"{name}: {(body or {}).get('error') or code}"}
+                return "wait", j
+            # the end of the job this run saw under way, or of one begun after it (not a failure from before it)
+            if j.get("state") in ("failed", "done") and (name in watched or (j.get("started") or 0) >= began - 1):
+                return ("ok" if j["state"] == "done" else "failed"), j
+            return "wait", j
+
+        for name in steps:
+            self.progress(step=name)
+        left = list(steps)
+        failed = {}
+        while left:
+            for name in list(left):
+                state, j = look(name)
+                if state == "ok":
+                    self.progress(step=name, ok=True)
+                    left.remove(name)
+                elif state == "failed":
+                    failed[name] = j
+                    left.remove(name)
+                elif state == "run" and isinstance(j.get("progress"), list) and len(j["progress"]) == 2:
+                    done, total = j["progress"]
+                    if (done, total) != shown.get(name) and all(isinstance(v, int) and v >= 0 for v in (done, total)):
+                        shown[name] = (done, total)
+                        self.progress(step=name, done=done, total=total)
+                elif state == "wait" and self.clock() - t0 > FETCH_START:   # job.py did not begin at all
+                    failed[name] = {"why": "start", "text": t("cli.oneline.fetch_not_begun",
+                                                              log=os.path.join(self.state, "logs", "setup.log"))}
+                    left.remove(name)
+            if left:
+                self.sleep(tick)
+        if not failed:
+            return OK
+        label = {"claude": "Claude Code", "chrome": "Chrome"}
+        names = ", ".join(label[n] for n in steps if n in failed)
+        offline = all(j.get("why") in auto.NETWORK for j in failed.values())
+        why = "; ".join(str(j.get("text") or (t("web.setup.gone") if j.get("why") == "gone" else j.get("why")))[:300]
+                        for j in failed.values() if j.get("text") or j.get("why"))
+        if all(j.get("why") == "refused" for j in failed.values()):   # auto.py will not start it either: no promise
+            words = t("cli.oneline.fetch_refused", what=names, why=why)
+        elif offline:
+            words = t("cli.oneline.fetch_offline", what=names)
+        else:
+            words = t("cli.oneline.fetch_failed", what=names, why=why)
+        self.log(f"fetch: {names} did not come: {why}")
+        self.progress(fail=words, log=self.environ.get("HUB_INSTALL_LOG") or "", offline=offline)
+        return FETCH_FAILED
+
+    def desktop(self):
+        """<state>/desktop.json for the app that runs the install, before the service is written: the agent carries the
+        app's identifier from its first write (deploy/mac/app.py with_desktop)."""
+        app = self.app()
+        if app and self.os == "mac":
+            self.mac().write_desktop(self.state, app)
 
     def _ui(self, draw):
         """draw(look) on the terminal's look. -> True when it was drawn; False when there is none (the words are said the plain
@@ -500,6 +641,9 @@ class Install:
         Asked once a run."""
         if self._latest is not None:
             return self._latest[0]
+        if self.seed():   # the app's own release: no hand-over, no question to the server (the hub's update asks later)
+            self._latest = (None,)
+            return None
         from core import fetch
         from modules.update import layer as updates
         try:
@@ -956,7 +1100,15 @@ class Install:
             raise Step("service", t("cli.oneline.service_foreign", path=path))
         target = f"gui/{os.getuid()}/{label}"
         loaded = self.call(["launchctl", "print", target], capture_output=True, timeout=30).returncode == 0
-        if have == agent and loaded and not self.restart_needed:
+        ids = "AssociatedBundleIdentifiers"
+        if have is not None and loaded and not self.restart_needed and \
+                {k: v for k, v in have.items() if k != ids} == {k: v for k, v in agent.items() if k != ids}:
+            # the same service; at most the app's name and icon in "Login Items" differ (the desktop app came or went):
+            # the file alone, launchd reads it at the next sign-in — the hub is not restarted for an icon
+            if have != agent:
+                with open(path + ".part", "wb") as f:
+                    plistlib.dump(agent, f)
+                os.replace(path + ".part", path)
             mac.drop_others(self.state, agent, run=self.call)
             return False
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -986,7 +1138,14 @@ class Install:
         return True
 
     def busy_words(self):
+        if self.app():   # its window: no variables of the line
+            return self.words("cli.oneline.busy", port=self.port())
         return t("cli.oneline.busy", port=self.port()) + ("" if self.windows() else " " + t("cli.oneline.busy_ports"))
+
+    def words(self, key, **kw):
+        """The words of a refusal for whoever runs the line: the desktop app shows them in its window with its own
+        "Try again" — they name no flag or variable of the line there (key + "_app"), where the terminal's do."""
+        return t(key + "_app" if self.app() else key, **kw)
 
     def ours_launchd(self, agent):
         """The agent at com.hub-core is this state folder's hub (any install of it), not another program's."""
@@ -1254,6 +1413,32 @@ class Install:
         return instance.port("web", self.state, environ=self.ports())
 
 
+    # the agents' Chrome of a main hub the Mac installer sets up (core/instance.py CDP_KNOWN)
+    MAC_MAIN_CDP = 9224
+
+    def taken_ports(self):
+        """[(port, its holder)] of the ports a new hub needs that another program already holds: its page and "Files"
+        (and on a Mac the main hub's browser port): core/instance.free as the hub's own servers bind (address reuse on
+        POSIX: a hub just stopped leaves its connections in TIME_WAIT, not a holder)."""
+        ports = [int(self.port()), int(instance.port("files", self.state, environ=self.ports()))]
+        if self.os == "mac" and not self.instance:
+            ports.append(self.MAC_MAIN_CDP)
+        return [(p, self.holder(p)) for p in ports if not instance.free(p, reuse=not self.windows())]
+
+    def holder(self, port):
+        """"<program> (pid N)" listening on the port (lsof), or "" — not known here."""
+        lsof = shutil.which("lsof") or ("/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else None)
+        if not lsof or self.windows():
+            return ""
+        try:
+            r = subprocess.run([lsof, "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpc"], capture_output=True, text=True,
+                               timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        pid = re.search(r"^p(\d+)$", r.stdout, re.M)
+        cmd = re.search(r"^c(.+)$", r.stdout, re.M)
+        return f"{cmd.group(1)} (pid {pid.group(1)})" if pid and cmd else ""
+
     def page_up(self):
         import urllib.error
         import urllib.request
@@ -1285,8 +1470,8 @@ class Install:
     def open_page(self):
         """`hub open` (the link with the page key when that is on; no browser on a Linux without a display — the link
         only), --print for --no-open. -> the link it named."""
-        r = self.hub(self.code(), "open", *(["--print"] if self.args.get("--no-open") else []), timeout=120,
-                     service=True)
+        quiet = self.args.get("--no-open") or self.app()   # the app shows the page itself, in its window
+        r = self.hub(self.code(), "open", *(["--print"] if quiet else []), timeout=120, service=True)
         lines = [x for x in (r.stdout or "").strip().splitlines() if x.startswith("http")]
         return lines[-1] if lines else f"http://127.0.0.1:{self.port()}/"
 
@@ -1340,21 +1525,34 @@ class Install:
         if self.args.get("--instance") and not there:
             where = instance.folders(self.args["--instance"])["state"]
             if not ours(where) and holds_hub(where):   # a hub `hub instance new` would install over: not this line's
-                raise Refused(foreign(where))
-            return self.second_hub()
+                raise Refused(foreign(where, app=bool(self.app())))
+            if self.main_code():
+                return self.second_hub()
+            self.alone(where)   # no main hub here: the line puts this one itself, as `hub instance new` would
         kind, found = self.kind()
         self.log(f"state {self.state}: {kind}")
         if not self.instance and self.hints is None:   # (said already when the line asked about them)
             self.hints = self.hint_instances()
             self.say_hints()
         if kind == "other":
-            raise Refused(foreign(self.state))
+            raise Refused(foreign(self.state, app=bool(self.app())))
         if self.windows() and any(self.environ.get(k) for k in self.PORTS):
             raise Refused(t("cli.oneline.ports_windows"))
         if self.os == "linux" and kind != "ours" and re.search(r"[\s\"'\\]", self.state):   # a unit file cannot name it
             raise Refused(t("cli.oneline.state_spaces", state=self.state))
         if kind == "new" and self.page_up():   # another program, or another account's hub, answers on the port
             raise Refused(self.busy_words())
+        if kind == "new":   # a port held by what does not answer as a page (a tunnel, another server): named now,
+            taken = self.taken_ports()   # not after the service failed quietly
+            for port, holder in taken:   # the agents' browser port only takes the browser away: said, the install goes on
+                if port == self.MAC_MAIN_CDP and self.os == "mac":   # (an earlier hub's Chrome may still hold it)
+                    self.say(t("cli.oneline.port_taken_browser", port=port, holder=holder) if holder else
+                             t("cli.oneline.port_taken_browser_unknown", port=port))
+            taken = [x for x in taken if not (x[0] == self.MAC_MAIN_CDP and self.os == "mac")]
+            if taken:
+                port, holder = taken[0]
+                raise Refused(self.words("cli.oneline.port_taken", port=port, holder=holder) if holder else
+                              self.words("cli.oneline.port_taken_unknown", port=port))
         moving = None
         if kind == "git":
             choice = self.choose(found["texts"])
@@ -1437,10 +1635,12 @@ class Install:
                     raise Step("move", f"no anchor of the hub {self.instance} in {self.state}")
             if self.page_up():   # the clone's hub is stopped: what answers on the port is another program's
                 raise Step("service", self.busy_words())
+        self.progress(step="code")
         steps = (("env", self.choose_env), ("layer", lambda: self.place_layer(fresh)), ("pointer", self.point_env),
                  ("folders", self.folders),
                  ("settings", lambda: self.settings(fresh)),
-                 ("commands", self.commands))
+                 ("commands", self.commands),
+                 ("desktop", self.desktop))
         for name, step in steps:
             self.step = name
             try:
@@ -1450,8 +1650,12 @@ class Install:
             except Exception as e:  # noqa: BLE001 — named for the person and the report
                 raise Step(name, f"{type(e).__name__}: {e}") from e
         self._ui(lambda look: (look.done(t("cli.oneline.ui_setup_done")), look.begin(5, t("cli.oneline.ui_start_now"))))
+        self.progress(step="code", ok=True)
+        self.progress(step="service")
         self.step = "service"
         started = self.service_step()
+        self.progress(step="service", ok=True)
+        self.progress(step="start")
         if not self.look:   # (the live line of the step says it)
             self.say(t("cli.oneline.starting"))
         up = self.wait_page()
@@ -1472,6 +1676,7 @@ class Install:
             self.failed(words + ("\n" + "\n".join(tail) if self.look else ""), words, tail)
             self.report("page", "the page did not answer", None)
             return self.undo(moving) if moving else NOT_UP
+        self.progress(step="start", ok=True)
         if moving or self.finish_move:
             self.hub(self.code(), "app", "move", "--done", service=True)
             self.move_done = True
@@ -1486,6 +1691,15 @@ class Install:
         with contextlib.suppress(Exception):   # the environments no hub of the machine needs any more
             from core import envs
             envs.prune(self.state, say=self.log)
+        if self.app() and not moving:   # the app's screen: Claude Code and Chrome, as the hub's first start downloads them
+            self.step = "fetch"
+            try:
+                fetched = self.fetch_programs()
+            except Exception as e:  # noqa: BLE001 — the hub is installed: what it downloads it goes on with by itself
+                self.log(f"fetch: {type(e).__name__}: {e}")
+                fetched = OK
+            if fetched != OK:
+                return fetched
         url = self.open_page()
         command = instance.command_name(self.instance)
         if self.look:
@@ -1530,6 +1744,7 @@ class Install:
 
     def failed(self, words, plain, more=()):
         """The install stopped: the words for the screen of the look, or `plain` (and `more`, line by line) as they were said."""
+        self.progress(fail=plain, log=self.environ.get("HUB_INSTALL_LOG") or "")
         if self._ui(lambda look: look.fail(words, log=self.environ.get("HUB_INSTALL_LOG") or "")):
             self.log(words)
             return
@@ -1554,19 +1769,57 @@ class Install:
                    command=instance.command_name(self.instance)))
         return FAILED
 
-    def second_hub(self):
-        """--instance: `hub instance new <name>` of the main hub (spec of several hubs §2.5): its folders, ports,
-        service and command; no main hub — first the install without it."""
+    def main_code(self):
+        """The code of this machine's main hub, the one its `hub instance new` runs from, or None: no main hub here (or
+        none whose code is there)."""
         from core import uninstall
-        name = self.args["--instance"]
         kind, found = self.kind()
         if not uninstall.marked(self.state) and kind == "new":
-            raise Refused(t("cli.oneline.no_main"))
+            return None
         code = found["repo"] if kind == "git" else self.code()
-        if not os.path.isfile(os.path.join(code, "bin", "hub")):
-            raise Refused(t("cli.oneline.no_main"))
-        r = self.hub(code, "instance", "new", name, "--yes", out=self.out, timeout=900, service=True)
+        return code if os.path.isfile(os.path.join(code, "bin", "hub")) else None
+
+    def second_hub(self):
+        """--instance next to a main hub: `hub instance new <name>` of the main hub (spec of several hubs §2.5) — its
+        folders, ports, service and command, on the main hub's code and environment."""
+        r = self.hub(self.main_code(), "instance", "new", self.args["--instance"], "--yes", out=self.out, timeout=900,
+                     service=True)
         return OK if r.returncode == 0 else FAILED
+
+    def alone(self, state):
+        """--instance with no main hub on this machine: what `hub instance new` takes from the main hub (its code,
+        environment, build key and channel) this line has itself — its anchor (core/instance.setup: the folders, the
+        ports past every hub of the machine, the service and command) is written here, and the line goes on as for the
+        hub of that anchor (--as-instance): its own layer, service, commands and settings."""
+        name = self.args["--instance"]
+        config = instance.folders(name)["config"]
+        made = [p for p in (state, config) if not os.path.lexists(p)]   # what a failed run takes back (undo_alone)
+        try:
+            self.anchor = instance.setup(name, os.path.join(state, "code"), kind="layer", platform=self.os,
+                                         browsers=["mac"] if self.os == "mac" else ())
+            self.alone_made = (name, made) if state in made else None
+        except ValueError as e:   # the name is another hub's, the folder holds a hub without an anchor, no free ports
+            raise Refused(t("cli.oneline.alone_failed", name=name, error=str(e))) from None
+        self.state, self.instance, self._ports = state, name, None
+        self.args = {**self.args, "--as-instance": name}
+        os.environ["HUB_STATE_DIR"], os.environ["HUB_CONFIG_DIR"] = state, self.anchor["config_dir"]
+        self.log(f"no main hub here: the hub {name} on its own in {state}")
+
+    alone_made = None   # (name, [the folders this run made]) of a hub alone() put its anchor in place for
+
+    def undo_alone(self):
+        """A run of alone() that stopped before the hub was this install's (a port taken, a step failed): its anchor, its
+        registry entry and the folders it made go, as `hub instance new` takes back a hub it did not bring up — else the
+        machine would list a hub with nothing installed (the desktop app would open its window, not its setup)."""
+        if not self.alone_made or ours(self.state):
+            return
+        name, made = self.alone_made
+        with contextlib.suppress(Exception):
+            if any(e["name"] == name and instance._same(e["state"], self.state) for e in instance.entries()):
+                instance.unregister(name)
+        for path in made:
+            platforms.current.rmtree(path)
+        self.log(f"the hub {name} was not put in place: its anchor and folders taken back")
 
 
 @contextlib.contextmanager
@@ -1625,11 +1878,11 @@ def holds_hub(state):
         or bool(platforms.current.service_unit(state))
 
 
-def foreign(state):
+def foreign(state, app=False):
     """The words of a hub the line does not take: another install's, or a hub's data nothing runs (its hub moved to
-    another machine) — said as such."""
-    return t("cli.oneline.foreign" if platforms.current.service_unit(state) else "cli.oneline.foreign_stopped",
-             state=state)
+    another machine) — said as such; app: the desktop app's window (words(): no flag of the line)."""
+    key = "cli.oneline.foreign" if platforms.current.service_unit(state) else "cli.oneline.foreign_stopped"
+    return t(key + "_app" if app else key, state=state)
 
 
 def move_line(server, key, name, windows):
@@ -1788,13 +2041,16 @@ def main(argv, **kw):
     job = Install(args, **kw)
     job.argv = [a for a in argv if a != "--handed"]
     job.look = _terminal_look(job)
+    code = FAILED
     try:
         code = job.early()
-        return job.main() if code is None else code
+        code = job.main() if code is None else code
+        return code
     except Refused as e:
         job.failed(str(e), str(e))
         return FAILED
     except KeyboardInterrupt:
+        code = 130
         return 130
     except Exception as e:  # noqa: BLE001 — a person reads it: the step and the cause, the traceback in the log
         import traceback
@@ -1804,6 +2060,9 @@ def main(argv, **kw):
                    t("cli.oneline.failed", step=job.step, error=error, log=job.environ.get("HUB_INSTALL_LOG") or ""))
         return FAILED
     finally:
+        if code != OK:
+            with contextlib.suppress(Exception):
+                job.undo_alone()
         job._ui(lambda look: look.end())
 
 
