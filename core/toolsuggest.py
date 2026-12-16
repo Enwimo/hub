@@ -365,15 +365,17 @@ def _settle(st, sess, ev, kind):
             granted(sess, item["tool"])
         if state:
             _close(st, sess, item, ev["ts"], state)
-        elif kind == "turn.result" and not item.get("task") and _its_turn(sess, item):
+        elif kind == "turn.result" and not item.get("task") and _its_turn(st, sess, item):
             item["ended"] = True
 
 
-def _its_turn(sess, item):
-    """The turn that ends is the one the advice came up in (a step's: the running one; the owner's message: a turn
-    begun after it — not the turn that ran while his message waited in the queue)."""
-    seq = sess.get("turn_seq") or 0
-    return seq >= item["turn"] if "turn" in item else seq > item.get("after", 0)
+def _its_turn(st, sess, item):
+    """The turn that ends is the one the advice came up in: a step's — the running one; the owner's message — the turn
+    that took it (inserted into the running one, or the next), not one that ran while it waited in the queue."""
+    if "turn" in item:
+        return (sess.get("turn_seq") or 0) >= item["turn"]
+    msg = st["messages"].get(str(item.get("evidence"))) or {}
+    return msg.get("state") not in ("queued", "aside", "typing")
 
 
 def say_brief(st, me, text, given, sent=True):
@@ -389,9 +391,11 @@ def brief_hint(st, lead, text, given):
     if not st.get("tool_suggest"):
         return []
     lead = lead or {"name": "", "tools": [], "requests": [], "kit": {}}
-    given = set(given or [])   # --tools may give a short name (the core resolves it): design for design@shop
+    given = {str(g).lower() for g in given or []}   # --tools may give a short name the core resolves: design, Design
+    gave = lambda t: t.lower() in given or _entry_name(t) in given \
+        or str(st["catalog"][t].get("plugin_name") or "").lower() in given  # noqa: E731
     out = []
-    for tid, n in named(st, text, [t for t in candidates(st, lead) if t not in given and _entry_name(t) not in given]).items():
+    for tid, n in named(st, text, [t for t in candidates(st, lead) if not gave(t)]).items():
         risky = bool((with_risk(st, st["catalog"][tid]) or {}).get("risk"))
         out.append(BRIEF_HINT.format(name=n, tool=tid, risky=BRIEF_RISKY if risky else ""))
     return out

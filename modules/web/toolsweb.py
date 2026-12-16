@@ -76,8 +76,8 @@ def _approve_shown(web, name, items):
     approves only what it still holds as shown. The answer: {tool: "ok" | the core's refusal}."""
     got = {}
     for item in items[:20]:   # a request without an id (a lead's card, one from before the update) goes by its fp alone
-        if not isinstance(item, dict) or not isinstance(item.get("tool"), str):
-            continue
+        if not isinstance(item, dict) or not isinstance(item.get("tool"), str) or not _shown(item):
+            continue   # nothing of what was shown: not an answer to rows on a screen
         code, out = web.put_decided("tools.approved", name, {"tool": item["tool"], **_shown(item)})
         got[item["tool"]] = "ok" if code == 202 else out
     return (202 if got else 409), {"ok": bool(got), "items": got}

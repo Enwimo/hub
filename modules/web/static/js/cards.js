@@ -163,10 +163,13 @@ export function toolsCard(s, reqs) {
     paint();
     const yes = button("primary", "allow", t("web.cards.connect")), no = button("", "deny", t("web.cards.decline"));
     const done = (text) => { row.classList.add("sent"); yes.disabled = no.disabled = true; row.append(el("p", "sent-line", text)); };
+    // a refusal keeps the row open: the conditions it shows are fresh again for the next press
+    const refused = (text) => { err.textContent = text; shown.info = S.snap.catalog[r.tool] || shown.info; paint(); };
     yes.addEventListener("click", async () => {
+      err.textContent = "";
       if (!stillShown(shown, r, paint, err)) return;
       const got = await post("/api/tools", { session: s.name, tool: r.tool, action: "approve", ...shownOf(r, shown.info) });
-      if (got.error) err.textContent = got.error; else done(t("web.cards.tools_connected", { tool: r.tool }));
+      if (got.error) refused(got.error); else done(t("web.cards.tools_connected", { tool: r.tool }));
     });
     no.addEventListener("click", async () => {
       const got = await post("/api/tools", { session: s.name, tool: r.tool, action: "deny" });
@@ -175,19 +178,25 @@ export function toolsCard(s, reqs) {
     const btns = el("div", "btns");
     btns.append(yes, no);
     row.append(what, btns);
-    Object.assign(row, { __done: done, __shown: shown, __paint: paint, __open: () => !yes.disabled });
+    Object.assign(row, { __done: done, __refused: refused, __shown: shown, __paint: paint, __open: () => !yes.disabled });
     return row;
   });
   const all = button("primary", "allow", t("web.cards.tools_all")), btns = el("div", "btns tools-card-all");
   all.addEventListener("click", async () => {
+    err.textContent = "";
     const open = reqs.map((r, i) => [r, rows[i]]).filter(([, row]) => row.__open());
+    if (!open.length) { all.disabled = true; return; }   // every row is answered already
     // every row as it is on the screen; one whose conditions changed shows the new ones and nothing is sent
     if (!open.map(([r, row]) => stillShown(row.__shown, r, row.__paint, err)).every(Boolean)) return;
     const items = open.map(([r, row]) => ({ tool: r.tool, ...shownOf(r, row.__shown.info) }));
     const got = await post("/api/tools", { session: s.name, action: "approve", items });
     const by = got.data?.items || {};
     if (!Object.keys(by).length) { err.textContent = got.error || t("web.api.rejected"); return; }
-    reqs.forEach((r, i) => { if (r.tool in by) rows[i].__done(by[r.tool] === "ok" ? t("web.cards.tools_connected", { tool: r.tool }) : String(by[r.tool]?.error ?? by[r.tool])); });
+    reqs.forEach((r, i) => {
+      if (!(r.tool in by)) return;
+      if (by[r.tool] === "ok") rows[i].__done(t("web.cards.tools_connected", { tool: r.tool }));
+      else rows[i].__refused(`${r.tool}: ${by[r.tool]?.error ?? by[r.tool]}`);
+    });
   });
   btns.append(all, el("span", "hint", t("web.cards.tools_all_hint", { count: reqs.length })));
   f.append(...rows, err, btns);

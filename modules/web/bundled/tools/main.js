@@ -328,8 +328,8 @@ function headerButton(root, snap, ctx) {
 
 function open(name) {
   want.add(name);
-  openNow.add(name);
   const ctx = asides.get(name);
+  if (ctx) openNow.add(name);   // only a drawn session's panel opens: a stale mark would pop it open on a later visit
   // the panel may count as open already (a wide screen keeps it open) while its slot was empty: draw it now as well
   if (ctx) { ctx.open(); ctx.redraw?.(); } else hub.redraw();
 }

@@ -47,8 +47,9 @@ class Suggest(unittest.TestCase):
     def says(self, text, to="maps"):
         return self.ev("message.received", None, to=to, text=text, channel="web", owner=True)
 
-    def busy(self, name="maps"):
-        self.ev("turn.started", name, marker=None)
+    def busy(self, name="maps", marker=None):
+        """A turn begins; marker — the message it takes (the host types it: delivered)."""
+        self.ev("turn.started", name, marker=marker)
         self.assertEqual(self.st["sessions"][name]["state"], "busy")
 
     def step(self, command, name="maps"):
@@ -149,7 +150,7 @@ class Suggest(unittest.TestCase):
 
     def test_without_a_task_it_ends_with_the_next_turn_after_its_own(self):
         self.says("connect conduit")
-        self.busy()
+        self.busy(marker=f"m{self.seq}")
         self.ev("turn.result", "maps", result="done", subtype="success")
         self.assertEqual(len(self.open_()), 1, "the owner may still press after the turn")
         self.busy()
@@ -159,8 +160,9 @@ class Suggest(unittest.TestCase):
         # review: the turn running while his message waited ended, the message's own turn began — and the band went
         self.busy()
         self.says("connect conduit")
+        mid = f"m{self.seq}"
         self.ev("turn.result", "maps", result="done", subtype="success")
-        self.busy()   # the turn that takes his message
+        self.busy(marker=mid)   # the turn that takes his message
         self.assertEqual(len(self.open_()), 1)
         self.ev("turn.result", "maps", result="done", subtype="success")
         self.assertEqual(len(self.open_()), 1, "he may still press after it")
