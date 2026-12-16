@@ -49,22 +49,33 @@ def log_result(sess, seq, ts, text):
     """A turn result on the engine the session is on, for the note of the next switch: the last LOG, the newest one
     long and masked; the time of the last one dropped (engine_log_from) — a message delivered before it is older than
     the kept results."""
-    log = [{**r, "text": r["text"][:LOG_TEXT]} for r in sess.get("engine_log") or []]
+    log = [{**r, "text": redact.mask(r["text"])[:LOG_TEXT]} for r in sess.get("engine_log") or []]   # a core before
+    # this one kept them unmasked: masked before the cut too
     log.append({"seq": seq, "ts": ts, "text": clip(redact.mask(text))})
     if len(log) > LOG:
         sess["engine_log_from"] = log[-LOG - 1].get("ts") or 0
     sess["engine_log"] = log[-LOG:]
 
 
-def talk(st, sess, since, log):
-    """[line] of the talk since `since`, oldest first: delivered messages to the session (not built-in commands, not
-    an earlier note) and the results of log, the newest that fit TALK. A result kept by a core before the time field
-    goes after the messages."""
-    items = [(m.get("since") or m["created"], f"- {m['id']}{m.get('origin') or ''}: " + _said(m["text"]))
-             for m in st["messages"].values()
-             if m["session"] == sess["name"] and m["state"] == "delivered" and m["created"] > since
-             and isinstance(m.get("text"), str) and not m.get("command") and not m.get("builtin") and AT not in m]
-    items += [(row.get("ts") or float("inf"), T("core.enginenote.you", "- you: ") + _said(row["text"]))
+def _delivered(m):
+    """When a delivered message came to the session (its last move), else when it was made."""
+    return m.get("since") or m["created"]
+
+
+def _told(m, name, since, skip):
+    """A message of the talk: delivered to the session after since, words (not a built-in command), not a note."""
+    return m["session"] == name and m["state"] == "delivered" and _delivered(m) > since \
+        and isinstance(m.get("text"), str) and not m.get("command") and not m.get("builtin") and AT not in m \
+        and m["id"] not in skip
+
+
+def talk(st, sess, since, log, skip=()):
+    """[line] of the talk delivered after `since`, oldest first: messages to the session (not built-in commands, not a
+    note — AT, or in skip: one of a core before the mark) and the results of log, the newest that fit TALK. A result
+    kept by a core before the time field goes after the messages."""
+    items = [(_delivered(m), f"- {m['id']}{m.get('origin') or ''}: " + _said(m["text"]))
+             for m in st["messages"].values() if _told(m, sess["name"], since, skip)]
+    items +=[(row.get("ts") or float("inf"), T("core.enginenote.you", "- you: ") + _said(row["text"]))
               for row in log]
     items.sort(key=lambda x: x[0])
     kept, size = [], 0
@@ -102,10 +113,11 @@ def _waits(sess, ts):
 def text(st, sess, was, to, back, log, ts, prev=None, log_from=None):
     """The note's text. was/to — the engines; back — its earlier conversation on `to`; log, log_from — what log_result
     kept on the engine it leaves (taken off the session at the switch); prev — the earlier switch's note, if the state
-    still has it: going back, the talk before that switch is in the conversation it returns to."""
+    still has it: the talk starts at that switch — going back, what came before it is in the conversation it returns
+    to, and in a new one its answers are gone (the log is taken at every switch)."""
     old, new, name = engines.label(was), engines.label(to), sess["name"]
-    since = (prev.get(AT) or prev["created"]) if back and prev and prev.get("session") == name else 0
-    since = max(since, log_from or 0)
+    prev = prev if prev and prev.get("session") == name else None
+    since = max((prev.get(AT) or prev["created"]) if prev else 0, log_from or 0)
     out = T("core.reducer.engine_note_head", "Your engine changed: {old} -> {new}. ").format(old=old, new=new)
     out += (T("core.reducer.engine_note_back", "This is your earlier conversation on {new}; it does not have what you did "
                                                "on {old} since.") if back else
@@ -117,7 +129,7 @@ def text(st, sess, was, to, back, log, ts, prev=None, log_from=None):
     if did:
         out += T("core.reducer.engine_note_task", " Your open task: {id} (hub task show {id}).").format(id=did)
     out += _waits(sess, ts)
-    lines = talk(st, sess, since, log)
+    lines = talk(st, sess, since, log, (prev["id"],) if prev else ())
     if lines:
         out += T("core.enginenote.talk", "\nYour recent talk, oldest first (long items are cut in the middle):")
         out += "".join("\n" + line for line in lines)

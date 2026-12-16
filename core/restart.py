@@ -24,7 +24,7 @@ wait for it.
 """
 import re
 
-from core import chain, coretext, cutout, forms, guards, langdata, modrun
+from core import chain, coretext, cutout, enginenote, forms, guards, langdata, modrun
 from core.coretext import T
 from core.tools import Rejected
 
@@ -528,7 +528,7 @@ def lets_through(st, m):
     """A message the hold does not keep: the owner's words — his own, a task with his words (`--for`), whatever the hub
     session sends (it passes his requests on) — and urgent ones; the note after an engine switch too (enginenote.AT):
     held, the owner's line went before it and the new engine started without it."""
-    if m.get("from_owner") or m.get("urgent") or "engine_at" in m:
+    if m.get("from_owner") or m.get("urgent") or enginenote.AT in m:
         return True
     if ((st.get("delegations") or {}).get(m.get("delegation") or "") or {}).get("for"):
         return True

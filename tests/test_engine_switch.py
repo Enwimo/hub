@@ -371,6 +371,42 @@ class Talk(Base):
         self.switch()
         self.assertTrue(restart.lets_through(self.st, self.note()))
 
+    def test_a_line_queued_before_the_switch_and_read_after_it_is_told_back(self):
+        # made while the old engine's turn ran, delivered on the new one: the conversation it goes back to never saw it
+        busy = self.send("long job")
+        self.ev("turn.started", "maps", marker=busy)
+        self.ev("session.model_set", "maps", model="codex/gpt-9-astra", **OWN)
+        late = self.send("and then the legend")
+        self.ev("turn.result", "maps", text="migrated the store")
+        self.ev("turn.stopped", "maps")
+        self.up("codex")
+        self.talk_turn(self.note()["id"], "noted")
+        self.talk_turn(late, "drew the legend")
+        back = self.switch("default", "claude")
+        self.assertIn("and then the legend", back)
+        self.assertIn("drew the legend", back)
+
+    def test_a_new_conversation_after_two_moves_gets_no_unanswered_requests(self):
+        self.talk_turn(self.send("cache zoom 3"), "cached zoom 3")
+        self.switch()
+        self.talk_turn(self.note()["id"], "noted")
+        self.talk_turn(self.send("fix the seam"), "fixed the seam")
+        self.ev("session.model_set", "maps", model="default", **OWN)
+        self.ev("host.done", "maps", do="spawn", result="spawned", engine="claude", conversation="lost")
+        text = self.note()["text"]
+        self.assertIn("a new conversation on Claude Code", text)
+        self.assertIn("fix the seam", text)
+        self.assertNotIn("cache zoom 3", text)   # its answer went with the first move
+
+    def test_a_note_of_an_earlier_core_is_not_talk(self):
+        self.talk_turn(self.send("cache zoom 3"), "cached zoom 3")
+        self.switch()
+        self.note().pop("engine_at")   # as a core before the mark made it
+        self.talk_turn(self.note()["id"], "noted")
+        self.talk_turn(self.send("fix the seam"), "fixed the seam")
+        back = self.switch("default", "claude")
+        self.assertEqual(back.count("Your engine changed"), 1)
+
     def test_earlier_notes_are_not_talk(self):
         self.talk_turn(self.send("cache zoom 3"), "cached zoom 3")
         self.switch()
