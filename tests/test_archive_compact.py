@@ -471,17 +471,22 @@ class Compact(unittest.TestCase):
         gzip_archive(path)
         with archivefile.open_archive(path) as f:   # longer than the planned one: the old ranges all fit in it
             theirs = b"\n" * 7 + f.read()
-        real = archivefile.rewrite
+        import contextlib
+        real, done = archivefile.open_archive, []
 
-        def rewrite(p, chunks, backup_dir=None, expect=None):
-            # scrub's replacement comes once the plan is made and its .gz closed (Windows refuses to replace a file a
-            # reader holds open), before compact reads the kept ranges
-            tmp = path + ".other"
-            with open(tmp, "wb") as out, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as g:
-                g.write(theirs)
-            os.replace(tmp, path + ".gz")
-            return real(p, chunks, backup_dir, expect)
-        with mock.patch.object(archivefile, "rewrite", rewrite):
+        @contextlib.contextmanager
+        def open_archive(p):
+            # scrub's replacement comes as the plan's reading closes the .gz (Windows refuses to replace a file a
+            # reader holds open): after the plan, before anything compact does next
+            with real(p) as f:
+                yield f
+            if not done:
+                done.append(p)
+                tmp = path + ".other"
+                with open(tmp, "wb") as out, gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as g:
+                    g.write(theirs)
+                os.replace(tmp, path + ".gz")
+        with mock.patch.object(archivefile, "open_archive", open_archive):
             with self.assertRaises(archivefile.Changed):
                 journal.compact(path)
         with archivefile.open_archive(path) as f:
