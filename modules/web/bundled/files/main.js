@@ -147,6 +147,29 @@ function groupSelect(g) {
   return s;
 }
 
+// the way out, back to where the section was opened from (a chat, the list; the page keeps it — open's ctx.close):
+// × at the end of the head on a wide screen, "‹" before the title on a phone, Esc on both
+let closeView = null;
+function leave() {
+  if (closeView) closeView(); else location.hash = "#/sessions";
+}
+function exitButton(cls, icon, label) {
+  const b = el("button", "flib-ib " + cls);
+  b.type = "button";
+  b.setAttribute("aria-label", label);
+  b.title = label;
+  b.append(hub.icon(icon));
+  b.addEventListener("click", leave);
+  return b;
+}
+const FIELD = "input, textarea, select, [contenteditable], [role=menu], .menu, dialog";
+function onKey(e) {
+  if (e.key !== "Escape" || e.defaultPrevented || !root?.isConnected || !/^#\/x\/files(\?|$)/.test(location.hash)) return;
+  if (document.querySelector("dialog[open], #flib-viewer") || e.target.closest?.(FIELD)) return;   // its own Esc first
+  e.preventDefault();
+  leave();
+}
+
 function headTools() {
   const box = el("div", "flib-tools");
   const sort = el("select", "flib-select");
@@ -225,7 +248,8 @@ function paint() {
   const g = data?.groups;
   parts.side.replaceChildren(...groupList(g));
   const title = el("h2", "flib-title", hub.t("web.library.title"));
-  parts.head.replaceChildren(title, groupSelect(g), typed?.node || "", headTools());
+  parts.head.replaceChildren(exitButton("flib-back", "back", hub.t("web.menu.back")), title, groupSelect(g), typed?.node || "",
+    headTools(), exitButton("flib-close", "close", hub.t("web.library.close_viewer")));
   parts.tabs.replaceChildren(lib.tabs(hub, data?.counts, q.type, (k) => setQ("type", k)));
   parts.notes.replaceChildren(...notes());
   const grid = el("div", view === "list" ? "flib-list" : "flib-grid");
@@ -255,9 +279,12 @@ export default function register(h) {
     },
     show() { begin(); },
     hide() { clearTimeout(timer); },
-    open(r, params) {   // "All the agent's files" of a chat's panel: hub.go("files", { group: "agent:<name>" })
+    open(r, params, ctx) {   // "All the agent's files" of a chat's panel: hub.go("files", { group: "agent:<name>" })
+      if (typeof ctx?.close === "function") closeView = ctx.close;
       if (typeof params?.group === "string" && params.group && params.group !== q.group) { q.group = params.group; q.type = "all"; reload(); }
     },
   });
+  document.removeEventListener("keydown", onKey);   // a registration made again keeps one listener
+  document.addEventListener("keydown", onKey);
   if (hub.capabilities?.sessionActions) registerPanel(hub);   // an older page has no item in the chat's menu for it
 }

@@ -139,6 +139,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   new journal). On a phone it looked like scrolling into a dark void, then the chat came back from its top. The page
   now keeps the chat on screen while the hub reads its journal again and keeps your place in it. The phone app's
   connection also no longer drops while the hub is busy. Takes effect after `hub restart web`; the app needs no update
+- "Files" now has a visible way out: × at the right of its header (on a phone, "←" before the title), or Esc. Each
+  goes back to the chat or list you opened "Files" from. A file's line no longer breaks off where the agent named a
+  path ("the draft is in"): a path inside the words now shows as the file's name ("the draft is in draft.md"). The
+  history is read again once for that. Reload the page; the line under a file needs `hub restart web`
 
 ### For sessions
 - Need a skill, an MCP server or an access the hub has: `hub tools request <id> "<why>"` at once — the core asks the owner

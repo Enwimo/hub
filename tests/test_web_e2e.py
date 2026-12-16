@@ -23935,6 +23935,38 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[7]["eval"], [False, False], got)         # gathered, and no pill to press
         self.assertEqual(got[-1]["errors"], [])
 
+    def test_files_closes_back_to_where_it_was_opened(self):
+        """The section has a way out: × at the end of its head on a wide screen, "←" before the title on a phone, and Esc;
+        each goes back to the chat it was opened from (16.12: the owner did not see how to close it)."""
+        d = tempfile.mkdtemp(prefix="library-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)   # portable: a temp folder of one plain file
+        with open(os.path.join(d, "plan.md"), "w") as f:
+            f.write("# Plan\n")
+        self.ev("session.requested", "a", session_id="s-a", cwd=d)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("session.said", "a", text=f"The plan: {os.path.join(d, 'plan.md')}")
+        self.settle()
+        names = "[...document.querySelectorAll('#nav-extra .srow.nav .nm')].map((n) => n.textContent)"
+        tile = "document.querySelectorAll('.flib-grid > *').length === 1"
+        seen = "[...document.querySelectorAll('.flib-top .flib-close, .flib-top .flib-back')].map((b) => [b.className, b.offsetParent !== null])"
+        enter = "(location.hash = '#/x/files', 1)"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": f"{names}.includes('Files')"},
+                        {"eval": enter}, {"until": tile}, {"eval": seen},
+                        {"eval": "(document.querySelector('.flib-close').click(), 1)"},
+                        {"until": "location.hash === '#/s/a'"},
+                        {"eval": enter}, {"until": tile}, {"key": "Escape"},
+                        {"until": "location.hash === '#/s/a'"},
+                        {"size": [390, 844]}, {"eval": enter}, {"until": tile}, {"eval": seen},
+                        {"eval": "(document.querySelector('.flib-back').click(), 1)"},
+                        {"until": "location.hash === '#/s/a'"},
+                        {"errors": 300})
+        self.assertEqual(got[4]["eval"], [["flib-ib flib-back", False], ["flib-ib flib-close", True]], got)   # × on a wide screen
+        self.assertTrue(got[6]["until"], got)                                 # × went back to the chat
+        self.assertTrue(got[10]["until"], got)                                # and Esc
+        self.assertEqual(got[14]["eval"], [["flib-ib flib-back", True], ["flib-ib flib-close", False]], got)   # "←" on a phone
+        self.assertTrue(got[16]["until"], got)
+        self.assertEqual(got[-1]["errors"], [])
+
     def test_the_files_of_a_chat_open_from_its_more_menu(self):
         """A chat's "Files" panel: the first item of the chat's "More" menu opens it (no button of its own in the header);
         it lists this chat's files only, the item shows it checked, × closes it and the panel is gone."""

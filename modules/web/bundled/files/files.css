@@ -25,6 +25,12 @@
   color: var(--muted-foreground); cursor: pointer; }
 .flib-ib[aria-pressed="true"] { background: var(--muted-2); color: var(--foreground); }
 .flib-ib .icon { width: 18px; height: 18px; }
+.flib-ib:hover { background: var(--muted); color: var(--foreground); }
+.flib-ib:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* the way out: × at the end of the head on a wide screen, "‹" before the title on a phone (the media rule below) */
+.flib-back { display: none; }
+.flib-close { margin-inline-start: 8px; }
+[dir="rtl"] .flib-back .icon { transform: scaleX(-1); }
 .flib-tabs { display: flex; gap: 6px; padding: 8px 20px; overflow-x: auto; scrollbar-width: none; }
 .flib-tab { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: 16px;
   background: none; color: var(--muted-foreground); font: inherit; white-space: nowrap; cursor: pointer; }
@@ -125,6 +131,8 @@
   .flib { grid-template-columns: minmax(0, 1fr); }
   .flib-side { display: none; }
   .flib-groups, .flib-search { display: flex; }
+  .flib-back { display: grid; width: 44px; margin-inline: -12px -6px; }
+  .flib-close { display: none; }
   .flib-search { flex: 1 1 100%; order: 5; }
   .flib-top { padding: 10px 14px 2px; }
   .flib-tabs, .flib-notes { padding-inline: 14px; }
