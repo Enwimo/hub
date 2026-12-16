@@ -26,6 +26,19 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build.
+- The hub can keep its old journal archives compressed: about five times less disk, nothing lost. Turn it on in
+  "Settings → General → Advanced" ("Keep old journal archives compressed") or with `hub journal compress --apply`: the
+  archives older than a week become gzip files of the same bytes, one at a time in the background, the last week stays
+  as it is. The feed's past, search, "Flow" and spending read them as before. `hub journal compress` alone counts what
+  it would free. Before going back to an earlier version, `hub journal decompress --apply` makes them plain again (an
+  earlier version does not see compressed archives: its feed past would end a week back). Off by default; takes
+  effect after the update's restart.
+
+### For sessions
+- Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
+  with `zgrep`, `zcat` or `rg -z`; in Python list them with `journal.archives(state_dir)` (the same names as before)
+  and open them with `core.archivefile.open_archive(path)`. A plain `glob("journal-*.jsonl")` and `grep` see only the
+  plain ones.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
