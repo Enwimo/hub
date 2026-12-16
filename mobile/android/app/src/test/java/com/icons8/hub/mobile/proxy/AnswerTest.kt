@@ -41,6 +41,16 @@ class AnswerTest {
     }
 
     @Test
+    fun onlyTheSignOutThatWentThroughWipesWhatThePhoneKeeps() {
+        assertTrue(Answer.signedOut(true, "POST", "/api/signout", 200))
+        assertTrue(Answer.signedOut(true, "POST", "/api/signout?x=1", 204))
+        assertFalse(Answer.signedOut(true, "POST", "/api/signout", 403))
+        assertFalse(Answer.signedOut(true, "GET", "/api/signout", 200))
+        assertFalse(Answer.signedOut(false, "POST", "/api/signout", 200))   // Files' origin
+        assertFalse(Answer.signedOut(true, "POST", "/api/signin", 200))
+    }
+
+    @Test
     fun theFirstAskOfAKeptFileWithACopyInItsLanguageIsAnsweredFromThePhone() {
         val f = Files(copies = mapOf("doc" to "el"), any = true)
         val r = Answer.route(true, "GET", "/", "el", f)

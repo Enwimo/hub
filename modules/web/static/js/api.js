@@ -11,6 +11,11 @@ import { shareTextScale } from "./textscale.js";
 import { lead, leads, setLive } from "./tabs.js";
 import { on as appCache, live as cacheGone, saveSoon } from "./appcache.js";
 import { markState } from "./appstate.js";
+import { on as appData, kept as keptByApp } from "./appdata.js";
+
+// the phone app with its own outbox (AgentsHubData/1): a request with a client_id says it in a header too, so the app's
+// proxy may keep the words until the hub answers (spec d3626933 §2.4); elsewhere nothing more is sent
+const withClientId = (headers, cid) => (appData && cid ? { ...headers, "X-Hub-Client-Id": cid } : headers);
 
 // the version of this page's own files (/static/v/<ver>/js/api.js): the phone app may start a page from its stored
 // document, an earlier copy — the snapshot's page_v says when it is behind (reloadIfUpdated)
@@ -105,6 +110,8 @@ export function account() {
   const b = $("conn");
   if (!b) return;
   const notes = [];
+  // the page's server stopped reading the journal (core/tail.py: it retries): the feed stands until it reads again
+  if (S.connOk && S.snap?.reader?.ok === false) notes.push(t("web.api.note_reader"));
   if (S.connOk && staleVersion()) notes.push(t("web.api.note_update"));
   const down = (S.snap?.browsers || []).filter((x) => !x.up && !x.idle).length;   // same as browsersDown() in browsers.js
   if (S.connOk && down) notes.push(down === 1 ? t("web.api.note_browser_down") : t("web.api.note_browsers_down", { count: down }));
@@ -324,10 +331,14 @@ export function signinGone(status, data) {
 export const refusal = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 // with type, the body is sent as is with this Content-Type (an attachment file); without it, JSON
-export async function post(path, body, type) {
+// keep — the caller follows a request the phone app keeps (cards.js an answer, as composer.js a message): its client_id
+// goes in the header too, and the app's "kept" comes back as {kept: true}
+export async function post(path, body, type, keep = false) {
   try {
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": type ?? "application/json", "X-Hub": "1" },
+    const headers = { "Content-Type": type ?? "application/json", "X-Hub": "1" };
+    const r = await fetch(path, { method: "POST", headers: keep ? withClientId(headers, body?.client_id) : headers,
       body: type === undefined ? bare(JSON.stringify(body)) : body });
+    if (keep && r.status === 503 && keptByApp(r)) return { kept: true, status: r.status };
     const data = await r.json().catch(() => ({}));
     signinGone(r.status, data);
     return r.ok ? { data } : { error: data.error || t("web.api.rejected"), status: r.status, data };
@@ -348,14 +359,16 @@ export function newClientId() {
 // data.id are the number and the message id), refused (the hub or the core refused with a reason, status 4xx — no point
 // repeating), queued (API 1.29: in the hub's mailbox, the core did not decide within 3 s — the outcome comes later,
 // receiptOf), unknown (no answer, a drop or a server failure — it may or may not have arrived: a retry with the same
-// client_id is safe); status is the response code, 0 — no response. While it is on its way the tab does not reload itself
-// on a new page version: the reload would cut the send off
+// client_id is safe), kept (the phone app holds it and sends it when the hub answers: appsend.js follows it); status is
+// the response code, 0 — no response. While it is on its way the tab does not reload itself on a new page version: the
+// reload would cut the send off
 export async function sendMessage(body) {
   const cid = typeof body?.client_id === "string" && body.client_id ? body.client_id : newClientId();
   awaitingReceipt(1);
   try {
-    const r = await fetch("/api/send", { method: "POST", headers: { "Content-Type": "application/json", "X-Hub": "1" },
+    const r = await fetch("/api/send", { method: "POST", headers: withClientId({ "Content-Type": "application/json", "X-Hub": "1" }, cid),
       body: bare(JSON.stringify({ ...body, client_id: cid })) });
+    if (r.status === 503 && keptByApp(r)) return { ok: true, receipt: "kept", client_id: cid, status: r.status };
     const data = await r.json().catch(() => ({}));
     // a hub before 1.29 answered {ok} without receipt — that means "accepted"
     if (r.ok) return { ok: true, receipt: data?.receipt === "queued" ? "queued" : "accepted", client_id: cid, status: r.status, data };

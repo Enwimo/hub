@@ -77,6 +77,15 @@ public enum ProxyAnswer {
         return .hub(kept: name, whole: !kept.has(name), stream: web && target.hasPrefix("/api/stream"))
     }
 
+    /// Where the page's "Sign out" posts (modules/web/signin.py).
+    public static let signout = "/api/signout"
+
+    /// The page's "Sign out" went through: what the phone keeps of this hub's page — its data and its outbox — goes with
+    /// the sign-in (spec d3626933 §2.4).
+    public static func signedOut(web: Bool, method: String, target: String, status: Int) -> Bool {
+        web && method == "POST" && path(target) == signout[...] && (200...299).contains(status)
+    }
+
     /// The window shows a failed request's reason only for the page's own document (Files' is their sheet's).
     public static func failTells(web: Bool, dest: String?) -> Bool { dest == "document" && web }
 
