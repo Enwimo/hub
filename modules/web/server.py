@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 if __name__ == "__main__":   # before the imports: output and files are UTF-8 under any locale
     import platforms
     platforms.current.utf8_mode([os.path.realpath(__file__)] + sys.argv[1:])
-from core import archivefile, board, catalog, coretext, cutout, forms, httpd, i18n, journal, limitresume, minihub, modelcall, modstate, owner, parking, pluginstyle, shown, spool, tools, views  # noqa: E402
+from core import archivefile, board, catalog, coretext, cutout, forms, httpd, i18n, journal, library, limitresume, minihub, modelcall, modstate, owner, parking, pluginstyle, shown, spool, tools, views  # noqa: E402
 import platforms  # noqa: E402
 from modules.voice import transcribe as voice  # noqa: E402
 from modules.jira import links as jira  # noqa: E402
@@ -197,6 +197,7 @@ class Web:
         self.view_lock, self._view = threading.Lock(), None   # shared snapshot build for event streams (stream_view)
         self.view_stalled = False   # its builder was not awaited within READ_WAIT: until it returns, streams build their own
         self.shown = shown.Index(state_dir)   # what /api/file serves — across the whole journal history (core/shown.py)
+        self.library = self.tail.rows = library.Library(state_dir)   # "Files" (core/library.py): the reader's rows go to it
         from core.history import History
         self.history = History(state_dir)  # the feed's past, loaded when scrolling up
         self.history.build_in_background()
@@ -3471,11 +3472,10 @@ class Web:
                     from modules.connect import web as connectweb
                     if connectweb.from_phone(self):
                         return self.send(200, json.dumps(connectweb.hello(web), ensure_ascii=False))
-                if self.path == "/api/connect":   # Settings -> General -> Phone (modules/connect/web.py)
-                    from modules.connect import web as connectweb
-                    return self.send(200, json.dumps(connectweb.status(web, self), ensure_ascii=False))
-                if self.path in plainget.PLAIN:   # signin, health, instances, secrets (modules/web/plainget.py)
+                if self.path in plainget.PLAIN:   # signin, health, connect, instances, secrets (modules/web/plainget.py)
                     return self.send(200, json.dumps(plainget.PLAIN[self.path](web, self), ensure_ascii=False))
+                if route := plainget.ROUTES.get(self.path.split("?")[0]):   # library: a query, its own status
+                    return self.send(*route(web, self))
                 if self.path in ("/", "/index.html"):
                     if self.headers.get("Accept-Language"):   # a person's browser; a probe of the port (hub instance) sends none
                         web.came(i18n.negotiate(self.headers["Accept-Language"]))

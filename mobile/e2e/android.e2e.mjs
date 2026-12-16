@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import * as pixels from "./ink.mjs";
 import * as views from "./views.mjs";
 import * as grab from "./grabs.mjs";
+import { filesStep } from "./files.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.join(here, "..", "..");
@@ -781,6 +782,10 @@ test("Files open over the hub's page, back returns to the page as it was", { ski
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
 });
+
+// "Files" in the app (files.mjs): the section fits the phone, a document opens in the Files sheet, a chat's panel opens
+test("Files: the section fits the window, a document opens in the Files sheet, a chat's panel from its menu", { skip, timeout: 180000 }, () =>
+  filesStep({ adb, cdp, until, sleep, screen, windowPage, relaunch, shots, devtools, tmp, core: HUB_CORE }));
 
 // a secret card (core/secretcard.py) in the hub's window: the value typed on the phone's keyboard into the card's field
 // goes into the stand's vault, and the journal, the page's log and the screen after the save hold no trace of it (no
