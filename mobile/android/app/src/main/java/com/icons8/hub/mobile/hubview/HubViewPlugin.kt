@@ -312,7 +312,8 @@ class HubViewPlugin : Plugin() {
         val ask = Any()
         e.asking.set(ask)
         ui.postDelayed({
-            if (beside && !e.window.loading.covering) return@postDelayed
+            // (a failure the screen says already — no network, a broken channel — stays as it is)
+            if (beside && (!e.window.loading.covering || e.window.loading.stage == LoadingView.Stage.FAILED)) return@postDelayed
             if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@postDelayed
             helloFailed(call, e, hubPaths, webBase, "unreachable")
         }, HELLO_FOR)

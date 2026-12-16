@@ -356,7 +356,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         e.asking = ask
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.helloFor) { [weak self] in
             guard let self, self.isLive(e), e.asking == ask else { return }
-            if beside, !e.window.loading.covering { return }
+            // (a failure the screen says already — no network, a broken channel — stays as it is)
+            if beside, !e.window.loading.covering || e.window.loading.stage == .failed { return }
             e.asking = nil
             self.helloFailed(call, e, "unreachable")
         }

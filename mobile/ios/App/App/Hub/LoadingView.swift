@@ -24,7 +24,7 @@ final class LoadingView: UIView {
     private let status = UILabel()
     private let actions = UIStackView()
     /// "Try again": only once it stopped; "Back to hubs" is there with the long wait's words too.
-    private var again: UIButton!
+    private var retryButton: UIButton!
     /// The counted wait's words are there (its `late` passed).
     private var said = false
 
@@ -63,8 +63,8 @@ final class LoadingView: UIView {
         status.numberOfLines = 0
         actions.axis = .vertical
         actions.spacing = 8
-        again = button(Self.text("loading_retry"), primary: true) { [weak self] in self?.onRetry?() }
-        actions.addArrangedSubview(again)
+        retryButton = button(Self.text("loading_retry"), primary: true) { [weak self] in self?.onRetry?() }
+        actions.addArrangedSubview(retryButton)
         actions.addArrangedSubview(button(Self.text("loading_back"), primary: false) { [weak self] in self?.onBack?() })
         body.addArrangedSubview(title)
         body.addArrangedSubview(status)
@@ -181,7 +181,7 @@ final class LoadingView: UIView {
     /// one (the owner, 16.12 — it waited for the hello's or the state's time limit). For VoiceOver the plates keep their
     /// one label, the button is its own element beside them.
     private func backToHubs() {
-        again.isHidden = true
+        retryButton.isHidden = true
         actions.isHidden = false
         title.isAccessibilityElement = false
         status.isAccessibilityElement = false
@@ -234,7 +234,7 @@ final class LoadingView: UIView {
         layer.removeAllAnimations()
         body.layer.removeAllAnimations()
         skeleton.isHidden = true   // the words on the bare ground: plates under them would read as a list that is there
-        again.isHidden = false
+        retryButton.isHidden = false
         actions.isHidden = false
         title.isAccessibilityElement = true
         status.isAccessibilityElement = true
