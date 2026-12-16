@@ -372,25 +372,9 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
         if not part:
             break
         rest += part
-    # <dir>/drop-sends: a message to the hub is cut with no answer while the mark is there (no way to the hub for the
-    # owner's words; the page itself still comes) — the phone app's outbox keeps them
-    if port == ports["web"] and lines[0].startswith(b"POST /api/send ") and os.path.exists(os.path.join(d, "drop-sends")):
-        log_request(d, lines[0].decode(errors="replace") + " dropped", "-")
-        return False
-    slow = os.path.join(d, "slow-stream")   # a big hub's first state, megabytes through the channel: it comes late
     stream = port == ports["web"] and lines[0].startswith(b"GET /api/stream")
-    if stream and os.path.exists(slow):
-        time.sleep(float(open(slow).read().strip() or 6))
-    # <dir>/hold-stream: the same, for as long as the mark is there (a test that orders its steps by what happened, not by
-    # the device's speed, lets the state come when it has seen what it waits for)
-    while stream and os.path.exists(os.path.join(d, "hold-stream")):
-        time.sleep(0.25)
-    # <dir>/hold-page: the page's document is not answered while the mark is there (a hub whose page server hangs: the
-    # channel stays open and says nothing)
-    hold = os.path.join(d, "hold-page")
-    if port == ports["web"] and re.match(rb"^GET /(\?\S*)? HTTP", lines[0]):
-        while os.path.exists(hold):
-            time.sleep(0.25)
+    if not held(d, lines[0], port == ports["web"], stream):
+        return False
     up = socket.create_connection(("127.0.0.1", port))
     try:
         up.sendall(head + b"\r\n\r\n" + rest)
@@ -417,6 +401,29 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
         return False
     finally:
         up.close()
+
+
+def held(d, line, web, stream):
+    """What the stand's marks in DIR do to a request before it goes to the page server: it waits, or (False) it is cut."""
+    # <dir>/drop-sends: a message to the hub is cut with no answer while the mark is there (no way to the hub for the
+    # owner's words; the page itself still comes) — the phone app's outbox keeps them
+    if web and line.startswith(b"POST /api/send ") and os.path.exists(os.path.join(d, "drop-sends")):
+        log_request(d, line.decode(errors="replace") + " dropped", "-")
+        return False
+    slow = os.path.join(d, "slow-stream")   # a big hub's first state, megabytes through the channel: it comes late
+    if stream and os.path.exists(slow):
+        time.sleep(float(open(slow).read().strip() or 6))
+    # <dir>/hold-stream: the same, for as long as the mark is there (a test that orders its steps by what happened, not by
+    # the device's speed, lets the state come when it has seen what it waits for)
+    while stream and os.path.exists(os.path.join(d, "hold-stream")):
+        time.sleep(0.25)
+    # <dir>/hold-page: the page's document is not answered while the mark is there (a hub whose page server hangs: the
+    # channel stays open and says nothing)
+    hold = os.path.join(d, "hold-page")
+    if web and re.match(rb"^GET /(\?\S*)? HTTP", line):
+        while os.path.exists(hold):
+            time.sleep(0.25)
+    return True
 
 
 def whole(conn, up, line, d, fixed, keepable=True):

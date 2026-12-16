@@ -13,7 +13,7 @@ import { boxes } from "./boxes.js";
 import { resolve, run as runCommand, suggest } from "./commands.js";
 import { t } from "./i18n.js";
 import { composerLayout } from "./composer-layout.js";
-import { claim, sent, settled, typed } from "./outgoing.js";
+import { claim, keptOnPhone, sent, settled, typed } from "./outgoing.js";
 import { entryOf, held as heldByApp, keptOutcome } from "./appsend.js";
 import { busLinkIn, pasteIntoHubs } from "./hubs.js";
 
@@ -563,7 +563,9 @@ export function buildComposer(props) {
     try {
       // kept by the phone app: its outcome comes from the app's outbox first — 10 minutes with no hub, the words go back
       // with the same client_id (sent again unchanged, they cannot become two messages)
+      if (kept) keptOnPhone(body.client_id);   // its bubble says it is on the phone (a phone hides the caption)
       const box = kept ? await keptOutcome(body.client_id) : null;
+      if (kept) keptOnPhone(body.client_id, false);
       if (box?.receipt === "stale") {
         settled(body.client_id);
         unsent.set(key, { sig: sendSig(body), client_id: body.client_id });

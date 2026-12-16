@@ -4959,6 +4959,7 @@
  "web.dom.channel_hub": "the hub for you, while you were away",
  "web.feed.hub_decided": "Decided for you by the hub, please check",
  "web.feed.outgoing_delivered": "delivered",
+ "web.feed.outgoing_kept": "waiting for the hub",
  "web.feed.outgoing_sending": "sending",
  "web.feed.react_answer": "Show the reply",
  "web.feed.remind_head": "Reminder: {session} is waiting for your answer",

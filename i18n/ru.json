@@ -5045,6 +5045,7 @@
  "web.dom.channel_hub": "хаб за вас, пока вас не было",
  "web.feed.hub_decided": "Хаб решил за вас, проверьте",
  "web.feed.outgoing_delivered": "доставлено",
+ "web.feed.outgoing_kept": "ждёт связи с хабом",
  "web.feed.outgoing_sending": "отправляется",
  "web.feed.react_answer": "Показать ответ",
  "web.feed.remind_head": "Напоминание: {session} ждёт вашего ответа",

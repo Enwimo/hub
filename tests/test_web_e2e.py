@@ -4369,10 +4369,12 @@ class PageInChrome(test_web.WebTest):
                         {"until": "!!document.querySelector('#msg')", "ms": 15000},
                         {"eval": self.fn(self.TYPE, box, "words with no hub")}, {"eval": self.fn(self.KEY, box, False)},
                         {"until": f"{hint}.includes('kept on the phone')", "ms": 8000}, {"sleep": 2500},
-                        {"eval": f"[document.querySelector('#msg').value, {hint}, Object.keys(JSON.parse(localStorage.getItem('test.box')))]"})
+                        {"eval": f"[document.querySelector('#msg').value, {hint}, Object.keys(JSON.parse(localStorage.getItem('test.box'))),"
+                                 " document.querySelector('.row.outgoing .outgoing-sending')?.textContent]"})
         self.assertTrue(got[5]["until"], got)
         self.assertEqual(got[-1]["eval"][0], "", "the words are kept, not back in the field")
         self.assertEqual(len(got[-1]["eval"][2]), 1)
+        self.assertEqual(got[-1]["eval"][3], "waiting for the hub", "the bubble says it (a phone hides the caption)")
         self.assertEqual(texts(), [])
         got = self.page({"eval": self.HUB_BACK}, {"until": f"!{hint}.includes('kept on the phone')", "ms": 15000},
                         {"eval": "[document.querySelector('#msg').value, document.querySelector('.composer .error-text').textContent,"
