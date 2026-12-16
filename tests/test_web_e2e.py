@@ -33158,6 +33158,45 @@ class CleanTheme(PageInChrome):
         self.assertGreaterEqual(got[True][6]["eval"]["tall"], 20, got[True][6])   # speech: the bars rise
         self.assertLessEqual(got[False][6]["eval"]["tall"], 5, got[False][6])     # silence: the floor
 
+    def test_the_record_button_of_a_recording_stays_inside_the_card_on_a_narrow_phone(self):
+        # A 320 phone: the recording row «+ ✕ Done wave 0:02» pushed the record button (the one that sends) past the card's edge —
+        # off the screen with the larger text size, to x = 1 right to left; a tap there missed it. Now «Done» keeps its mark, then
+        # the wave goes (fit.js, REC_STEPS): the button ends inside the card and takes a tap at its centre; ✕, «Done» and, at these sizes, the time stay
+        from unittest import mock
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        mic = "form.composer .btn.round.mic"
+        stub = ("(() => { navigator.permissions.query = () => Promise.resolve({state: 'granted'});"
+                " navigator.mediaDevices.getUserMedia = () => { const c = new AudioContext({sinkId: {type: 'none'}}),"
+                " o = c.createOscillator(), d = c.createMediaStreamDestination(); o.connect(d); o.start(); c.resume();"
+                " return Promise.resolve(d.stream); }; return 1; })()")
+        look = ("(() => { const card = document.querySelector('form.composer.rec'), stop = card?.querySelector('.bar > .btn.round.stop');"
+                " if (!stop) return null; const c = card.getBoundingClientRect(), s = stop.getBoundingClientRect(),"
+                " hit = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2),"
+                " seen = (q) => !!card.querySelector(q)?.getClientRects().length;"
+                " return {inside: s.left >= c.left - 0.5 && s.right <= c.right + 0.5 && s.left >= 0 && s.right <= innerWidth,"
+                " hit: !!hit && stop.contains(hit), cancel: seen('.recstrip > .rec-cancel'), clock: seen('[data-rec-clock]'),"
+                " name: card.querySelector('.recstrip > .rec-done')?.textContent.trim() || null, dir: getComputedStyle(card).direction,"
+                " scale: getComputedStyle(document.documentElement).getPropertyValue('--ui-scale').trim()}; })()")
+        seen = {}
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            for rtl in (False, True):   # right to left as the class's other mirrored checks do it: the page's dir, set before the recording
+                mirror = "document.documentElement.dir = 'rtl'" if rtl else "0"
+                for scale in ("1.0667", "1.3333"):   # the text size is read on a document's load: each pass loads the page anew
+                    got = self.page({"local": {"hub.textScale": scale}}, {"size": [320, 700]}, {"touch": True},
+                                    {"go": "about:blank", "look": None}, self.go("#/s/a"),
+                                    {"until": f"!!document.querySelector('{mic}')", "ms": 8000}, {"eval": f"({mirror}, {stub})"}, {"mclick": mic},
+                                    {"until": "!!document.querySelector('form.composer.rec .recstrip [data-rec-clock]')", "ms": 5000},
+                                    {"sleep": 600}, {"eval": look}, {"errors": 300})
+                    self.assertTrue(got[8]["until"], (rtl, scale, got))
+                    seen[rtl, scale] = got[10]["eval"]
+                    self.assertEqual(got[-1]["errors"], [], (rtl, scale))
+        for key, g in seen.items():
+            self.assertEqual({k: g[k] for k in ("inside", "hit", "cancel", "clock")}, {"inside": True, "hit": True, "cancel": True, "clock": True}, key)
+            self.assertTrue(g["name"], key)   # «Done» as a mark keeps its words as its name
+            self.assertEqual(g["dir"], "rtl" if key[0] else "ltr", key)
+            self.assertAlmostEqual(float(g["scale"] or 0), float(key[1]), 3, (key, g))   # the pass measures the text size it set
+
     # The bottom row of the field (fit.js): buttons a plugin puts in the row itself, after the spacer, with a class of its own
     # (PR #170). PLUG(n, ghost) puts n of them there and keeps them there on every redraw (the core's composer brings the row
     # back to its own nodes), as such a plugin does; ghost — a node after the spacer that takes no place in the row:
