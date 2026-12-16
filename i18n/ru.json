@@ -6960,7 +6960,7 @@
  "web.settings.journal_compress": "Хранить старые архивы журнала сжатыми",
  "web.settings.journal_compress_days": "Сжимать архивы старше, дней",
  "web.settings.journal_compress_days_hint": "последние дни остаются как есть: сессии ищут в них grep'ом",
- "web.settings.journal_compress_hint": "gzip тех же байтов, примерно в 5 раз меньше; начнётся с новым журналом",
+ "web.settings.journal_compress_hint": "Те же байты в gzip, примерно в 5 раз меньше; начнётся с новым журналом",
  "web.settings.language": "Язык",
  "web.settings.language_auto": "Сам",
  "web.settings.language_hint": "Страницы, «Файлов» и заготовки CLAUDE.md новых агентов. «Сам»: язык ваших сообщений; хаб, работавший до языков, — русский; иначе — язык браузера.",

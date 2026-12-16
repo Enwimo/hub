@@ -6754,7 +6754,7 @@
  "web.settings.journal_compress": "Keep old journal archives compressed",
  "web.settings.journal_compress_days": "Compress archives older than, days",
  "web.settings.journal_compress_days_hint": "the last days stay as they are: sessions search them with grep",
- "web.settings.journal_compress_hint": "gzip of the same bytes, about 5 times smaller; starts after the next new journal",
+ "web.settings.journal_compress_hint": "The same bytes as gzip, about 5 times smaller; starts with the next new journal",
  "web.settings.language": "Language",
  "web.settings.language_auto": "Automatic",
  "web.settings.language_hint": "Of the page, the Files and new agents' CLAUDE.md. Automatic: the language of your messages; a hub that ran before languages stays Russian; otherwise the browser's.",
