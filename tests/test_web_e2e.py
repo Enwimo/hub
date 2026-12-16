@@ -8553,6 +8553,100 @@ class PageInChrome(test_web.WebTest):
             self.assertGreater(d["gap"], 100)
             self.assertTrue(0.45 <= d["at"] <= 0.55, d["at"])
 
+    FEED_GAP = ("(() => { const f = document.querySelector('main .feed'), d = f.querySelector('.row.newdiv'); "
+                "return {gap: Math.round(f.scrollHeight - f.scrollTop - f.clientHeight), pinned: f.__pinned, line: !!d, "
+                "win: f.clientHeight, unread: d ? Math.round(f.scrollHeight - d.getBoundingClientRect().top + f.getBoundingClientRect().top - f.scrollTop - 16) : null}; })()")
+
+    def test_the_new_line_stops_holding_the_feed_once_the_new_is_seen_so_a_later_row_is_followed(self):
+        # the unread answer is short: the feed opens at its end with the line held in the window. After the owner has seen it, a row
+        # newer than anything seen (an effort change) ends the hold: it is followed and the feed does not leave the end
+        self.unread_session(steps=0, before=40, said="\n\n".join(f"Short paragraph {i} of the new answer" for i in range(5)))
+        self.settle()
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        got = self.page(theme, {"go": url}, {"wait": "Short paragraph 4 of the new answer", "ms": 15000},
+                        {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 2500}, {"eval": self.FEED_GAP})
+        # the line is on the page and the feed is at its end (the unread fits the window); the line is still held here
+        before = got[-1]["eval"]
+        self.assertTrue(before["line"], before)
+        self.assertLess(before["gap"], 4, before)
+        self.ev("session.effort_set", "a", level="high", channel="cli", owner=True)
+        self.settle()
+        got = self.page({"until": self.EFFORT_ROW, "ms": 8000}, {"sleep": 1500}, {"eval": self.FEED_GAP})
+        after = got[-1]["eval"]
+        self.assertLess(after["gap"], 4, (before, after))
+        self.assertTrue(after["pinned"], (before, after))
+
+    # a block in the last row itself (an image that loaded late): the row stays the same node across snapshots, so the growth stays
+    GROW_LAST = ("(() => { const f = document.querySelector('main .feed'), r = [...f.querySelectorAll('.row[data-key]')].pop(), s = document.createElement('div'); "
+                 "s.className = 'grown'; s.style.height = Math.round(f.clientHeight * %s) + 'px'; r.append(s); return 1; })()")
+    def test_the_new_line_stops_holding_the_feed_when_the_snapshot_with_the_row_also_brings_a_working_row(self):
+        # the effort row and the "working" row (a turn started, no key) come in one snapshot, in a short window: the reader was at the end
+        # before them and the working row is not what the feed grew by — it is followed all the same. One page() call keeps the
+        # short window (the size is reset by the next one), so the rows are written by a timer while the page waits
+        self.unread_session(steps=0, before=40, said="\n\n".join(f"Short paragraph {i} of the new answer" for i in range(5)))
+        self.settle()
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+
+        def later():
+            self.ev("session.effort_set", "a", level="high", channel="cli", owner=True)
+            self.ev("turn.started", "a", marker="auto-w")
+        timer = threading.Timer(6.0, later)
+        timer.start()
+        try:
+            got = self.page(theme, {"size": [1300, 757]}, {"go": url}, {"wait": "Short paragraph 4 of the new answer", "ms": 15000},
+                            {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 2500}, {"eval": self.FEED_GAP},
+                            {"until": self.EFFORT_ROW, "ms": 20000}, {"sleep": 1500}, {"eval": self.FEED_GAP},
+                            {"eval": "!!document.querySelector('.feed .row.working')"})
+        finally:
+            timer.cancel()
+        before, after = got[-5]["eval"], got[-2]["eval"]
+        self.assertLess(before["win"], 600, before)
+        self.assertLess(before["gap"], 4, before)
+        self.assertTrue(got[-1]["eval"], "the working row is not in the feed")
+        self.assertLess(after["gap"], 4, (before, after))
+        self.assertTrue(after["pinned"], (before, after))
+
+    def test_a_feed_built_anew_keeps_the_new_hold_when_a_newer_row_comes(self):
+        # the session dropped out of the snapshot for a moment and came back: the feed is built anew and its scroll is at the top, so
+        # there is no live position to measure — the hold stays and the feed opens at the "New" line, not at the very top
+        self.unread_session(steps=0, before=40, said="\n\n".join(f"Short paragraph {i} of the new answer" for i in range(5)))
+        self.settle()
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        probe = ("(async () => { const nh = await import('/static/js/newhold.js'), f = document.querySelector('main .feed').cloneNode(true), "
+                 "keys = [...f.querySelectorAll('[data-key]')].map((n) => parseInt(n.dataset.key, 10)).sort((a, b) => a - b), "
+                 "at = (m, same) => { document.body.append(f); f.scrollTop = 0; const r = nh.endHold(f, m, same); f.remove(); return [r, m.hold]; }; "
+                 "const top = keys.at(-3); window.__probe = {fresh: at({hold: true, top}, false), same: at({hold: true, top}, true)}; return 1; })()")
+        got = self.page(theme, {"go": url}, {"wait": "Short paragraph 4 of the new answer", "ms": 15000},
+                        {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 1500},
+                        {"eval": probe}, {"until": "!!window.__probe", "ms": 5000}, {"eval": "window.__probe"})
+        self.assertEqual(got[-1]["eval"]["fresh"], [0, True], got[-1])   # a fresh feed: the hold stays, the caller decides as usual
+        self.assertEqual(got[-1]["eval"]["same"][1], False, got[-1])        # the same node: a newer row ends the hold
+
+    EFFORT_ROW = "[...document.querySelectorAll('.feed .row')].some((r) => r.innerText.includes('/effort high'))"
+
+    def test_the_new_line_stays_in_view_when_what_is_shown_grew_after_it_was_seen_and_a_later_row_comes(self):
+        # the new was seen at the end of the feed, then what is shown grew (an image loading late): the unread is no longer at the end
+        # of the feed, and a row that comes next (an effort change) must not carry the feed down past the line
+        self.unread_session(steps=0, before=40, said="\n\n".join(f"Short paragraph {i} of the new answer" for i in range(5)))
+        self.settle()
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        got = self.page(theme, {"go": url}, {"wait": "Short paragraph 4 of the new answer", "ms": 15000},
+                        {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 2500},
+                        {"eval": self.GROW_LAST % "2"}, {"sleep": 600}, {"eval": self.DIVIDER})
+        grown = got[-1]["eval"]
+        self.assertTrue(grown["in"], grown)                    # the hold keeps the line in the window while what is shown grows
+        self.assertGreater(grown["gap"], 100, grown)
+        self.ev("session.effort_set", "a", level="high", channel="cli", owner=True)
+        self.settle()
+        got = self.page({"until": self.EFFORT_ROW, "ms": 8000}, {"sleep": 1500}, {"eval": self.DIVIDER}, {"eval": self.FEED_GAP})
+        after = got[-2]["eval"]
+        self.assertTrue(after["in"], ("the line left the window", grown, after))
+        self.assertGreater(after["gap"], 100, (grown, after))   # the feed did not go to the end past the unread
+
     CARD = ("(() => { const f = document.querySelector('main .feed'), c = f.querySelector('.feed-inner > .ask-card'); "
             "if (!c) return null; const fr = f.getBoundingClientRect(), r = c.getBoundingClientRect(); "
             "return {in: r.top >= fr.top - 1 && r.bottom <= fr.bottom + 1, top: Math.round(r.top - fr.top), "
@@ -24573,6 +24667,36 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[10]["eval"], {"lines": 2, "cut": True, "words": True, "cross": True, "cancel": False})
         self.assertTrue(got[12]["until"], got)                            # the ✕ takes the reply off
 
+    def test_composer_paste_folds_into_a_text_file_from_3000_characters_or_60_lines(self):
+        # a paste of an ordinary article or log (3-20 thousand characters) was a wall of text in the field; from more than
+        # 3000 characters or more than 60 lines it is a pasted-N.txt tile, up to that the browser's own paste
+        self.ev("session.requested", "atlas", session_id="s-at", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "atlas", session_id="s-at")
+        self.ev("session.said", "atlas", text="Noted: ready for a paste.")
+        paste = ("((text) => { const dt = new DataTransfer(); dt.setData('text/plain', text); "
+                 "return document.querySelector('#msg').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, "
+                 "cancelable: true})); })")
+        chips = "document.querySelectorAll('form.composer .pchip').length"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/atlas"}, {"wait": "Noted"},
+                        {"eval": f"{paste}('x'.repeat(3000))"},
+                        {"eval": f"{paste}(('a line\\n'.repeat(60)))"},
+                        {"eval": chips},
+                        {"eval": f"{paste}('x'.repeat(3001))"},
+                        {"until": f"{chips} === 1 && !document.querySelector('form.composer .pchip').textContent.includes('uploading')",
+                         "ms": 5000},
+                        {"eval": f"{paste}('a line\\n'.repeat(61))"},
+                        {"until": f"{chips} === 2 && ![...document.querySelectorAll('form.composer .pchip')].some((c) => c.textContent.includes('uploading'))",
+                         "ms": 5000},
+                        {"eval": f"[...document.querySelectorAll('form.composer .pchip .nm')].map((n) => n.textContent.split(',')[0])"})
+        self.assertIs(got[2]["eval"], True)                               # exactly 3000 characters: not folded
+        self.assertIs(got[3]["eval"], True)                               # exactly 60 lines: not folded
+        self.assertEqual(got[4]["eval"], 0)
+        self.assertIs(got[5]["eval"], False)                              # 3001 characters: taken
+        self.assertTrue(got[6]["until"], got)
+        self.assertIs(got[7]["eval"], False)                              # 61 lines: taken
+        self.assertTrue(got[8]["until"], got)
+        self.assertEqual(got[9]["eval"], ["pasted-1.txt", "pasted-2.txt"])
+
     def test_the_quote_and_the_chips_are_above_the_text_and_their_crosses_are_discs_in_the_corner(self):
         # as in the phone and Mac apps (kit composer): the reply quote and the attachments are one strip of cards
         # above the text, the quote first; each card's cross is a visible disc in its corner (20 with a mouse, 22 on a touch
@@ -27486,6 +27610,32 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/hub/maps", "init": init},
                         {"until": "!!document.querySelector('.bus-dock form.composer')", "ms": 10000}, {"eval": drop})
         self.assertEqual(got[-1]["eval"], [True, True, 1])   # swallowed, and a file chip: it goes with the words (bus-files)
+
+    def test_a_paste_into_the_field_of_a_linked_hub_folds_only_over_the_bus_text_ceiling(self):
+        # a hub of an older core (or behind a relay without files) refuses a letter with a file but takes a text up to the
+        # bus's ceiling: in its chat a paste below the ceiling stays text, over it becomes a file; the session field keeps 3000/60
+        from core import busstate
+        self.assertIn(f"const BUS_TEXT_MAX = {busstate.AUTO_MAX};", (pathlib.Path(__file__).resolve().parent.parent / "modules/web/static/js/hubs.js").read_text("utf-8"))
+        init = self.feed_stand(rows=[])
+        paste = ("((text) => { const dt = new DataTransfer(); dt.setData('text/plain', text); "
+                 "return document.querySelector('.bus-dock textarea').dispatchEvent(new ClipboardEvent('paste', "
+                 "{clipboardData: dt, bubbles: true, cancelable: true})); })")
+        chips = "document.querySelectorAll('.bus-dock .pchip').length"
+        ceiling = busstate.AUTO_MAX
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/hub/maps", "init": init},
+                        {"until": "!!document.querySelector('.bus-dock textarea')", "ms": 10000},
+                        {"eval": f"{paste}('x'.repeat(5000))"},                        # over 3000 characters, under the ceiling: still text
+                        {"eval": f"{paste}('a line\\n'.repeat(500))"},                  # far over 60 lines, under the ceiling: still text
+                        {"eval": f"{paste}('α'.repeat({ceiling // 2}))"},               # exactly the ceiling in bytes: text
+                        {"eval": chips},
+                        {"eval": f"{paste}('α'.repeat({ceiling // 2 + 1}))"},           # one byte over: a file
+                        {"until": f"{chips} === 1", "ms": 5000})
+        self.assertIs(got[3]["eval"], True)
+        self.assertIs(got[4]["eval"], True)
+        self.assertIs(got[5]["eval"], True)
+        self.assertEqual(got[6]["eval"], 0)
+        self.assertIs(got[7]["eval"], False)
+        self.assertTrue(got[8]["until"], got)
 
     def test_the_field_of_a_linked_hub_sends_as_a_word_to_the_hub_and_a_key_like_text_goes_on_the_second_enter(self):
         init = self.feed_stand(rows=[])
