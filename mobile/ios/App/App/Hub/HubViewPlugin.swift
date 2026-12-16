@@ -45,6 +45,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         var retry: (() -> Void)?
         /// the hello under way (a token of its ask), nil — none: answered, failed or out of its time
         var asking: UUID?
+        /// why the hello failed early beside a kept page: said if its limit finds the page still covered
+        var downWhy: String?
         /// the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's own
         /// requests may all meet it
         var told = false
@@ -344,6 +346,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     private func hello(_ call: CAPPluginCall, _ e: Live, beside: Bool) {
         guard let client = e.client else { return }
         e.retry = nil
+        e.downWhy = nil
         if beside {   // the page from the phone at once; the open call is answered when the hello is in
             client.warm(files: false, count: 3)   // its first requests to the hub find connections ready, as after a hello
             startPage(e)
@@ -359,7 +362,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             // (a failure the screen says already — no network, a broken channel — stays as it is)
             if beside, !e.window.loading.covering || e.window.loading.stage == .failed { return }
             e.asking = nil
-            self.helloFailed(call, e, "unreachable")
+            self.helloFailed(call, e, beside ? e.downWhy ?? "unreachable" : "unreachable")
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let answer: Hello.Answer
@@ -388,7 +391,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
                     // the page on its way from the phone shows the channel's state itself; the call is answered as opened.
                     // The hello's limit stays: a page the screen still covers by then is said out of reach (the hello's
                     // own request gives up before it, and the state's limit is longer — the owner, 16.12)
-                    if beside { return self.begin(call, e, updateApp: false, started: true) }
+                    if beside { e.downWhy = reason; return self.begin(call, e, updateApp: false, started: true) }
                     e.asking = nil
                     self.helloFailed(call, e, reason)
                 }
@@ -449,7 +452,9 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     /// origins next time, the WebView's cache stays.
     private func begin(_ call: CAPPluginCall, _ e: Live, updateApp: Bool, started: Bool = false) {
         if !started { startPage(e) }
-        e.retry = { [weak self] in self?.startPage(e) }
+        // "Try again" on the page's own failure: a new wait, the earlier hello's limit (kept armed after its early
+        // failure) does not judge it
+        e.retry = { [weak self] in e.asking = nil; self?.startPage(e) }
         answer(call, e) { $0.resolve(self.answer(e, updateApp: updateApp)) }
     }
 
