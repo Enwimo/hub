@@ -405,6 +405,26 @@ def proof_header(state_dir, headers, port):
     return (proof(state_dir, nonce, port) or None) if request_nonce(nonce) else None
 
 
+def send_proof(handler, state_dir):
+    """X-Hub-Proof on a response being written by an http.server handler (before its end_headers)."""
+    got = proof_header(state_dir, getattr(handler, "headers", None), handler.server.server_address[1])
+    if got:
+        handler.send_header("X-Hub-Proof", got)
+
+
+class ProofHandler:
+    """A quiet http.server handler whose every response carries X-Hub-Proof of the hub of proof_state_dir ("Files":
+    the desktop app checks each answer of the hub's two ports). Mix it in before BaseHTTPRequestHandler."""
+    proof_state_dir = None
+
+    def log_message(self, *_):
+        pass
+
+    def end_headers(self):
+        send_proof(self, self.proof_state_dir)
+        super().end_headers()
+
+
 # --- every hub of this OS account ---------------------------------------------------------------------------------
 
 def unprotected(knows=None, state_dir=None, rows=None):

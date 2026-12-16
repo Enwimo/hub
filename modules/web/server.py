@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 if __name__ == "__main__":   # before the imports: output and files are UTF-8 under any locale
     import platforms
     platforms.current.utf8_mode([os.path.realpath(__file__)] + sys.argv[1:])
-from core import board, catalog, coretext, cutout, desktop, forms, httpd, i18n, journal, limitresume, minihub, modelcall, modstate, owner, parking, pluginstyle, shown, spool, tools, views  # noqa: E402
+from core import board, catalog, coretext, cutout, forms, httpd, i18n, journal, limitresume, minihub, modelcall, modstate, owner, parking, pluginstyle, shown, spool, tools, views  # noqa: E402
 import platforms  # noqa: E402
 from modules.voice import transcribe as voice  # noqa: E402
 from modules.jira import links as jira  # noqa: E402
@@ -34,7 +34,7 @@ from modules.scheduler.clock import read_status  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
 from modules.tailnet import access  # noqa: E402
 from modules.web import attach  # noqa: E402
-from modules.web import pagecache, preload, refusallog, stream_feed  # noqa: E402
+from modules.web import apphello, pagecache, preload, refusallog, stream_feed  # noqa: E402
 from modules.web import stream_delta  # noqa: E402
 from modules.web.settings import reactions_on  # noqa: E402
 
@@ -2138,19 +2138,6 @@ class Web:
         self._code, self._code_at = out, time.time()
         return out
 
-    def release_now(self):
-        """The release this hub runs ("1.12.0") for the desktop app's hello: the code layer's manifest, else the newest
-        release tag in the code; None — not known. Cached for a minute: hello is asked without the password and must stay
-        cheap (not code(): it runs several git commands and reads CHANGES.md)."""
-        if time.time() - getattr(self, "_rel_at", 0) < 60:
-            return self._rel
-        from core import appwatch, version
-        repo = os.path.dirname(os.path.dirname(HERE))
-        got = str((appwatch.manifest(repo).get("version") if appwatch.layer(repo)
-                   else version.release(repo, self.state_dir)) or "")
-        self._rel, self._rel_at = (got[1:] if got.startswith("v") else got) or None, time.time()
-        return self._rel
-
     def version(self):
         """The page code version: the content of the static/ files and the extensions' code (js, css, html, manifest). When
         it changes, open tabs reload themselves. An extension's data (its process writes json next to it) and .git are
@@ -3183,15 +3170,8 @@ class Web:
                     refusallog.note(self, code)
 
             def end_headers(self):
-                # only the page itself may embed the page (plugin files under /ext/ live on it) — a foreign site cannot
-                # slip it under its own click; on every response, refusals included
-                self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
-                self.send_header("X-Frame-Options", "SAMEORIGIN")
-                # the desktop app's check that this hub answers, not a process that took the port (core/pagepass.proof)
-                from core import pagepass
-                proof = pagepass.proof_header(web.state_dir, getattr(self, "headers", None), self.server.server_address[1])
-                if proof:
-                    self.send_header("X-Hub-Proof", proof)
+                # frame-ancestors and X-Frame-Options, the desktop app's proof of this hub (modules/web/apphello.py)
+                apphello.headers(self, web.state_dir)
                 super().end_headers()
 
             def setup(self):
@@ -3308,38 +3288,6 @@ class Web:
                             cookie = pagepass.renewal(self.headers, secure=True)
                         self.send_header("Set-Cookie", cookie)
 
-            def app_hello(self):
-                """GET /api/app/hello?nonce=<64 hex>: the desktop app asks who is on this port (spec of the Mac app §2.2).
-                This machine only and before the page's password: the hub's name, version and language, its "Files"
-                address and the proof that this is the hub whose token the app reads (core/pagepass.proof). v is the
-                contract's version: a new field keeps it, a changed meaning is a new v."""
-                from core import pagepass
-                if not access.local(self.headers.get("Host"), self.client_address[0], headers=self.headers):
-                    return self.send(403, self.err(self.not_local("web.srv.err_localhost")))
-                asked = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("nonce") or []
-                if len(asked) != 1 or not pagepass.hello_nonce(asked[0]):
-                    return self.send(400, self.err(self.t("web.srv.err_app_nonce")))
-                proof = pagepass.proof(web.state_dir, asked[0], self.server.server_address[1])
-                if not proof:   # the page's start writes the token: a moment before it, nothing to prove with; the code
-                    # tells the app "starting" from the busy page of a server out of threads (desktop/src/proof.mjs)
-                    return self.send(503, json.dumps({"error": self.t("web.srv.err_app_starting"), "code": "starting"},
-                                                     ensure_ascii=False, separators=(",", ":")))
-                try:
-                    cfg = web.config()
-                except (OSError, ValueError):
-                    cfg = {}
-                lang = web.hub_lang(cfg)
-                mine = web.instance_name()
-                return self.send(200, json.dumps({
-                    "v": 1, "hub": mine or "main",
-                    "name": str(cfg.get("title") or "").strip() or mine or i18n.tr(lang, "web.hub.default_title"),
-                    "version": web.release_now(), "lang": lang,
-                    "files": f"http://127.0.0.1:{files_port(web.state_dir)}",
-                    # the oldest app this code works with (core/desktop.APP_MIN); of the app's releases the hub knows
-                    # nothing — the app asks GitHub itself
-                    "desktop_min": desktop.APP_MIN,
-                    "proof": proof}, ensure_ascii=False, separators=(",", ":")))
-
             def not_local(self, key):
                 """The refusal for a request local_host turned away: one that came through a proxy or tunnel says so;
                 one whose only lack is the page's password — how to sign in."""
@@ -3418,12 +3366,6 @@ class Web:
                     self.send_header("Vary", "Accept-Encoding")
                 if etag:
                     self.send_header("ETag", etag)
-                # the inline scripts of the page (send_page): the desktop app allows them by hash in its window's
-                # policy; a browser ignores the header. Sent with the page even when empty: "this page names its
-                # inline scripts" (an older server sends none, and the app then only reports)
-                hashes, self.script_hashes = getattr(self, "script_hashes", None), None
-                if hashes is not None:
-                    self.send_header("X-Hub-Script-Hashes", hashes)
                 once, self.cookie_once = getattr(self, "cookie_once", None), None
                 if once:
                     self.send_header("Set-Cookie", once)
@@ -3511,10 +3453,8 @@ class Web:
 
             def do_GET(self):
                 web.req.lang = self.lang   # response texts use this request's language (Web.t), only when needed
-                if access.cross_site(self):
-                    return self.send(403, self.err(self.t("web.srv.err_cross_site")))
-                if self.path.split("?")[0] == "/api/app/hello":   # the desktop app: who is on this port, before the password
-                    return self.app_hello()
+                if apphello.first(web, self):   # a cross-site refusal, the desktop app's hello (not the phone's)
+                    return
                 from modules.web import pagekeyweb   # the old link with a key of the state "key" (core/pagepass.py)
                 if pagekeyweb.from_link(web, self):
                     return

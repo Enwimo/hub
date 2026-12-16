@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
 import platforms  # noqa: E402
-from core import catalog, coretext, delegations, i18n, jpegframe, journal, langdata, reducer, specmode, spool, views  # noqa: E402
+from core import catalog, coretext, delegations, i18n, jpegframe, journal, langdata, pagepass, reducer, specmode, spool, views  # noqa: E402
 from core.coretext import T  # noqa: E402
 from core.reducer import NAME  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
@@ -1102,19 +1102,10 @@ class Files:
     def handler(self):
         files = self
 
-        class Handler(BaseHTTPRequestHandler):
+        # quiet, and every answer carries the desktop app's proof of this hub (core/pagepass.proof): the page's token
+        class Handler(pagepass.ProofHandler, BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
-
-            def log_message(self, *_):
-                pass
-
-            def end_headers(self):
-                # the desktop app's check that this hub answers (core/pagepass.proof): the token of the page of this hub
-                from core import pagepass
-                proof = pagepass.proof_header(files.state_dir, getattr(self, "headers", None), self.server.server_address[1])
-                if proof:
-                    self.send_header("X-Hub-Proof", proof)
-                super().end_headers()
+            proof_state_dir = files.state_dir
 
             def allowed(self):
                 """localhost is as for the hub page; from the tailnet, only the owner (modules/tailnet/access.py)."""
