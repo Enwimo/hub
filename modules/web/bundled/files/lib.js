@@ -1,8 +1,8 @@
 // What the section "Files" and a chat's "Files" panel share: the requests to /api/library (modules/web/library.py),
 // a tile, and opening a file the way its feed row opens — a picture or a video in the page's own viewer, anything else
 // in "Files" (the same /open link a path in the feed has), or a download when only the page serves it.
-import { openLightbox } from "/static/js/lightbox.js";   // the feed's viewer: the same module the page loaded, not a copy
 import { filesOrigin, themeParam } from "/static/js/origin.js";   // where "Files" is for this page, and the page's theme
+import { view } from "./viewer.js";   // pictures and videos one after another (from the "Media" plugin)
 
 export const TABS = ["image", "doc", "code", "table", "media", "other"];
 const TAB_KEY = { all: "web.library.tab_all", image: "web.library.tab_image", doc: "web.library.tab_doc",
@@ -50,12 +50,15 @@ export function openInFiles(it, session) {
   return `${filesOrigin()}/open?${q.join("&")}&${themeParam()}`;
 }
 
-// a picture opens over the page with its neighbours of the list (← →); a video plays in a new tab; a document — "Files"
+const VIDEO = /\.(mp4|mov|webm|mkv|m4v)$/i;
+const viewable = (x) => (x.api || x.files) && (x.kind === "image" && !/\.svg$/i.test(x.name) || x.kind === "media" && VIDEO.test(x.name));
+
+// a picture or a video opens over the page with the others of the list (← →); a document — "Files"
 export function open(it, list, hub) {
-  if (it.kind === "image" && thumbOf(it)) {
-    const pics = list.filter((x) => x.kind === "image" && thumbOf(x));
-    const imgs = pics.map((x) => { const im = new Image(); im.src = fileOf(x); im.alt = x.caption || x.name; return im; });
-    return openLightbox(imgs, pics.indexOf(it));
+  if (viewable(it)) {
+    const seq = list.filter(viewable);
+    return view(hub, seq.map((x) => ({ name: x.name, url: fileOf(x), video: x.kind === "media",
+      poster: x.kind === "media" && x.api ? thumbOf(x) : null })), seq.indexOf(it));
   }
   const url = it.files && it.kind !== "media" ? openInFiles(it) : fileOf(it);
   // a link pressed, as a path in the feed is: the phone app takes such a link into its sheet of "Files" (its link

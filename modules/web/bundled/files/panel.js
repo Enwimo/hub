@@ -56,7 +56,7 @@ async function load(b, name, page = 0) {
 
 function openFile(b, it, name) {
   const html = /\.html?$/i.test(it.name);   // its /render page is not framed under the hub page (EXTENDING.md)
-  if (it.kind === "image" || !it.files || html || inApp()) return lib.open(it, b.items, hub);
+  if (it.kind === "image" || it.kind === "media" || !it.files || html || inApp()) return lib.open(it, b.items, hub);
   b.file = it;   // a document: the embedded "Files" window right in the panel
   paint(b, name);
 }
@@ -195,7 +195,7 @@ export default function registerPanel(h) {
   hub.addSessionAction({ id: "files", label: () => hub.t("web.library.title"), checked: (s) => shown(s.name),
     run(s) { setOpen(s.name, !shown(s.name)); } });   // checked but not on the screen (the grip closed it): opens
   addEventListener("keydown", (e) => {   // Esc closes the panel it is pressed in (the lightbox takes it first)
-    if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".lightbox:not([hidden])")) return;
+    if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".lightbox:not([hidden]), #flib-viewer")) return;
     const name = document.activeElement?.closest?.(".flib-panel")?.dataset.session;
     if (name && flag()) setOpen(name, false);
   });

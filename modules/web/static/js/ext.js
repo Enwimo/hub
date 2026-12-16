@@ -613,8 +613,12 @@ export function slotNodes(slot, ctx = {}) {
     }
     const front = `${it.ext}:${it.id}`;
     // 1.48: an element that opens the panel itself comes to its front (asideFront), the others step behind it
-    // only an actual opening moves the front: the panel was closed, or this element stood behind another one
-    const lift = () => { if (!ctx.isOpen?.() || root.dataset.behind === "1") asideFront.set(key, front); ctx.open(); ctx.redraw?.(); };
+    // only an actual opening moves the front: the panel was closed, this element stood behind another one, or it had
+    // nothing to show yet (a panel the plugin fills on opening)
+    const lift = () => {
+      if (!ctx.isOpen?.() || root.dataset.behind === "1" || !root.childNodes.length) asideFront.set(key, front);
+      ctx.open(); ctx.redraw?.();
+    };
     const own = aside && ctx.open ? { ...ctx, open: lift } : ctx;
     draw(it.ext, t("web.ext.slot_failed", { slot }), () => {
       it.render(root, S.snap, own);

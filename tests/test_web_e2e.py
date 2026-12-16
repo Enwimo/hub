@@ -23214,6 +23214,11 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "([...document.querySelectorAll('.flib-tab')].find((b) => b.textContent.startsWith('Images')).click(), 1)"},
                         {"until": "document.querySelectorAll('.flib-grid > *').length === 1"}, {"eval": tiles},
                         {"eval": "document.querySelector('.flib-why')?.textContent"},
+                        {"eval": "(document.querySelector('.flib-grid > *').click(), 1)"},   # the viewer (from "Media")
+                        {"until": "!!document.querySelector('#flib-viewer .flib-vmedia')"},
+                        {"eval": "document.querySelector('#flib-viewer .flib-vn').textContent"},
+                        {"key": "Escape"}, {"until": "!document.querySelector('#flib-viewer')"},
+                        {"eval": "!!document.querySelector('#flib-viewer')"},
                         {"size": [390, 844]}, {"go": f"http://127.0.0.1:{self.port}/#/x/files"},
                         {"until": "document.querySelectorAll('.flib-grid > *').length === 2"},
                         {"eval": "[getComputedStyle(document.querySelector('.flib-side')).display, getComputedStyle(document.querySelector('.flib-groups')).display, document.documentElement.scrollWidth <= innerWidth]"},
@@ -23222,6 +23227,8 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[5]["eval"], ["All2", "Images1", "Documents1"], got)
         self.assertEqual(got[8]["eval"], ["cmp.png"], got)
         self.assertEqual(got[9]["eval"], "Before and after", got)
+        self.assertEqual(got[12]["eval"], "1 of 1", got)                     # the viewer counts the list's pictures
+        self.assertEqual(got[15]["eval"], False, got)                        # Esc closed it
         self.assertEqual(got[-2]["eval"], ["none", "flex", True], got)
         self.assertEqual(got[-1]["errors"], [])
 
@@ -23258,6 +23265,50 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[8]["eval"], ["a.md"], got)                                  # this chat's files only
         self.assertEqual(next(x for x in got[11]["eval"] if x[0] == "Files")[1], "true", got)   # checked while open
         self.assertEqual(got[-2]["eval"], False, got)                                    # × closes it
+        self.assertEqual(got[-1]["errors"], [])
+
+    def test_files_and_another_plugins_panel_take_turns_in_front(self):
+        """Plugin API 1.48: a plugin with its own panel (opener: false, its button in the header) and "Files" do not stack
+        in one column. "Files" opened from the menu comes to the front, the plugin's panel steps behind; the plugin's own
+        button (ctx.open()) brings it back to the front; closing "Files" leaves the plugin's panel on the screen."""
+        from unittest import mock
+        path = os.path.join(self.state, "plug-side-media")
+        os.makedirs(path)
+        with open(os.path.join(path, "hub-plugin.json"), "w") as f:
+            json.dump({"name": "side-media", "description": "panel", "why": "w", "web": "main.js", "hub": "^1.44"}, f)
+        with open(os.path.join(path, "main.js"), "w") as f:
+            f.write("let ctx = null;\n"
+                    "export default function register(hub) {\n"
+                    "  hub.addSlot('session.aside', { id: 'probe', title: 'Media', opener: false,"
+                    " render(root, snap, c) { ctx = c; root.textContent = 'media panel'; } });\n"
+                    "  hub.addSlot('session.header', { id: 'btn', render(root) { if (root.firstChild) return;"
+                    " const b = document.createElement('button'); b.id = 'media-btn'; b.textContent = 'Media';"
+                    " b.onclick = () => ctx.open(); root.append(b); } });\n}\n")
+        cfg = os.path.join(self.state, "hub.json")
+        with open(cfg, "w") as f:
+            json.dump({"extensions": {"side-media": {"path": path, "web": "main.js"}}}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        self.settle()
+        seen = ("[...document.querySelectorAll('.side:not([hidden]) > .slot')].filter((n) => !n.hidden && getComputedStyle(n).display !== 'none')"
+                ".map((n) => n.dataset.plugin)")
+        pick = ("(document.querySelector('.head .menu-btn').click(), [...document.querySelectorAll('.head .menu [role^=menuitem]')]"
+                ".find((b) => b.textContent.trim() === 'Files').click(), 1)")
+        got = self.page({"local": {"hub.files.panel": "0"}}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                        {"until": "!!document.getElementById('media-btn')"}, {"until": f"{seen}.length === 1"}, {"eval": seen},
+                        {"eval": pick}, {"until": f"{seen}.join() === 'files'"}, {"eval": seen},
+                        {"eval": "(document.getElementById('media-btn').click(), 1)"}, {"until": f"{seen}.join() === 'side-media'"},
+                        {"eval": seen},
+                        {"eval": pick}, {"until": f"{seen}.join() === 'files'"},
+                        {"eval": "(document.querySelector('.flib-panel .flib-ptop .flib-ib').click(), 1)"},
+                        {"until": f"{seen}.join() === 'side-media'"}, {"eval": seen}, {"errors": 300})
+        self.assertEqual(got[4]["eval"], ["side-media"], got)        # the plugin's panel alone
+        self.assertEqual(got[7]["eval"], ["files"], got)             # "Files" in front, not stacked
+        self.assertEqual(got[10]["eval"], ["side-media"], got)       # its own button brings the plugin back
+        self.assertEqual(got[-2]["eval"], ["side-media"], got)       # closing "Files" leaves the plugin's panel
         self.assertEqual(got[-1]["errors"], [])
 
     def test_the_days_of_usage_keep_inside_their_columns_on_a_phone(self):

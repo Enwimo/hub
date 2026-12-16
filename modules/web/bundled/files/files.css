@@ -94,6 +94,32 @@
   cursor: pointer; padding: 6px 0; }
 .flib-frame { flex: 1; width: 100%; border: 0; min-height: 0; background: var(--background); }
 
+/* the viewer (viewer.js, from the "Media" plugin by Eugenius-S): pictures and videos large over the page */
+.flib-viewer { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+  padding: 64px 72px 88px; background: rgb(0 0 0 / .86); }
+.flib-vmedia { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; border-radius: 12px;
+  background: #000; object-fit: contain; }
+.flib-vbtn { position: absolute; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 10px;
+  background: var(--card, var(--background)); color: var(--foreground); cursor: pointer; text-decoration: none; }
+.flib-vbtn[disabled] { opacity: .4; cursor: default; }
+.flib-vbtn .icon { width: 18px; height: 18px; }
+.flib-vbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.flib-vx { top: 16px; inset-inline-end: 16px; }
+.flib-vtab { top: 16px; inset-inline-end: 64px; }
+.flib-vprev { inset-inline-start: 16px; top: 50%; margin-top: -20px; }
+.flib-vnext { inset-inline-end: 16px; top: 50%; margin-top: -20px; }
+.flib-vnext .icon { transform: scaleX(-1); }
+[dir="rtl"] .flib-vprev .icon { transform: scaleX(-1); }
+[dir="rtl"] .flib-vnext .icon { transform: none; }
+.flib-vbar { position: absolute; bottom: 28px; inset-inline: 16px; display: flex; justify-content: center; gap: 12px;
+  color: #fff; font-size: 13px; min-width: 0; }
+.flib-vname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.flib-vn { flex: none; font-variant-numeric: tabular-nums; opacity: .8; }
+.flib-vmsg { width: min(440px, 100%); padding: 28px 24px; border-radius: 14px; background: var(--card, var(--background));
+  color: var(--foreground); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.flib-vmsg b { font-weight: 500; }
+.flib-vact { color: var(--primary); }
+
 /* a phone (and a book fold): the groups are a choice above the tiles, the search field is the view's own */
 @media (max-width: 760px) {
   .flib { grid-template-columns: minmax(0, 1fr); }
@@ -108,4 +134,7 @@
   .flib-meta { flex-wrap: wrap; row-gap: 2px; }
   .flib-tile .flib-head .flib-badge { width: 32px; height: 32px; }
   .flib-group, .flib-tab, .flib-ib { min-height: 44px; }
+  .flib-viewer { padding: 64px 0 88px; }
+  .flib-vmedia { border-radius: 0; }
+  .flib-vbtn { width: 44px; height: 44px; }
 }
