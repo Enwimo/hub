@@ -26,6 +26,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build.
+- On a hub with Codex next to Claude Code, a session moved to the other engine now picks up the conversation where it
+  was: the core's note carries what you and others wrote to it on the old engine and its replies (long ones keep their
+  start and end), its open cards to you and what it said it waits for, and how it can look up anything older. Going
+  back, only what came since the earlier move. The note is the first thing it reads even when a message marked urgent
+  came in during the move. Takes effect after `hub restart`
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
