@@ -333,7 +333,10 @@ class Library:
 
     def rows(self, produced):
         """The page's reader made these feed rows (core/tail.Tail.rows): their appearances are kept at once, a Write
-        still running waits for its end."""
+        still running waits for its end. Nothing is kept before the library is first asked (and never with it off):
+        its read of the whole live journal, made then, has these rows."""
+        if not self.wanted:
+            return
         apps = []
         with self.lock:
             for who, row in produced:
@@ -443,7 +446,11 @@ class Library:
             hooked = list(self.hooked)
         seen, out = set(), []
         for a in (*sides, *live, *hooked):
-            a = {**a, "session": name_of(a["session"])} if name_of else dict(a)   # a copy: the caller may change it
+            a = dict(a)   # a copy: the caller may change it
+            if name_of:
+                a["session"] = name_of(a["session"])
+                if a.get("by"):
+                    a["by"] = name_of(a["by"])
             k = ident(a)
             if k not in seen:
                 seen.add(k)

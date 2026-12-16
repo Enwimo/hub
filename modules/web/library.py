@@ -10,6 +10,7 @@ inside a git repository is code of a branch, not listed (its folder is in "Files
 """
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -27,17 +28,20 @@ TABS = (*library.TYPES, "other")
 AGENT_ROLES = ("agent", "worker")
 _lock = threading.Lock()
 _snaps = {}            # id -> {"made", "used", "gen", "keys", "files", "counts", "groups"}
+_WORKTREES = {}        # Files' worktree cache, shared by the requests
 
 
 def enabled(web):
-    return ((web.config().get("files") or {}).get("library", True)) is not False
+    files = web.config().get("files")
+    return not isinstance(files, dict) or files.get("library", True) is not False
 
 
 def _query(path):
     q = {k: v[0] for k, v in parse_qs(urlparse(path).query).items() if v}
+    page = q.get("page", "")
     return {"session": q.get("session") or None, "group": q.get("group") or "all", "type": q.get("type") or "all",
             "q": q.get("q") or "", "sort": q.get("sort") if q.get("sort") in SORTS else "new",
-            "snap": q.get("snap") or None, "page": int(q["page"]) if q.get("page", "").isdigit() else 0}
+            "snap": q.get("snap") or None, "page": int(page) if re.fullmatch(r"[0-9]{1,6}", page) else 0}
 
 
 # --- who is whose agent ------------------------------------------------------------------------------------------------
@@ -80,6 +84,9 @@ class Gate:
         self.web, self.local = web, local
         cfg = web.config()
         self.files = Files(config=lambda: cfg, state_dir=web.state_dir)
+        self.files._worktrees = _WORKTREES   # `git worktree list` per project: cached across requests (Files' own TTL)
+        roots = self.files.roots(local)
+        self.files.roots = lambda local=False: roots   # once per request, not three times per file
         self.git = {}
 
     def _isfile(self, p):
@@ -253,30 +260,34 @@ def _keep(snap):
         _snaps[snap["id"]] = snap
 
 
-def _snapshot(web, q, local, reading):
-    gen = web.library.gen
+def _build(web, q, local, reading):
+    """A sorted snapshot for the query, not kept (_snapshot keeps it)."""
     made = _tiles(web, q["session"], local, reading)
+    gen = web.library.gen   # after the tiles: all() may have raised it (a Write that ended)
     shown, counts = _pick(made, q)
     now = time.time()
-    snap = {"id": uuid.uuid4().hex[:12], "made": now, "used": now, "gen": gen, "query": {**q, "page": 0},
+    snap = {"id": uuid.uuid4().hex[:12], "made": now, "used": now, "gen": gen, "query": {**q, "snap": None, "page": 0},
             "local": local, "files": _sorted(shown, q["sort"]), "counts": counts,
             "groups": None if q["session"] else groups(made)}
     snap["keys"] = {t["key"] for t in snap["files"]}
+    return snap
+
+
+def _snapshot(web, q, local, reading):
+    snap = _build(web, q, local, reading)
     _keep(snap)
     return snap
 
 
 def _changed(web, snap, reading):
     """Files in the library now that the snapshot does not have (the pill "new files: N"); 0 while nothing changed.
-    Counted again at most every CHANGED_EVERY seconds: it is a whole new snapshot."""
-    if web.library.gen == snap["gen"]:
-        return 0
-    if time.time() - snap.get("checked", 0) < CHANGED_EVERY:
+    A count is a whole new snapshot (never kept: it must not push another client's out): again only when the library
+    moved past the last count, and at most every CHANGED_EVERY seconds."""
+    gen = web.library.gen
+    if gen == snap.get("counted", snap["gen"]) or time.time() - snap.get("checked", 0) < CHANGED_EVERY:
         return snap.get("changed", 0)
-    fresh = _snapshot(web, snap["query"], snap["local"], reading)
-    with _lock:
-        _snaps.pop(fresh["id"], None)
-    snap["checked"], snap["changed"] = time.time(), len(fresh["keys"] - snap["keys"])
+    fresh = _build(web, snap["query"], snap["local"], reading)
+    snap["checked"], snap["counted"], snap["changed"] = time.time(), fresh["gen"], len(fresh["keys"] - snap["keys"])
     return snap["changed"]
 
 
@@ -294,8 +305,8 @@ def get(web, req):
     if q["snap"]:
         with _lock:
             snap = _snaps.get(q["snap"])
-        if snap and snap["local"] != local:
-            snap = None
+        if snap and (snap["local"] != local or snap["query"] != {**q, "snap": None, "page": 0}):
+            snap = None   # another client's kind, or the filters changed: a new snapshot from the first page
     snap = snap or _snapshot(web, q, local, req.reading)
     snap["used"] = time.time()
     start = q["page"] * PAGE if snap["id"] == q["snap"] else 0

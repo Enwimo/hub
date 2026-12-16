@@ -178,6 +178,18 @@ class Journal(unittest.TestCase):
     def keys(self, apps):
         return sorted(a["key"] for a in apps)
 
+    def lib(self):
+        """A library already asked (the page's reader hands it rows from then on)."""
+        lib = library.Library(self.dir)
+        lib.wanted = True
+        return lib
+
+    def test_rows_before_the_first_question_are_not_kept(self):
+        """Its read of the whole live journal, made at the first question, has them; nothing piles up meanwhile."""
+        lib = library.Library(self.dir)
+        lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "a /home/x/a.md"})])
+        self.assertEqual(lib.hooked, [])
+
     def test_an_archive_side_is_its_parses_files(self):
         self.send(1)
         self.say(20)
@@ -233,7 +245,7 @@ class Journal(unittest.TestCase):
 
     def test_a_row_the_page_drops_was_handed_over(self):
         """The page keeps the last rows of a chat: a file 401 rows back is gone from its feed, not from the library."""
-        lib = library.Library(self.dir)
+        lib = self.lib()
         t = Tail(os.path.join(self.dir, "journal.jsonl"), page=False)
         t.rows = lib.rows
         t.poll()
@@ -251,7 +263,7 @@ class Journal(unittest.TestCase):
     def test_no_repeats_across_sources(self):
         """The same event in an archive side, the live parse and the reader's rows (a rotation carry) — once."""
         self.send(1)
-        lib = library.Library(self.dir)
+        lib = self.lib()
         t = Tail(os.path.join(self.dir, "journal.jsonl"), page=False)
         t.poll()
         t.rows = lib.rows
@@ -262,7 +274,7 @@ class Journal(unittest.TestCase):
         self.assertEqual(self.keys(lib.all()), ["/home/x/f1.png", "/home/x/f2.png"])
 
     def test_a_renamed_session_has_its_files_under_the_new_name(self):
-        lib = library.Library(self.dir)
+        lib = self.lib()
         lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "Plan: /home/x/plan.md"})])
         lib.sides["a"] = (None, [{"session": "tiles", "seq": 3, "ts": 3, "how": "linked", "key": "/home/x/plan.md",
                                   "path": "/home/x/plan.md", "caption": "Plan"}])
@@ -270,7 +282,7 @@ class Journal(unittest.TestCase):
         self.assertEqual([(a["session"], a["key"]) for a in got], [("tiles", "/home/x/plan.md")])
 
     def test_a_write_counts_when_it_ends_later(self):
-        lib = library.Library(self.dir)
+        lib = self.lib()
         row = {"seq": 4, "ts": 4, "kind": "tool", "id": "t1", "name": "Write", "status": "running",
                "input": {"file_path": "/home/x/out.csv"}}
         lib.rows([("maps", row)])
@@ -280,8 +292,7 @@ class Journal(unittest.TestCase):
 
     def test_a_scrub_drops_what_was_held(self):
         self.send(1)
-        lib = library.Library(self.dir)
-        lib.wanted = True
+        lib = self.lib()
         lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "Token in /home/x/conf.md"})])
         self.assertEqual(library.SCRUBBED, scrub.DONE)
         with mock.patch.object(lib, "_start"):
@@ -296,7 +307,7 @@ class Journal(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.dir, library.LIVE)))
 
     def test_reader_rows_go_once_their_archive_side_is_read(self):
-        lib = library.Library(self.dir)
+        lib = self.lib()
         lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "a /home/x/a.md"}),
                   ("maps", {"seq": 9, "ts": 9, "kind": "out", "text": "b /home/x/b.md"})])
         lib.sides["journal-1-5.jsonl"] = (None, [])
@@ -305,7 +316,7 @@ class Journal(unittest.TestCase):
         self.assertEqual([a["seq"] for a in lib.hooked], [9])
 
     def test_a_write_ending_in_place_changes_the_generation(self):
-        lib = library.Library(self.dir)
+        lib = self.lib()
         row = {"seq": 4, "ts": 4, "kind": "tool", "id": "t1", "name": "Write", "status": "running",
                "input": {"file_path": "/home/x/out.csv"}}
         lib.rows([("maps", row)])

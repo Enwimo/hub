@@ -99,6 +99,7 @@ class Api(unittest.TestCase):
         other = self.file("repo/src/other.py")
         self.say(f"Tile cache: {code_file}")   # named in words: listed
         get = self.serve()
+        get("/api/library")   # asked once: the reader's rows are kept from now on
         self.web.library.rows([   # what the page's reader hands over for finished Write steps
             ("maps", {"seq": 90, "ts": 90, "kind": "tool", "id": "w1", "name": "Write", "status": "done",
                       "input": {"file_path": loose}}),
@@ -161,6 +162,31 @@ class Api(unittest.TestCase):
         self.assertEqual(len(set(names)), len(names))
         self.assertNotIn("late.png", names)
         self.assertEqual(second["changed"], 1)
+
+    def test_other_filters_make_a_new_snapshot(self):
+        self.send(self.file("a.png"), "a picture")
+        self.send(self.file("b.md"), "a note")
+        get = self.serve()
+        _, first = get("/api/library")
+        _, imgs = get(f"/api/library?snap={first['snap']}&type=image")
+        self.assertEqual(self.names(imgs), ["a.png"])
+        self.assertNotEqual(imgs["snap"], first["snap"])
+
+    def test_counting_new_files_keeps_other_snapshots(self):
+        self.send(self.file("a.png"), "a picture")
+        get = self.serve()
+        snaps = [get(f"/api/library?q={q}")[1]["snap"] for q in ("a", "pic", "png", "x")]
+        self.send(self.file("b.png"), "another")
+        self.web.tail.poll()
+        with mock.patch.object(weblib, "CHANGED_EVERY", 0):
+            get(f"/api/library?snap={snaps[3]}&q=x")
+        self.assertLessEqual(set(snaps), set(weblib._snaps))   # the count's own snapshot is not kept
+
+    def test_an_odd_page_number_is_page_zero(self):
+        self.send(self.file("a.png"), "a picture")
+        get = self.serve()
+        code, got = get("/api/library?page=%C2%B2")
+        self.assertEqual((code, got["page"]), (200, 0))
 
     def test_off_by_the_setting(self):
         get = self.serve()
