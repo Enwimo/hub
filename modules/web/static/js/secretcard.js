@@ -17,7 +17,11 @@ let gate = null;               // GET /api/secrets once per page load: {values, 
 
 function info(again = false) {
   if (!gate || again) {
-    gate = fetch("/api/secrets", { headers: { "X-Hub": "1" } }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    const asked = fetch("/api/secrets", { headers: { "X-Hub": "1" } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    gate = asked.then((g) => {
+      if (!g) gate = null;   // a failure is not kept: the next card asks again
+      return g || {};
+    });
   }
   return gate;
 }
@@ -173,6 +177,10 @@ function draw(box, f, asker, req, block, g) {
     if (res.data?.code === "exists" && !replace) {
       box.replaceChildren();
       return draw(box, f, asker, req, { ...block, exists: true, rev, now_sites: [], now_fields: [] }, await info(true));
+    }
+    if (res.data?.code === "pin" && !pin) {   // a PIN set after this page loaded: the card asks for it now
+      box.replaceChildren();
+      return draw(box, f, asker, req, { ...block, rev }, await info(true));
     }
     err.textContent = res.error;
     check();

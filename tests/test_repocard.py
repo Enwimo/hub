@@ -1083,7 +1083,8 @@ class Telegram(unittest.TestCase):
         st = {"sessions": {"hub": {"asks": [{"id": "q5", "request_id": "repo:design:5", "input": form,
                                              "hubbus": {"kind": "repo", "session": "design"}}]},
                            "design": {"asks": []}}}
-        card = lambda seq: tg.Bot.core_card(st, "session.parallel_set", {}, {"seq": seq})  # noqa: E731
+        bot = types.SimpleNamespace(st={"asks": {}})
+        card = lambda seq: tg.corecards.core_card(bot, st, "session.parallel_set", {}, {"seq": seq})  # noqa: E731
         kind, name, data = card(5)
         self.assertEqual((kind, name), ("permission.requested", "hub"))
         self.assertEqual((data["request_id"], data["input"], data["interactive"]), ("repo:design:5", form, True))

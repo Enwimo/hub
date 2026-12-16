@@ -329,7 +329,10 @@ export function askCard(s, req) {
   reply.setAttribute("aria-pressed", "false");
   reply.append(icon("reply"));
   reply.addEventListener("click", () => f.__aim?.());
-  head.append(el("h3", null, asker === s.name ? t("web.cards.ask_head") : t("web.cards.ask_head_of", { name: sessionName(asker) })), reply, close);
+  // a card only its buttons answer (a core card: a repository, a secret — words there would put a value into the journal)
+  // takes no words from the session's field either: no "reply"
+  const buttonsOnly = (req.input.questions || []).length > 0 && req.input.questions.every((q) => q.options_only === true);
+  head.append(el("h3", null, asker === s.name ? t("web.cards.ask_head") : t("web.cards.ask_head_of", { name: sessionName(asker) })), ...(buttonsOnly ? [] : [reply]), close);
   f.append(head);
   const qs = req.input.questions || [];
   // a single question with a single choice — tapping an option is the answer, with no radio circle and no "Answer"
@@ -565,7 +568,7 @@ export function askCard(s, req) {
     f.__box?.close();
   };
   f.__comment = (text, lost) => {
-    if (f.dataset.frozen || f.dataset.sending) return false;
+    if (f.dataset.frozen || f.dataset.sending || buttonsOnly) return false;
     const own = qs.map((q, i) => f.elements["other" + i].value.trim());
     const labels = qs.map((q, i) => checked(i).map((x) => x.value));
     const picks = qs.map((q, i) => own[i] || labels[i].join(", "));

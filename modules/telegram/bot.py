@@ -3055,7 +3055,7 @@ class Bot:
                                    "interactive": True}
         return None
 
-    core_card = staticmethod(corecards.core_card)   # the core's own cards: a repository, a secret
+    core_card = corecards.core_card   # the core's own cards: a repository, a secret (and the closed secret ones)
 
     def on_ask(self, name, data):
         rid, tool, inp = data.get("request_id"), data.get("tool"), data.get("input") or {}

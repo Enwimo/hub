@@ -142,6 +142,12 @@ class Answering(Card):
                       answers={a["input"]["questions"][0]["question"]: "here it is " + VALUE}, **by("notes"))
         self.assertTrue(why)   # only the owner answers a core card
         self.assertIsNotNone(self.card())
+        since = self.seq
+        why = self.ev("permission.answered", "notes", request_id=a["request_id"], behavior="allow",
+                      answers={a["input"]["questions"][0]["question"]: "here it is " + VALUE}, **WEB)
+        self.assertIn("never by words", why)   # the owner's own words neither: the card stays, nobody is told "declined"
+        self.assertIsNotNone(self.card())
+        self.assertEqual(self.told(since=since), [])
 
     def test_a_save_after_the_no_says_after_all(self):
         self.ask()
@@ -165,13 +171,15 @@ class Answering(Card):
         self.assertIn(f"card {theirs['id']}", self.told("api-x", since)[0])
         self.assertIn("put the secret gitlab-token", self.told("api-x", since)[0])
 
-    def test_a_save_another_way_closes_only_with_a_new_value(self):
+    def test_a_save_another_way_closes_only_with_the_owners_new_value(self):
         self.ask()
         self.ev("secret.saved", None, item="gitlab-token", changed=["note"], **WEB)
         self.assertIsNotNone(self.card())   # a note is no key
-        since = self.seq
         self.ev("secret.saved", "api-x", item="gitlab-token", changed=["value"], by="session", source="stdin",
                 **{"channel": "web", "owner": False})
+        self.assertIsNotNone(self.card())   # another session's `hub secret add`: the owner still decides
+        since = self.seq
+        self.ev("secret.saved", None, item="gitlab-token", changed=["value"], **WEB)   # the owner on the tab
         self.assertIsNone(self.card())
         self.assertIn("hub secret list", self.told(since=since)[0])
 
@@ -183,15 +191,18 @@ class Answering(Card):
         forged = self.ev("secret.saved", "notes", item="gitlab-token", changed=["value"], card=a["request_id"],
                          **by("notes"))
         self.assertIsNone(forged)
-        self.assertIsNone(self.card(), "a session's own save with a new value closes it as another way would")
+        self.assertIsNotNone(self.card(), "a session's save with the card's number is no owner's answer")
 
 
 class OwnersOwn(Card):
     def test_the_hub_in_away_and_a_deputy_do_not_take_it(self):
         self.ask()
         a = self.card()
-        sess = self.st["sessions"]["notes"]
-        self.assertEqual(reducer._owners_own(self.st, sess, a), secretcard.OWN)
+        self.assertIsNone(self.ev("owner.away", None, hours=None, **OWNER))
+        why = self.ev("permission.answered", "notes", request_id=a["request_id"], behavior="allow", why="the owner is away",
+                      answers={a["input"]["questions"][0]["question"]: "Won't give it"}, **by("hub"))
+        self.assertTrue(why)   # the hub does not answer it for the owner
+        self.assertIsNotNone(self.card())
         self.assertTrue(busstate.is_card(a))   # deputyroute.bus_gate: no deputy
 
     def test_stale_it_is_raised_with_its_own_row_and_asked_again_replaces_it(self):
@@ -209,16 +220,31 @@ class OwnersOwn(Card):
 
 
 class Telegram(Card):
-    def test_the_bot_shows_it_and_closes_it_after_a_save_on_the_page(self):
+    def test_the_bot_shows_it_and_drops_the_buttons_of_every_card_the_core_closed(self):
+        closed = []
+
+        class Bot:
+            st = {"asks": {}}
+
+            def close_ask(self, name, data, seq=None, rejected=False):
+                closed.append((name, data["request_id"]))
+                next(a for a in self.st["asks"].values() if a["request_id"] == data["request_id"])["done"] = True
+        bot = Bot()
         self.ask()
-        a = self.card()
-        kind, name, data = corecards.core_card(self.st, "secret.asked", {}, {"seq": self.seq})
-        self.assertEqual((kind, name, data["request_id"]), ("permission.requested", "notes", a["request_id"]))
+        self.ask("api-x")
+        mine, theirs = self.card(), self.card("api-x")
+        kind, name, data = corecards.core_card(bot, self.st, "secret.asked", {}, {"seq": self.seq})
+        self.assertEqual((kind, name, data["request_id"]), ("permission.requested", "api-x", theirs["request_id"]))
         self.assertTrue(data["input"]["questions"][0]["options_only"])
-        kind, name, data = corecards.core_card(self.st, "secret.saved", {"card": a["request_id"],
-                                                                         "item": "gitlab-token"}, {"seq": 99})
-        self.assertEqual((kind, name, data["request_id"]), ("permission.answered", "notes", a["request_id"]))
-        self.assertIsNone(corecards.core_card(self.st, "secret.saved", {"item": "x"}, {"seq": 99}))
+        for i, (who, a) in enumerate((("notes", mine), ("api-x", theirs))):   # the bot shows both
+            bot.st["asks"][str(i)] = {"session": who, "request_id": a["request_id"]}
+        self.save(mine["request_id"])   # one save on the page closes both in the core
+        self.assertIsNone(corecards.core_card(bot, self.st, "secret.saved", {"card": mine["request_id"],
+                                                                             "item": "gitlab-token"}, {"seq": self.seq}))
+        self.assertEqual(sorted(closed), sorted([("notes", mine["request_id"]), ("api-x", theirs["request_id"])]))
+        closed.clear()
+        corecards.core_card(bot, self.st, "secret.saved", {"item": "x"}, {"seq": 99})
+        self.assertEqual(closed, [])   # nothing open is closed twice
 
 
 class Command(unittest.TestCase):

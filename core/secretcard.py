@@ -31,7 +31,7 @@ WHY_MAX = 200       # the note of a new secret is the why: modules/secrets/vault
 SITES_MAX = 20      # vault.SITES_MAX
 FIELDS_MAX = 14     # the login, the password and vault.FIELDS_MAX fields of its own
 ITEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")       # vault.NAME (the core does not import the module)
-ORIGIN = re.compile(r"^https?://[A-Za-z0-9.\[\]:-]{1,253}$")   # what vault.origin_of gives; the vault checks it again
+ORIGIN = re.compile(r"^https?://[A-Za-z0-9._\[\]:-]{1,253}$")   # what vault.origin_of gives; the vault checks it again
 REV = re.compile(r"^([0-9a-f]{8})?$")
 FIELD = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
 CARD = re.compile(r"^secret:[A-Za-z0-9][A-Za-z0-9._-]{0,79}:\d{1,15}$")   # the request id: secret:<session>:<seq>
@@ -61,6 +61,7 @@ DISMISSED = T("core.secretcard.dismissed", "The owner closed the card for {item}
 STALE_ROW = T("core.secretcard.stale_row",
               "the key {item} (a `hub secret ask` card): if it is still needed, ask again with `hub secret ask {item}`, "
               "never with a form")
+WORDS = T("core.secretcard.words", "a secret card is answered by its value field or its button, never by words")
 NONE = T("core.secretcard.none", "none")
 YES, NO_WORD = T("core.secretcard.yes", "yes"), T("core.secretcard.no_word", "no")
 
@@ -185,6 +186,8 @@ def answered(st, ev, ask, pick, actions):
     written how it closed): the session learns which; a withdrawal is its own doing."""
     if ev["type"] == "question.withdrawn":
         return
+    if ev["type"] == "permission.answered" and pick != NO:   # words (a value typed as an answer?): not this card's way
+        raise Rejected(WORDS)
     text = DISMISSED if ev["type"] == "question.dismissed" else DECLINED
     _tell(st, ev, ask["hubbus"].get("session"), text.format(item=ask["hubbus"].get("item"), id=ask["id"]))
 
@@ -199,8 +202,8 @@ def saved(st, ev, data, ctx=None):
     own = isinstance(card, str) and CARD.match(card) and tools.from_owner(data) and data.get("channel") == "web"
     if own:
         _own(st, ev, data, card, item)
-    elif not ({"value", "new"} & set(data.get("changed") or [])):
-        return
+    elif not (tools.from_owner(data) and {"value", "new"} & set(data.get("changed") or [])):
+        return   # a session's own `hub secret add` is no owner's answer: the owner still decides on the card
     while True:   # the other open cards of this name: the value is there now
         holder, ask = _find(st, lambda a: is_card(a) and a["hubbus"].get("item") == item)
         if ask is None:
