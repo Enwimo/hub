@@ -2,6 +2,7 @@
 write facts to the mailbox."""
 import json
 import os
+import sys
 import threading
 import time
 
@@ -13,6 +14,9 @@ from core.hold import Hold
 ADOPT_EVERY = 300.0   # seconds between the comparisons of the page's state with the core's (adopt_core_state)
 ADOPT_RETRY = 5.0     # ... when the core's state file is ahead of the page: the page will catch up
 ADOPT_TRIES = 3       # ... when it could not be used (none, another journal): a few tries, then the usual interval again
+RETRY = (1.0, 60.0)   # the pause after a failed read of the journal, doubled while the reads fail in a row, up to this
+STALE = 300.0         # seconds one read may go on (once the first pass is over) before the reader counts as stuck
+SYSTEM = (OSError, MemoryError)   # a read failed by the system (too many open files, memory): tried again
 
 
 class Tail:
@@ -45,7 +49,11 @@ class Tail:
         self.records = {}   # state["modules"] of the same snapshot: whether modules are ready (core/modstate.view) - without the read lock
         self.dedup = {}     # state["web_dedup"] of the same snapshot: what the core accepted from the page (receipts) - without the read lock
         self.early, self.early_lock = (-1e9, None), threading.Lock()   # core_started: what the journal's end said, and when
-        self.failed = None   # run died with this exception (the first pass did not finish): core_started is None then
+        # run's last read failed with this (it is retried, run stays) or run died with it; None — the last read was good
+        self.failed = None
+        self.failed_since = None   # time.time() of the first of the failed reads in a row
+        self.died = None           # run ended with this error
+        self.poll_started = None   # time.monotonic() when run's read under way began
         self.started = None   # state["started"] of the same snapshot: when the core came up ("About the hub") - without the read lock
         # state["updates"] of the same snapshot (the last 20, with their notes): the "Updates" screen reads them through
         # /api/about - without the read lock, and during a re-read from the start it is the previous list, not an empty one
@@ -92,14 +100,14 @@ class Tail:
         """When the core came up: from the published snapshot; before the first pass over the journal is done — from the
         journal's end, where the start's own event is, while that pass is still going: the update's watchdog asks it
         (/api/about) and does not wait for a fold that takes minutes on a big journal of a machine that has just booted.
-        A pass that failed (the thread of run is gone with the exception) gives None: the page that cannot read its
-        journal is not a hub that came up. A pass that hangs cannot be told from a slow one: no answer of its own, the
-        hub's own checks (hub status) show it."""
+        A pass that failed for good (run ended with the error) gives None: the page that cannot read its journal is not
+        a hub that came up; a read retried after an error of the system is a slow pass, not that. A pass that hangs
+        cannot be told from a slow one: no answer of its own, the hub's own checks (hub status) show it."""
         with self.changed:
             started, known = self.started, self.published
         if known:
             return started
-        if self.failed:
+        if self.died:
             return None
         with self.early_lock:   # one read for everyone who asks at once
             at, got = self.early
@@ -175,12 +183,23 @@ class Tail:
         if took:   # a whole line taken - not its only line held back: the reader has a journal
             self.fresh, self.had = False, True
         first = self.offset == 0
-        self.reader.feed_all(events, last="accepted")
+        self._feed(events, took)
         fed = bool(events)
-        self.offset += took
         if (first and fed) or restored:
             self.adopt_core_state()
         return self._publish(fed or went_on)
+
+    def _feed(self, events, took):
+        """the events into the reader and the place past them — one step: a fold broken half-way by the system (too
+        many open files on a file it reads) leaves a reader holding part of them, and the read tried again from the
+        same place would fold that part twice. Such a reader is dropped and the journal read again from the start. Any
+        other error is not tried again (run ends with it): the reader keeps what it had."""
+        try:
+            self.reader.feed_all(events, last="accepted")
+        except SYSTEM:
+            self.reader, self.offset, self.ready, self.fresh, self.hold = views.Reader(), 0, False, True, Hold()
+            raise
+        self.offset += took
 
     def _go_on(self, ino, now):
         """Rotation of the very file we were reading: read the archive on from our position and stand after what was carried
@@ -190,8 +209,12 @@ class Tail:
         got = journal.go_on(self.path, ino, self.offset, now)
         if got is None:
             return False
-        events, self.offset = got   # next comes the "rotate" snapshot: state as the core's, the feeds stay
-        self.reader.feed_all(events)
+        events, at = got   # next comes the "rotate" snapshot: state as the core's, the feeds stay
+        try:
+            self.reader.feed_all(events)
+        except SYSTEM:   # broken half-way by the system: not folded twice — the new journal from its start, its snapshot
+            return False
+        self.offset = at
         self.reader.drop_removed()   # the reader outlives the journal: do not accumulate the feeds of removed sessions
         return True
 
@@ -270,13 +293,59 @@ class Tail:
             return [dict(a) for a in self._alerts[1]]
 
     def run(self, stop, every=0.3):
+        """Read the journal every `every` seconds until stop. A read the system failed (too many open files, a file
+        being replaced, no memory) is tried again after RETRY's pause, not the end of the thread: a thread gone with one such error
+        left a page that answered with the state of that moment for ever — no events, no cards, a reload did not help,
+        nothing said so. Any other error is a bug that would come back on the same event: the thread ends with it, as
+        before, and health() says it."""
+        pause = RETRY[0]
         try:
             while not stop.is_set():
-                self.poll()
+                try:
+                    self._read_once()
+                except SYSTEM as e:
+                    self._failing(e, pause)
+                    stop.wait(pause)
+                    pause = min(pause * 2, RETRY[1])
+                    continue
+                pause = RETRY[0]
                 stop.wait(every)
-        except BaseException as e:   # the thread ends here as it did: the page serves what it had; core_started knows it
-            self.failed = repr(e)
+        except BaseException as e:   # the thread ends here: health() and core_started know it
+            self.died = self.failed = repr(e)
+            self.failed_since = self.failed_since or time.time()
             raise
+
+    def _read_once(self):
+        self.poll_started = time.monotonic()
+        try:
+            self.poll()
+            if self.failed:   # what the failed read folded may not be published yet: publish it now
+                with self.reading:
+                    if self.ready:
+                        self._publish(True)
+                sys.stderr.write("journal reader: reading again\n")
+                self.failed = self.failed_since = None
+        finally:
+            self.poll_started = None
+
+    def _failing(self, e, pause):
+        if repr(e) != self.failed:   # once per error, not on every retry
+            import traceback
+            sys.stderr.write(f"journal reader: {e!r}, again in {pause:.0f} s\n")
+            traceback.print_exc()
+        self.failed = repr(e)
+        self.failed_since = self.failed_since or time.time()
+
+    def health(self):
+        """The reader of run for /api/health and the page: {"ok": True}, or {"ok": False, "error", "since"} — its
+        reads fail (they are retried), run ended with an error, or one read has gone on for STALE seconds once the
+        first pass was over (a read that hangs). A Tail with no run (a reader for one look) is ok."""
+        if self.failed:
+            return {"ok": False, "error": self.failed[:300], "since": self.failed_since}
+        began = self.poll_started
+        if self.ready and began is not None and time.monotonic() - began > STALE:
+            return {"ok": False, "error": "stalled", "since": time.time() - (time.monotonic() - began)}
+        return {"ok": True}
 
 
 # --- hub show: the parsed journal sits next to it, the next call reads only what is new (07.10: 10.7 s on 14.7 MB) ---

@@ -1114,6 +1114,43 @@ class DeveloperID(unittest.TestCase):
             return [c for c in json.load(f)["calls"] if c[0] in ("security", "xcrun") or
                     (c[0] == "codesign" and "--sign" in c)]
 
+    def test_a_kit_built_of_an_archive_names_the_cores_commit_given(self):
+        """The Mac bridge builds of a commit's archive, made one commit of its own: `kit --commit` names the core's."""
+        core = "f" * 40
+        real = self.m.git_rev
+        as_archive = lambda what: None if what == "HEAD^" else real(what)   # noqa: E731 - HEAD has no parent
+        cases = [("not-a-sha", 2, as_archive)] + ([(core, 2, real)] if real("HEAD^") else []) + [(core, 0, as_archive)]
+        for given, code, git in cases:
+            kit = os.path.join(self.root, f"kit-{code}")
+            platforms.current.rmtree(os.path.join(self.root, "apps"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                    mock.patch.object(self.m, "git_rev", git):
+                got = self.m.main(["kit", "--out", kit, "--team", TEAM, "--pages", PAGES, "--seed-from", self.seed_src,
+                                   "--version", "1.0.0", "--arch", "arm64", "--commit", given])
+            self.assertEqual(got, code, out.getvalue())
+            if git is real and given == core:   # an ordinary checkout without that commit: a typo, not an archive
+                self.assertIn("no such commit here", out.getvalue())
+        with open(os.path.join(kit, "kit.json")) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["commit"], core)
+        self.assertEqual(doc["sheet"].get("tree"), real("HEAD^{tree}"))   # what it was made of
+        self.assertIn(f"commit {core}", out.getvalue())
+        # a checkout that has the named commit is built of its HEAD: another commit of its own history is refused
+        older = self.m.git_rev("HEAD~1")
+        if older:   # not in a one-commit archive
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                got = self.m.main(["kit", "--out", os.path.join(self.root, "kit-old"), "--team", TEAM, "--pages", PAGES,
+                                   "--seed-from", self.seed_src, "--version", "1.0.0", "--arch", "arm64",
+                                   "--commit", older])
+            self.assertEqual(got, 2, out.getvalue())
+            self.assertIn("this checkout has that commit", out.getvalue())
+        head = real("HEAD")
+        if head:
+            with mock.patch.object(self.m, "commit", lambda: head):   # HEAD itself is always this checkout's
+                self.assertIsNone(self.m.claimed_elsewhere(head))
+
     def test_nothing_is_signed_unless_the_whole_kit_is_the_signers(self):
         """The signer checks every zip of the kit before it touches the certificate: its own Team ID (--team, not the
         kit's word), the sizes and sums, the desktop app's identifier — a bad last zip or another team signs nothing."""
