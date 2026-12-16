@@ -77,30 +77,35 @@ public final class Outbox {
         case 400...499 where status != 408 && status != 429: state = Self.refused
         default: state = Self.waiting
         }
-        let next = Entry(id: e.id, at: e.at, target: e.target, type: e.type, body: e.body, state: state, status: status,
+        // at: a waiting one keeps the time of its first try (retryFor counts from it); a settled one — of its outcome (the
+        // day it is kept for counts from it)
+        let next = Entry(id: e.id, at: state == Self.waiting ? e.at : now(), target: e.target, type: e.type, body: e.body, state: state, status: status,
                          answer: state == Self.waiting ? e.answer : answer)
         return write(next) ? next : nil   // not on the disk: it stays there as it was
     }
 
-    /// The entries to send again now, oldest first; a waiting one past retryFor turns stale here.
+    /// The entries to send again now, oldest first (list() turns one past retryFor stale).
     public func due() -> [Entry] {
         lock.lock()
         defer { lock.unlock() }
-        return list().filter { $0.state == Self.waiting }.compactMap { e in
-            if now() - e.at < Self.retryFor { return e }
-            write(Entry(id: e.id, at: e.at, target: e.target, type: e.type, body: e.body, state: Self.stale, status: e.status, answer: e.answer))
-            return nil
-        }
+        return list().filter { $0.state == Self.waiting }
     }
 
-    /// Every entry, oldest first (an answered one older than a day goes: the core keeps a client_id for a day).
+    /// Every entry, oldest first (one settled — answered, refused, paused, stale — a day after its outcome goes: the core
+    /// keeps a client_id for a day, and no page came for it); a waiting one past retryFor turns stale here, its time from
+    /// now — the page reads it so with no answer of the hub.
     public func list() -> [Entry] {
         lock.lock()
         defer { lock.unlock() }
         return store.get(["\(Self.prefix).*"]).compactMap { read($0.0, $0.1) }.filter { e in
-            let old = e.state == Self.answered && now() - e.at > Self.day
+            let old = e.state != Self.waiting && now() - e.at > Self.day
             if old { try? store.delete(e.id) }
             return !old
+        }.map { e in
+            guard e.state == Self.waiting, now() - e.at >= Self.retryFor else { return e }
+            let s = Entry(id: e.id, at: now(), target: e.target, type: e.type, body: e.body, state: Self.stale, status: e.status, answer: e.answer)
+            // its new time only once on the disk: a failing write does not move it in the order at every read
+            return write(s) ? s : Entry(id: e.id, at: e.at, target: e.target, type: e.type, body: e.body, state: Self.stale, status: e.status, answer: e.answer)
         }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
     }
 

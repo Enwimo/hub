@@ -782,6 +782,8 @@ class Run:
         self.ui("test4kAPageBroughtBackWithNoDocumentSaysSo")
         # killed in the background (spec d3626933 §1): the chat, the place in it and the draft come back
         self.ui("test4lKilledInTheBackgroundComesBack")
+        # sent with no hub and killed (spec d3626933 §2.6): the app sends the words itself once the hub answers
+        self.ui("test4mSentWithNoHubGoesOnceTheHubAnswers")
 
     def close(self):
         for n in list(self.procs):

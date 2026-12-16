@@ -59,6 +59,13 @@ object Answer {
         return Route.Hub(name, whole, web && target.startsWith("/api/stream"))
     }
 
+    /** The page's "Sign out" (POST /api/signout) went through: what the phone keeps of this hub's page — its data and
+     *  its outbox — goes with the sign-in (spec d3626933 §2.4). */
+    fun signedOut(web: Boolean, method: String, target: String, code: Int): Boolean =
+        web && method == "POST" && target.substringBefore('?') == SIGNOUT && code in 200..299
+
+    const val SIGNOUT = "/api/signout"
+
     /** The window shows a failed request's reason only for the page's own document (Files' is their sheet's). */
     fun failTells(web: Boolean, dest: String?): Boolean = dest == "document" && web
 
