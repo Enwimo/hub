@@ -117,7 +117,8 @@ class DataStoreTest {
         for (i in 0 until steps.length()) {
             val st = steps.getJSONObject(i)
             val body = if (st.has("body")) st.getString("body").toByteArray() else null
-            val a = AppRoutes.answer(s, null, st.getString("method"), st.getString("target"), body, !st.optBoolean("unmarked"))
+            val a = AppRoutes.answer(s, null, st.getString("method"), st.getString("target"), body, !st.optBoolean("unmarked"),
+                st.optLong("order", 0L))
             val what = "${st.getString("method")} ${st.getString("target")}"
             assertEquals(what, st.getInt("status"), a.status)
             if (st.has("values")) {

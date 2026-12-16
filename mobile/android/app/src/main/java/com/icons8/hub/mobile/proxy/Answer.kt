@@ -20,6 +20,9 @@ object Answer {
     sealed interface Route {
         /** The window's CSP report: logged here, 204, never to the hub. */
         object Report : Route
+        /** The proxy's own paths (/__app/…, AppRoutes): answered from this phone, never the hub; [web] — the page's port
+         *  (the Files port has none of them: 404). */
+        data class App(val web: Boolean) : Route
         /** The window's first ask of a kept file with a copy: the copy at once, the hub asked beside. */
         class Copy(val name: String, val entry: PageStore.Entry) : Route
         /**
@@ -49,11 +52,19 @@ object Answer {
     /** Where a request goes. [web] — it came to the page's port; [kept] — null when the phone keeps no files. */
     fun route(web: Boolean, method: String, target: String, lang: String, kept: Kept?): Route {
         if (web && target.substringBefore('?') == Rules.REPORT) return Route.Report
+        if (AppRoutes.mine(target)) return Route.App(web)
         val name = if (kept != null && web && method == "GET") PageStore.name(target) else null
         if (name != null && kept!!.first(name)) kept.copy(name, lang)?.let { return Route.Copy(name, it) }
         val whole = name != null && !kept!!.has(name)
         return Route.Hub(name, whole, web && target.startsWith("/api/stream"))
     }
+
+    /** The page's "Sign out" (POST /api/signout) went through: what the phone keeps of this hub's page — its data and
+     *  its outbox — goes with the sign-in (spec d3626933 §2.4). */
+    fun signedOut(web: Boolean, method: String, target: String, code: Int): Boolean =
+        web && method == "POST" && target.substringBefore('?') == SIGNOUT && code in 200..299
+
+    const val SIGNOUT = "/api/signout"
 
     /** The window shows a failed request's reason only for the page's own document (Files' is their sheet's). */
     fun failTells(web: Boolean, dest: String?): Boolean = dest == "document" && web

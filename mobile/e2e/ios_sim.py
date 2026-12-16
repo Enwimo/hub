@@ -303,19 +303,22 @@ class Run:
                 threading.Thread(target=serve, args=(c,), daemon=True).start()
 
         threading.Thread(target=accept, daemon=True).start()
+        def unmark():
+            for m in ("up", "down", "release"):
+                if os.path.exists(os.path.join(self.tmp, m)):
+                    os.remove(os.path.join(self.tmp, m))
+
         try:
             for theme in ("light", "dark"):
-                for m in ("up", "down", "release"):
-                    if os.path.exists(os.path.join(self.tmp, m)):
-                        os.remove(os.path.join(self.tmp, m))
+                unmark()
                 self.sh(["xcrun", "simctl", "ui", self.udid, "appearance", theme])
                 self.env_extra = {"TEST_RUNNER_HUB_E2E_THEME": theme}
                 self.ui("test46LoadingScreen")
                 if theme == "light":
-                    for m in ("up", "down", "release"):
-                        if os.path.exists(os.path.join(self.tmp, m)):
-                            os.remove(os.path.join(self.tmp, m))
+                    unmark()
                     self.ui("test46bAStreamOpenSnapshotLate")   # the first snapshot held after the stream opened
+                    unmark()
+                    self.ui("test46cASilentHub")   # every connection held silent: the way to the list at once
         finally:
             self.env_extra = {}
             self.sh(["xcrun", "simctl", "ui", self.udid, "appearance", "light"])
@@ -737,6 +740,10 @@ class Run:
         self.ui("test4jAReloadWithNoStateSaysSo")
         # and a page brought back whose document the hub does not answer (fakehub's hold-page mark)
         self.ui("test4kAPageBroughtBackWithNoDocumentSaysSo")
+        # killed in the background (spec d3626933 §1): the chat, the place in it and the draft come back
+        self.ui("test4lKilledInTheBackgroundComesBack")
+        # sent with no hub and killed (spec d3626933 §2.6): the app sends the words itself once the hub answers
+        self.ui("test4mSentWithNoHubGoesOnceTheHubAnswers")
 
     def close(self):
         for n in list(self.procs):

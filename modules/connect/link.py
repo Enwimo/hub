@@ -224,16 +224,40 @@ class DirectDial:
 
 # --- the link -------------------------------------------------------------------------------------------------------
 PUMP_ROOM = 65536    # bytes waiting each way; while full, that way's source is not read (TCP's window holds the rest)
+LOOK = 5.0           # a pump waiting on its sockets looks this often whether one of them was closed under it
+_AGAIN = (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError)
+
+
+def _pump_read(sock, into):
+    """what the socket has, into `into` up to PUMP_ROOM -> True at its end"""
+    try:
+        got = sock.recv(PUMP_ROOM - len(into))
+    except _AGAIN:
+        return False
+    if not got:
+        return True
+    into += got
+    return False
+
+
+def _pump_write(sock, frm):
+    try:
+        n = sock.send(frm)
+    except _AGAIN:
+        return
+    del frm[:n]
 
 
 def pump(outer, inner):
     """Both ways between the stream to the server (`outer`: TLS to the entrance, or plain TCP on a stand) and the hub's
     end of the socket pair (`inner`), in one thread: one TLS object is never read and written by two threads at once
-    (OpenSSL does not allow it). Non-blocking, a fixed room each way, half-closes passed on; the end — both closed."""
+    (OpenSSL does not allow it). Non-blocking, a fixed room each way, half-closes passed on; the end — both closed.
+    The pump owns both sockets: nobody else closes them. A socket closed under it anyway leaves the kernel's selector
+    silently (epoll drops a closed descriptor), and a wait on it alone would never end — so the wait looks every LOOK
+    seconds and the pump ends on a closed one (16.12: a pump per pooled stream closed with no phone stayed for ever, an
+    eventpoll and a socket each, until the page's process ran out of descriptors)."""
     import selectors
-    for s in (outer, inner):
-        s.setblocking(False)
-    sel = selectors.DefaultSelector()
+    sel = None
     down, up = bytearray(), bytearray()      # outer → inner, inner → outer
     out_eof = in_eof = told_inner = False
     reg = {}
@@ -250,24 +274,21 @@ def pump(outer, inner):
         else:
             reg.pop(sock, None)
 
-    def read(sock, into):
-        try:
-            got = sock.recv(PUMP_ROOM - len(into))
-        except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
-            return False
-        if not got:
-            return True
-        into += got
-        return False
+    read, write = _pump_read, _pump_write
 
-    def write(sock, frm):
-        try:
-            n = sock.send(frm)
-        except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
-            return
-        del frm[:n]
+    def step():
+        """the events of the next step and whether the stream's read ended in it. Bytes TLS already decrypted wait in
+        the object, not in the socket: no select for them — they are read at once."""
+        if outer.fileno() == -1 or inner.fileno() == -1:
+            raise ValueError("a socket of the pump was closed under it")
+        if not out_eof and len(down) < PUMP_ROOM and getattr(outer, "pending", lambda: 0)():
+            return sel.select(0), read(outer, down)
+        return sel.select(LOOK), False
 
     try:
+        sel = selectors.DefaultSelector()    # too many open files: the stream ends here, both sockets closed below
+        for s in (outer, inner):
+            s.setblocking(False)
         while True:
             if out_eof and not down and not told_inner:
                 told_inner = True
@@ -281,11 +302,8 @@ def pump(outer, inner):
                  | (selectors.EVENT_WRITE if up else 0))
             want(inner, (selectors.EVENT_READ if not in_eof and len(up) < PUMP_ROOM else 0)
                  | (selectors.EVENT_WRITE if down else 0))
-            # bytes TLS already decrypted wait in the object, not in the socket: no select for them
-            ready = 0 if (not out_eof and len(down) < PUMP_ROOM and getattr(outer, "pending", lambda: 0)()) else None
-            events = sel.select(ready)
-            if ready == 0 and not out_eof:
-                out_eof = read(outer, down) or out_eof
+            events, ended = step()
+            out_eof = out_eof or ended
             for key, ev in events:
                 if key.fileobj is outer:
                     if ev & selectors.EVENT_READ and not out_eof and len(down) < PUMP_ROOM:
@@ -300,7 +318,8 @@ def pump(outer, inner):
     except (OSError, ValueError):
         pass
     finally:
-        sel.close()
+        if sel is not None:
+            sel.close()
         try:
             inner.close()
         except OSError:
@@ -408,18 +427,38 @@ class Link:
         return ctx
 
     def serve_stream(self, outer):
-        """the phone's TLS on one stream: pump, handshake, who, then the HTTP server or pairing"""
-        a, b = socket.socketpair()
+        """the phone's TLS on one stream: pump, handshake, who, then the HTTP server or pairing. Once the pump runs, the
+        stream and the pump's end of the pair are its alone: here only the hub's end (`b`, then the TLS socket on it) is
+        closed, and the pump, seeing that end, sends out what is left and closes the rest itself."""
+        try:
+            a, b = socket.socketpair()
+        except OSError:   # too many open files: this stream is dropped, the server opens another
+            outer.close()
+            return
         # one thread both ways (pump): the hub's side ending — the HTTP server or the pairing closed its TLS socket —
         # sends out every byte it wrote, gives the phone's side a moment, then closes both
-        threading.Thread(target=pump, args=(outer, a), daemon=True, name="connect-pump").start()
+        try:
+            threading.Thread(target=pump, args=(outer, a), daemon=True, name="connect-pump").start()
+        except RuntimeError:   # no thread to be had: nobody else would close them
+            for s in (a, b, outer):
+                s.close()
+            return
         b.settimeout(HANDSHAKE_FOR)
         try:
             t = self.tls_context().wrap_socket(b, server_side=True)
-        except (ssl.SSLError, OSError):
-            for s in (b, outer):
-                s.close()
+        except (ssl.SSLError, OSError, ValueError):
+            # not the stream: the pump may be waiting on it this moment — closed here it would leave the pump's
+            # selector unseen, and the pump with the alert TLS just wrote for the phone would wait for ever
+            b.close()
             return
+        try:
+            self.who(t, a, outer)
+        except Exception:
+            t.close()     # whatever broke after the handshake: the pump sees the end and closes the stream
+            raise
+
+    def who(self, t, a, outer):
+        """after the handshake: pairing, a refusal, or the HTTP server"""
         der = t.getpeercert(binary_form=True)
         if not der:
             return self.pairing(t, outer)

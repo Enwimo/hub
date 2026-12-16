@@ -38,7 +38,7 @@ class OutboxTest {
                 "settle" -> assertEquals(what, st.getString("want"), outbox.settle(st.getString("id"), st.getInt("status"), "{}".toByteArray())?.state)
                 "due" -> assertEquals(what, ids(st), outbox.due().map { it.id })
                 "list" -> assertEquals(what, ids(st), outbox.list().map { it.id })
-                "state" -> assertEquals(what, st.getString("want"), outbox.get(st.getString("id"))?.state)
+                "state" -> assertEquals(what, if (st.isNull("want")) null else st.getString("want"), outbox.get(st.getString("id"))?.state)
                 "again" -> assertEquals(what, st.getString("want"), outbox.again(st.getString("id"))?.state)
                 "drop" -> outbox.drop(st.getString("id"))
                 "clock" -> clock += st.getLong("ms")

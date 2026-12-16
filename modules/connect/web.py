@@ -25,7 +25,6 @@ from modules.connect.link import PEER
 
 MOBILE_MIN = None    # the oldest phone app this hub's code works with; None — any app with hello v1
 PAIR_PATH = "/pair"            # the pairing QR's path on the hub-connect server (connect/server.py PAIR_PATH)
-_release = {}                  # state dir -> (until, version)
 
 
 def from_phone(handler):
@@ -40,18 +39,10 @@ def app_origins(handler):
 
 
 def release(state_dir):
-    """the release this hub runs, kept a minute (hello is asked on every start of the app)"""
-    got = _release.get(state_dir)
-    if got and got[0] > time.time():
-        return got[1]
-    from core import version
-    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    try:
-        v = version.release(repo, state_dir)
-    except Exception:  # noqa: BLE001
-        v = None
-    _release[state_dir] = (time.time() + 60, v)
-    return v
+    """the release this hub runs, kept a minute (hello is asked on every start of the app): the desktop app's hello
+    reads it the same way — a hub of a code layer from its manifest (it has no git tags)"""
+    from modules.web import apphello
+    return apphello.release_now(state_dir)
 
 
 def hello(web):

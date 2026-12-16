@@ -186,7 +186,8 @@ def recorded(journals, spool_dir):
         if not waiting - found:
             break
         try:
-            with open(path, "rb") as f:
+            from core import archivefile   # stdlib only; an archive plain or compressed, the live journal
+            with archivefile.open_archive(path) as f:
                 tail = b""
                 while waiting - found and (chunk := f.read(_CHUNK)):
                     tail += chunk

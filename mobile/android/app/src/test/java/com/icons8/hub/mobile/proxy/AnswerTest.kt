@@ -31,6 +31,26 @@ class AnswerTest {
     }
 
     @Test
+    fun theProxysOwnPathsAreAnsweredHereNeverByTheHubOnEitherPort() {
+        val f = Files()
+        assertEquals(Answer.Route.App(true), Answer.route(true, "GET", "/__app/kv?keys=route", "", f))
+        assertEquals(Answer.Route.App(true), Answer.route(true, "PUT", "/__app/kv/drafts", "", null))
+        assertEquals(Answer.Route.App(false), Answer.route(false, "GET", "/__app/kv?keys=route", "", f))   // Files: 404
+        assertEquals(hub(null), Answer.route(true, "GET", "/api/__app/kv", "", null))   // only at the start of the path
+        assertEquals(listOf<String>(), f.asked)
+    }
+
+    @Test
+    fun onlyTheSignOutThatWentThroughWipesWhatThePhoneKeeps() {
+        assertTrue(Answer.signedOut(true, "POST", "/api/signout", 200))
+        assertTrue(Answer.signedOut(true, "POST", "/api/signout?x=1", 204))
+        assertFalse(Answer.signedOut(true, "POST", "/api/signout", 403))
+        assertFalse(Answer.signedOut(true, "GET", "/api/signout", 200))
+        assertFalse(Answer.signedOut(false, "POST", "/api/signout", 200))   // Files' origin
+        assertFalse(Answer.signedOut(true, "POST", "/api/signin", 200))
+    }
+
+    @Test
     fun theFirstAskOfAKeptFileWithACopyInItsLanguageIsAnsweredFromThePhone() {
         val f = Files(copies = mapOf("doc" to "el"), any = true)
         val r = Answer.route(true, "GET", "/", "el", f)

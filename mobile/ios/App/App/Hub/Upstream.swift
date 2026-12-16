@@ -492,15 +492,20 @@ final class HubClient {
     /// A GET of the page's own beside its answer from the phone (the kept files asked again, LoopbackProxy): the
     /// answer's head and body (at most `limit` bytes), on a connection of the pool.
     func get(_ target: String, headers: [Header], limit: Int) throws -> (HttpResponseHead, Data) {
+        try call("GET", target, headers: headers, body: nil, limit: limit)
+    }
+
+    /// A request of the page's own made again by the app (the outbox, OutboxSend): the same, with its body.
+    func call(_ method: String, _ target: String, headers: [Header], body: Data?, limit: Int) throws -> (HttpResponseHead, Data) {
         let (u, _) = try take(files: false)
         var kept = false
         defer { if !kept { u.close() } }
-        try u.write(head(method: "GET", target: target, files: false, headers: headers, bodyLength: nil))
+        try u.write(head(method: method, target: target, files: false, headers: headers, bodyLength: body?.count) + (body ?? Data()))
         let r = Reader(u)
         do {
             let h = try Http.readResponse(r)
             keep(h, files: false, target: target)
-            let b = try BodyReader(r, head: h, method: "GET")
+            let b = try BodyReader(r, head: h, method: method)
             let data = try b.all(limit: limit)
             if b.reusable {
                 kept = true

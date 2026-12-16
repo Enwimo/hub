@@ -49,8 +49,9 @@ DEFAULTS = {
     # turn (core/reducer.card_after_words). Off by default (owner decision 2026-12-08): a session may ask at once
     "no_card_after_words": False,
     # journal.rotate_mb — the rotation threshold; journal.compact_on_rotate — rotation rewrites the archive before the
-    # newest without what it repeats (its intermediate state snapshots go too); off: archives stay whole, as they were
-    "journal": {"compact_on_rotate": False},
+    # newest without what it repeats (its intermediate state snapshots go too); off: archives stay whole, as they were;
+    # journal.compress — archives older than compress_after_days kept as gzip, the same bytes (core/archivepass.py)
+    "journal": {"compact_on_rotate": False, "compress": False, "compress_after_days": 7},
     "browsers": {},                       # name -> a local or remote browser (modules/browser)
     # which Claude Code settings a hub session loads: without user, neither the global CLAUDE.md nor the owner's
     # skills, hooks and plugins (checked 2026-09-30: 154 skills -> 13 built-in); the project one, yes

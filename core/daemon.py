@@ -22,7 +22,7 @@ import platforms
 from core import admit, appwatch, askexpired, board, budget, busd, busstate, catalog, codexslot, configwatch, coretext, corewrite, cutout, delegations, engines, executors, forms, i18n, journal, limitresume, lock, mcplogin, \
     mcpwatch, minihub, modrun, modstate, modules, news, oldlayout, owner, parking, profcap, profiles, providers, redact, reducer, repocard, restart, specmode, spool, \
     statemark, system, taskrec, workspace, zones
-from core import machines, ownclaude, questions, runjobs
+from core import archivepass, machines, ownclaude, questions, runjobs
 from core.machines import LIVE
 # getattr: a process of v1.4.0 (the stats report, the watchdog) may import this file during the update's self-check with
 # its own core.machines in memory, without SLEEP (tests/test_old_page_server)
@@ -2251,8 +2251,8 @@ class Hub:
         path = os.path.join(self.state_dir, "journal.jsonl")
         before = journal.identity(path)
         try:
-            archived = journal.rotate(self.state_dir, state, scrub=scrub,
-                                      compact_previous=self.journal_settings().get("compact_on_rotate") is True)
+            archived = archivepass.rotate(self.state_dir, state, self.journal_settings(), scrub=scrub,   # + compression
+                                          compact_previous=self.journal_settings().get("compact_on_rotate") is True)
             self.carried = self.snapshot_end = os.path.getsize(path)
         except OSError as e:
             if journal.identity(path) == before:

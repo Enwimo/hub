@@ -45,24 +45,38 @@ function box(key, ttl, other = () => {}, delay = DELAY, restored = other) {
   const changed = {};
   let timer = 0, leaving = false;
   const all = () => merge(read(key, ttl), changed);
+  // in the app: whether the storage lost the map is told by the page's start, not by the moment the app's copy comes —
+  // a write made meanwhile (a draft typed, a sent one removed) would make a lost map look kept; and until the copy is
+  // read nothing goes to the app (a copy written meanwhile would be this page's few changes over the whole kept map)
+  const lost = appData && localStorage.getItem(key) === null;
+  let loaded = !appData, held = false;
+  const gone = new Set();   // names removed here before the copy came: it must not bring them back
   const write = (next) => {
     const text = Object.keys(next).length ? JSON.stringify(next) : null;
-    if (appData) appPut(key, text, 0);   // the app's own copy first: the storage below may throw (full)
+    if (appData && loaded) appPut(key, text, 0);   // the app's own copy first: the storage below may throw (full)
+    else if (appData) held = true;
     if (text) localStorage.setItem(key, text);
     // in the app an emptied map stays as a record ("{}"): "no record" must mean only "the storage lost it" — else the
     // app's copy of a sent draft, if its removal did not reach the app, would come back at the next start
     else if (appData) localStorage.setItem(key, "{}");
     else localStorage.removeItem(key);
   };
-  // the app's copy back when the storage has nothing of this map (see the top)
+  // the app's copy back when the storage had nothing of this map at the start (see the top), under what this page
+  // wrote since; then the app's copy follows the storage
   if (appData) {
     appLoad([key]).then((v) => {
-      if (typeof v[key] !== "string" || localStorage.getItem(key) !== null) return;
-      let kept;
-      try { kept = prune(JSON.parse(v[key]), Date.now(), ttl); } catch { return; }
-      if (!Object.keys(kept).length) return;
-      try { localStorage.setItem(key, JSON.stringify(kept)); } catch { return; }
-      restored(all());
+      loaded = true;
+      let kept = {};
+      if (lost && typeof v[key] === "string") {
+        try { kept = prune(JSON.parse(v[key]), Date.now(), ttl); } catch { kept = {}; }
+        for (const k of gone) delete kept[k];
+      }
+      const back = Object.keys(kept).length > 0;
+      if (back) {
+        try { localStorage.setItem(key, JSON.stringify(merge(kept, read(key, ttl)))); } catch { return; }
+      }
+      if (back || held) { try { write(prune(all(), Date.now(), ttl)); } catch { /* the storage is full: as any write */ } }
+      if (back) restored(all());
     });
   }
   const flush = () => {
@@ -87,6 +101,7 @@ function box(key, ttl, other = () => {}, delay = DELAY, restored = other) {
     put(name, v) {
       if (leaving) return;
       changed[name] = v ? { ...v, at: Date.now() } : null;
+      if (!v && !loaded) gone.add(name);
       if (!v || !delay) flush();
       else if (!timer) timer = setTimeout(flush, delay);
     },

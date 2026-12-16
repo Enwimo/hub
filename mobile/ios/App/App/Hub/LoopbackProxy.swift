@@ -78,13 +78,28 @@ final class LoopbackProxy {
 
     /// The page's document and strings kept on the phone (PageStore); nil — none kept.
     let store: PageStore?
+    /// What the page asks the phone to keep for it, /__app/kv (DataStore, spec d3626933 §2.3); nil — nothing.
+    let data: DataStore?
+    /// The owner's words kept until the hub answers them (spec d3626933 §2.4), in the same store; and their way again.
+    let outbox: Outbox?
+    private(set) var resend: OutboxSend?
     /// The kept files this window has asked for already: only the first ask is answered from the phone.
     private var firstAsk = Set<String>()
 
-    init(client: HubClient, events: Events, wantWeb: Int = 0, wantFiles: Int = 0, store: PageStore? = nil) throws {
+    init(client: HubClient, events: Events, wantWeb: Int = 0, wantFiles: Int = 0, store: PageStore? = nil,
+         data: DataStore? = nil) throws {
         self.client = client
         self.events = events
         self.store = store
+        self.data = data
+        outbox = data.map { Outbox(store: $0) }
+        resend = outbox.map { o in
+            OutboxSend(outbox: o, execute: { [client] target, headers, body in
+                let h: [Header] = headers.map { (name: $0.0, value: $0.1) } + [(name: "User-Agent", value: HubWindow.userAgentMark)]
+                let (head, answer) = try client.call("POST", target, headers: h, body: body, limit: OutboxSend.answerMax)
+                return (head.status, answer)
+            }, run: { work in DispatchQueue.global(qos: .utility).async(execute: work) })
+        }
         var b = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, 32, &b) == errSecSuccess else { throw POSIXError(.EIO) }
         secret = b.map { String(format: "%02x", $0) }.joined()
@@ -316,6 +331,7 @@ final class LoopbackProxy {
                 }
             }
         }
+        resend?.kick()   // the window opens: what an earlier run left waiting goes (or waits for the hub's next answer)
     }
 
     func stop() {
@@ -391,6 +407,8 @@ final class LoopbackProxy {
             NSLog("HubProxy csp report: %@", ProxyRules.cspCategory(req.body ?? Data()))
             try s.write(Http.simple(204, "No Content", keepAlive: req.keepAlive))
             return req.keepAlive
+        case let .app(web):
+            return try app(web: web, req, to: s)
         case let .copy(name, entry):
             return try fromPhone(name, entry, req, port: port, to: s)
         case let .hub(name, whole, stream):
@@ -405,6 +423,32 @@ final class LoopbackProxy {
             headers.append(("User-Agent", HubWindow.userAgentMark))
         }
         return headers
+    }
+
+    /// The proxy's own answer under /__app/ (AppRoutes), from this phone's disk; never the hub. A body over what a value
+    /// may hold is not read: 413, and the connection closes (serve: its body was not all read).
+    private func app(web: Bool, _ req: HttpRequest, to s: SocketStream) throws -> Bool {
+        let a: AppRoutes.Answer
+        if !web {
+            a = AppRoutes.Answer(status: 404, body: Data(#"{"error":"not_found"}"#.utf8))   // Files' origin keeps nothing
+        } else if req.stream != nil {
+            a = AppRoutes.Answer(status: 413, body: Data(#"{"error":"too_big"}"#.utf8))
+        } else {
+            a = AppRoutes.answer(data, outbox, method: req.method, target: req.target, body: req.body,
+                                 marked: req.header("X-Hub") != nil, order: AppRoutes.order(req.header(AppRoutes.orderHeader)))
+        }
+        if a.status == 200, req.method == "POST" { resend?.waiting() }   // "send again": it goes at the hub's next answer
+        return try writeApp(a, req, to: s)
+    }
+
+    /// One of the proxy's own answers to the WebView.
+    private func writeApp(_ a: AppRoutes.Answer, _ req: HttpRequest, to s: SocketStream) throws -> Bool {
+        var h: [Header] = [("Content-Length", String(a.body.count)), ("Cache-Control", "no-store")]
+        if let t = a.type { h.append(("Content-Type", t)) }
+        for (k, v) in a.headers { h.append((k, v)) }
+        h.append(("Connection", req.keepAlive ? "keep-alive" : "close"))
+        try s.write(Http.head(a.status, AppRoutes.reason(a.status), h) + a.body)
+        return req.keepAlive
     }
 
     /// A kept copy to the WebView at once; the hub asked beside (revalidate).
@@ -426,6 +470,9 @@ final class LoopbackProxy {
     private func toHub(_ req: HttpRequest, port: Int, kept: String?, whole: Bool, stream: Bool, lang: String,
                        to s: SocketStream, up: inout Upstream?) throws -> Bool {
         let files = port == filesPort
+        // the owner's words with their client_id in the header (spec d3626933 §2.4): on the disk before they go
+        let entry = files ? nil : outbox?.admit(method: req.method, target: req.target,
+                                               headers: req.headers.map { ($0.name, $0.value) }, body: req.body)
         var headers = upstream(req)
         // nothing kept yet: the whole answer, not the WebView's 304, so that there is something to keep
         if whole {
@@ -468,10 +515,15 @@ final class LoopbackProxy {
             NSLog("HubProxy hub: \(reason) (\(error))")
             // the page's own document only: Files' failing document is Files' (their sheet), not the window's
             if ProxyAnswer.failTells(web: !files, dest: req.header("Sec-Fetch-Dest")) && isOpen { events?.failed(reason) }
+            if let entry {   // kept on the phone: "it goes when the hub answers", not "it may have arrived"
+                resend?.waiting()
+                return try writeApp(AppRoutes.kept(entry), req, to: s)
+            }
             try s.write(Http.simple(502, "Bad Gateway", body: Data(reason.utf8), type: "text/plain; charset=utf-8",
                                     keepAlive: req.keepAlive))
             return req.keepAlive
         case let .answer(answer, hubReader):
+            if let entry { return try answered(entry, answer, hubReader, req, to: s, keep: &keep) }
             return try respond(answer, hubReader, req, port: port, kept: kept, stream: stream, lang: lang, to: s, keep: &keep)
         }
     }
@@ -547,6 +599,10 @@ final class LoopbackProxy {
         let a = ProxyAnswer.reply(web: !files, method: req.method, target: req.target, kept: kept, status: answer.status,
                                   contentType: answer.header("Content-Type"))
         if a.signedIn, isOpen { events?.signedIn() }
+        if ProxyAnswer.signedOut(web: !files, method: req.method, target: req.target, status: answer.status) {
+            data?.wipe()   // "Sign out": what the phone keeps of this hub's page — its data and outbox — goes with it
+        }
+        resend?.kick()   // the hub answers: what waits in the outbox goes
         let body = try BodyReader(hubReader, head: answer, method: req.method)
         if a.refusal {
             let text = try body.all(limit: 64 * 1024)
@@ -613,6 +669,32 @@ final class LoopbackProxy {
         } catch {
             if (error as? ChannelFailure)?.reason == "key_changed", isOpen { events?.failed("key_changed") }
         }
+    }
+
+    /// The hub's answer to words the outbox keeps: their entry settled by its status, the answer passed whole (a refusal
+    /// that says this phone is revoked is said as for any request).
+    private func answered(_ entry: Outbox.Entry, _ answer: HttpResponseHead, _ hubReader: Reader, _ req: HttpRequest,
+                          to s: SocketStream, keep: inout Bool) throws -> Bool {
+        client.keep(answer, files: false, target: req.target)
+        let body = try BodyReader(hubReader, head: answer, method: req.method)
+        let text = try body.all(limit: OutboxSend.answerMax)
+        if answer.status == 403, ProxyAnswer.revoked(text), isOpen { events?.revoked() }
+        // the page reads its outcome from this answer right here, so the entry goes (one the hub did not take — 5xx,
+        // 408, 429 — stays waiting for the outbox's next pass)
+        if answer.status >= 500 || answer.status == 408 || answer.status == 429 {
+            _ = outbox?.settle(entry.id, status: answer.status, answer: text)
+            resend?.waiting()
+        } else {
+            _ = outbox?.drop(entry.id)
+        }
+        resend?.kick()
+        var h = rules.downstreamHeaders(answer.headers)
+        h.append(("Content-Length", String(text.count)))
+        h.append(("Connection", req.keepAlive ? "keep-alive" : "close"))
+        try s.write(Http.head(answer.status, answer.reason, h) + text)
+        keep = body.reusable
+        if isOpen { events?.answered() }
+        return req.keepAlive
     }
 
     /// The hub's answer to the WebView as it comes: its head, then its body in chunks.

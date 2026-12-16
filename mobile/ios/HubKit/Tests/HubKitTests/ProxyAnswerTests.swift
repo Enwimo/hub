@@ -40,6 +40,24 @@ final class ProxyAnswerTests: XCTestCase {
         XCTAssertEqual(f.asked, [])
     }
 
+    func testTheProxysOwnPathsAreAnsweredHereNeverByTheHubOnEitherPort() {
+        let f = Files()
+        XCTAssertEqual(route(true, "GET", "/__app/kv?keys=route", files: f), .app(web: true))
+        XCTAssertEqual(route(true, "PUT", "/__app/kv/drafts", files: nil), .app(web: true))
+        XCTAssertEqual(route(false, "GET", "/__app/kv?keys=route", files: f), .app(web: false))   // Files: 404
+        XCTAssertEqual(route(true, "GET", "/api/__app/kv", files: nil), toHub)   // only at the start of the path
+        XCTAssertEqual(f.asked, [])
+    }
+
+    func testOnlyTheSignOutThatWentThroughWipesWhatThePhoneKeeps() {
+        XCTAssertTrue(ProxyAnswer.signedOut(web: true, method: "POST", target: "/api/signout", status: 200))
+        XCTAssertTrue(ProxyAnswer.signedOut(web: true, method: "POST", target: "/api/signout?x=1", status: 204))
+        XCTAssertFalse(ProxyAnswer.signedOut(web: true, method: "POST", target: "/api/signout", status: 403))
+        XCTAssertFalse(ProxyAnswer.signedOut(web: true, method: "GET", target: "/api/signout", status: 200))
+        XCTAssertFalse(ProxyAnswer.signedOut(web: false, method: "POST", target: "/api/signout", status: 200))
+        XCTAssertFalse(ProxyAnswer.signedOut(web: true, method: "POST", target: "/api/signin", status: 200))
+    }
+
     func testTheFirstAskOfAKeptFileWithACopyInItsLanguageIsAnsweredFromThePhone() {
         let f = Files(copies: ["doc": "el"], any: true)
         guard case .copy(let name, _) = route(true, "GET", "/", lang: "el", files: f) else { return XCTFail("not from the phone") }
