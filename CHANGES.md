@@ -33,6 +33,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Tests only: the supervised-browser test no longer depends on the Chrome installed on the machine (a newer one made it
   red), and the message-menu page test opens its second menu on a fresh page. Nothing changes for a running hub
   — thanks: @visualpharm (PR #203)
+- The hub's mark is the new logo on the page: the browser tab (with the red dot for unread), the installed page (the
+  home-screen and app icons) and the Linux launcher. It replaces the old orange dots. Reload the page (a tab may keep
+  the old icon until it is reopened), no restart needed — thanks: @Eugenius-S (PR #207)
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
