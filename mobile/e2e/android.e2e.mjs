@@ -676,13 +676,15 @@ h.record("session.said", "maps", {"text": "Load times: " + sys.argv[3] + "/load.
   const page = `127.0.0.1:${port}`;
   const shot = (name) => process.env.HUB_E2E_SHOTS && fs.writeFileSync(path.join(process.env.HUB_E2E_SHOTS, `${name}.png`),
     execFileSync(path.join(ANDROID, "platform-tools", "adb"), ["-s", SERIAL, "exec-out", "screencap", "-p"]));
+  try {   // whatever happens, the app goes back to its list: the tests after this one start from there
   await until("the page with its state", () => cdp(page, "['ok', 'warn'].includes(document.querySelector('#conn .dot')?.dataset.s)"));
   await cdp(page, "(location.hash = '#/x/files', 1)");
   await until("two tiles", () => cdp(page, "document.querySelectorAll('.flib-grid > *').length === 2"), 30000);
   assert.deepEqual(await cdp(page, "[getComputedStyle(document.querySelector('.flib-side')).display, document.documentElement.scrollWidth <= innerWidth]"),
     ["none", true], "the phone's section: no column of groups, nothing wider than the window");
   shot("library-1-section");
-  await cdp(page, "(window.__stay = 1, [...document.querySelectorAll('.flib-grid > *')].find((t) => t.textContent.includes('plan.md')).click(), 1)");
+  // pressed as a person does (a user gesture): the WebView opens no window for a press it did not see a finger in
+  await cdp(page, "(window.__stay = 1, [...document.querySelectorAll('.flib-grid > *')].find((t) => t.textContent.includes('plan.md')).click(), 1)", 15000, true);
   await until("Files over the page", () => screen().includes('content-desc="Back to the hub"'), 20000);
   shot("library-2-sheet");
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
@@ -697,6 +699,10 @@ h.record("session.said", "maps", {"text": "Load times: " + sys.argv[3] + "/load.
   shot("library-3-panel");
   await cdp(page, "(document.querySelector('.flib-panel .flib-ptop .flib-ib').click(), 1)");
   await until("the panel closed", () => cdp(page, "!document.querySelector('.side:not([hidden]) .flib-panel')"));
+  } catch (e) {
+    await relaunch();   // the app started again on its list, as the suite began: the tests after this one stand on it
+    throw e;
+  }
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
 });
