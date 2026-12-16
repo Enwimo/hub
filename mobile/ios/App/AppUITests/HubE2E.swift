@@ -897,7 +897,12 @@ final class HubE2E: XCTestCase {
         field.tap()
         _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)   // (none with a hardware keyboard: typed all the same)
         field.typeText(env["HUB_E2E_SECRET"] ?? "")
-        app.buttons["Save to Secrets"].firstMatch.tap()
+        // the keyboard over the card's button: a tap beside the field puts it away first (a tap on the keyboard is a key)
+        let save = app.buttons["Save to Secrets"].firstMatch
+        app.staticTexts["Value"].firstMatch.tap()
+        let t0 = Date()
+        while app.keyboards.firstMatch.exists && Date().timeIntervalSince(t0) < 10 { Thread.sleep(forTimeInterval: 0.25) }
+        save.tap()
         XCTAssertTrue(text("Saved to Secrets", 30), "the card says it is saved")
         shot("secret-card-saved")
         let offered = ["Save Password", "Not Now", "Never for This Website"].filter { app.buttons[$0].waitForExistence(timeout: 3) }
