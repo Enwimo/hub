@@ -156,8 +156,8 @@ class PageUnderPolicy(unittest.TestCase):
 
 
 # the checks of the main process's Mac code: POSIX paths of the Mac (~/.local/bin, /Applications), 0600 files, the
-# system's bash, the source read line by line — the app is built for macOS only, Windows has none of them
-POSIX_ONLY = {"hubcmd", "install", "settings", "ui"}
+# system's bash — the app is built for macOS only, Windows has none of them
+POSIX_ONLY = {"hubcmd", "install", "settings"}
 
 
 def _check(path):

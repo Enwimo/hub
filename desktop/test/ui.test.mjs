@@ -9,6 +9,8 @@ import * as policy from "../src/policy.mjs";
 import * as ui from "../src/ui.mjs";
 
 const UI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "ui");
+// the app's source as the checks read it: a Windows checkout has \r\n line ends, the checks look for \n
+const source = (...parts) => fs.readFileSync(path.join(UI, ...parts), "utf8").replace(/\r\n/g, "\n");
 const tr = (k) => `[${k}]`;
 
 test("only the screen's own contents, its top frame and its own host may call the main process", () => {
@@ -78,7 +80,7 @@ test("the settings page has the three settings and the find page its controls, t
 });
 
 test("the screens' scripts use only the bridge's own names and nothing of Node", () => {
-  const preload = fs.readFileSync(path.join(UI, "preload-settings.cjs"), "utf8") + fs.readFileSync(path.join(UI, "preload-find.cjs"), "utf8");
+  const preload = source("preload-settings.cjs") + source("preload-find.cjs");
   // each preload exposes one object with a few calls, and every call is one channel of the main process
   assert.deepEqual([...preload.matchAll(/ipcRenderer\.(invoke|on|send|sendSync|postMessage)\("([^"]+)"/g)].map((m) => `${m[1]} ${m[2]}`).sort(), [
     "invoke app:find:close", "invoke app:find:query", "invoke app:settings:fit", "invoke app:settings:get", "invoke app:settings:recording", "invoke app:settings:option", "invoke app:settings:shortcut",
@@ -88,7 +90,7 @@ test("the screens' scripts use only the bridge's own names and nothing of Node",
   assert.ok(!/require\((?!"electron")/.test(preload));
   assert.ok(!/ipcRenderer(?!\.(?:invoke|on)\()/.test(preload.replace(/const \{[^}]*\} = require\("electron"\)/g, "")), "ipcRenderer handed out whole");
   for (const f of ["settings.js", "find.js"]) {
-    const code = fs.readFileSync(path.join(UI, f), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    const code = source(f).replace(/^\s*\/\/.*$/gm, "");
     assert.ok(!/\b(require|process|eval|Function|innerHTML|outerHTML|document\.write|insertAdjacentHTML)\b/.test(code), f);
   }
 });
@@ -111,7 +113,7 @@ test("a check build's hubs, as the build wrote them; anything else — every hub
     { hubBuild: { only: "hubapp" } }, {}]) {
     assert.equal(platforms.buildOnly("/x", read(bad)), null, JSON.stringify(bad));
   }
-  const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
+  const main = source("..", "main.mjs");
   assert.match(main, /hubs\.all\(\{ only: ONLY \}\)/);   // every hub the app shows goes through the build's list
   // its own data and lock, one folder per set of hubs: never a person's own Hub's, never another check build's
   assert.equal(platforms.checkFolder(["hubapp"]), "Hub Check hubapp");
@@ -131,14 +133,14 @@ test("the hub the setup screen installs: the main one; a check build's one insta
   assert.deepEqual(platforms.onlyOf("hubapp"), ["hubapp"]);
   assert.deepEqual(platforms.onlyOf(" a, b "), ["a", "b"]);
   for (const bad of [null, "", ",", "Bad", "a,Bad", 5, []]) assert.equal(platforms.onlyOf(bad), null, String(bad));
-  const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
+  const main = source("..", "main.mjs");
   assert.match(main, /const OWN = platforms\.installs\(ONLY, hubs\.MAIN\);/);
   // the "no hub for this build" sheet: nothing to install, or a check build on a platform with no install of its own
   assert.match(main, /if \(!found\.length && \(!OWN \|\| \(ONLY && !platform\.traits\.install\)\)\) \{/);
 });
 
 test("the offer to move into Applications comes before any hub is opened or installed; a moved app stops there", () => {
-  const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
+  const main = source("..", "main.mjs");
   const ready = main.slice(main.indexOf("app.whenReady().then(async () => {"));
   assert.ok(ready.length < main.length, "the ready handler awaits");
   const move = ready.indexOf("const moved = await native.offerMove();\n      if (moved) return;");
@@ -152,9 +154,9 @@ test("the offer to move into Applications comes before any hub is opened or inst
   assert.ok(ready.indexOf("coldLinks.unshift(...takeLinks());") < move, "the moved copy takes the links it was sent");
   // the login item is never put on from the dmg's place or App Translocation's copy
   assert.match(ready, /appSettings\.start\(\{ transient: install\.transient\(appBundle\(\)\) \}\)/);
-  const settings = fs.readFileSync(path.join(UI, "..", "appsettings.mjs"), "utf8");
+  const settings = source("..", "appsettings.mjs");
   assert.match(settings, /if \(!s\.loginDefaultApplied && !transient && this\.loginReal\(\)\)/);
-  const darwin = fs.readFileSync(path.join(UI, "..", "platform", "darwin.mjs"), "utf8");
+  const darwin = source("..", "platform", "darwin.mjs");
   assert.match(darwin, /if \(app\.moveToApplicationsFolder\(\{ conflictHandler \}\) === true\) return true;/);
   assert.match(darwin, /return both \? this\.keepBoth\(bundle\) : false;/);   // "keep both" starts the copy beside the other
 });
@@ -167,13 +169,13 @@ test("the build's mode, as the build wrote it: only an e2e build lets its e2e as
   assert.equal(platforms.buildMode("/x", read({ name: "hub-desktop" })), null);     // a checkout
   assert.equal(platforms.buildMode("/x", () => { throw new Error("no file"); }), null);
   // main.mjs: a built app takes the e2e's platform and its hub's ports only when its build is an e2e one
-  const main = fs.readFileSync(path.join(UI, "..", "main.mjs"), "utf8");
+  const main = source("..", "main.mjs");
   assert.match(main, /const E2E_KNOBS = !app\.isPackaged \|\| platforms\.buildMode\(ROOT\) === "e2e";/);
   assert.match(main, /if \(!E2E_KNOBS\) for \(const k of \["HUB_DESKTOP_WEB_PORT", "HUB_DESKTOP_FILES_PORT"\]\) delete process\.env\[k\];/);
   assert.match(main, /platforms\.choose\(process\.platform, process\.env, !E2E_KNOBS\)/);
   // the e2e's handle on the app (globalThis.__hubDesktop) too: HUB_DESKTOP_E2E=1 opens nothing in a release
   assert.match(main, /platform\.install\(\{[^}]*\be2e: E2E_KNOBS\b/);
-  const darwin = fs.readFileSync(path.join(UI, "..", "platform", "darwin.mjs"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+  const darwin = source("..", "platform", "darwin.mjs").replace(/^\s*\/\/.*$/gm, "");
   const sets = darwin.split("\n").filter((l) => l.includes("__hubDesktop"));
   assert.deepEqual(sets.map((l) => l.trim()),
     ['if (ctx.e2e === true && process.env.HUB_DESKTOP_E2E === "1") globalThis.__hubDesktop = native;']);
