@@ -88,6 +88,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   `download/mac-x64/` that open the .dmg of the app's newest release. `tools/package/pages.py` now needs
   `--desktop desktop-vX.Y.Z` (it checks both .dmg files are out) or `--desktop none` for no front page, as before;
   `factory.py --desktop` writes it into the release plan. Nothing changes for a hub
+- Phone app: opened again after the system closed it, or with no connection to the hub, the app shows the hub as of
+  the last moment the phone was connected — the whole session list and the open chat — saying it is connecting, not
+  "no connection", until the hub answers. The phone now keeps one connection to the hub for the page, so a page that
+  reloads picks up where it was. Comes with the next app build and the hub's update.
 
 ### For sessions
 - Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
