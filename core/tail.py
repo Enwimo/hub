@@ -16,6 +16,7 @@ ADOPT_RETRY = 5.0     # ... when the core's state file is ahead of the page: the
 ADOPT_TRIES = 3       # ... when it could not be used (none, another journal): a few tries, then the usual interval again
 RETRY = (1.0, 60.0)   # the pause after a failed read of the journal, doubled while the reads fail in a row, up to this
 STALE = 300.0         # seconds one read may go on (once the first pass is over) before the reader counts as stuck
+SYSTEM = (OSError, MemoryError)   # a read failed by the system (too many open files, memory): tried again
 
 
 class Tail:
@@ -195,7 +196,7 @@ class Tail:
         other error is not tried again (run ends with it): the reader keeps what it had."""
         try:
             self.reader.feed_all(events, last="accepted")
-        except OSError:
+        except SYSTEM:
             self.reader, self.offset, self.ready, self.fresh, self.hold = views.Reader(), 0, False, True, Hold()
             raise
         self.offset += took
@@ -211,7 +212,7 @@ class Tail:
         events, at = got   # next comes the "rotate" snapshot: state as the core's, the feeds stay
         try:
             self.reader.feed_all(events)
-        except OSError:   # broken half-way by the system: not folded twice — the new journal from its start, its snapshot
+        except SYSTEM:   # broken half-way by the system: not folded twice — the new journal from its start, its snapshot
             return False
         self.offset = at
         self.reader.drop_removed()   # the reader outlives the journal: do not accumulate the feeds of removed sessions
@@ -293,33 +294,37 @@ class Tail:
 
     def run(self, stop, every=0.3):
         """Read the journal every `every` seconds until stop. A read the system failed (too many open files, a file
-        being replaced) is tried again after RETRY's pause, not the end of the thread: a thread gone with one such error
+        being replaced, no memory) is tried again after RETRY's pause, not the end of the thread: a thread gone with one such error
         left a page that answered with the state of that moment for ever — no events, no cards, a reload did not help,
         nothing said so. Any other error is a bug that would come back on the same event: the thread ends with it, as
         before, and health() says it."""
         pause = RETRY[0]
         try:
             while not stop.is_set():
-                self.poll_started = time.monotonic()
                 try:
-                    self.poll()
-                except OSError as e:
+                    self._read_once()
+                except SYSTEM as e:
                     self._failing(e, pause)
                     stop.wait(pause)
                     pause = min(pause * 2, RETRY[1])
                     continue
                 pause = RETRY[0]
-                if self.failed:   # what the failed read folded may not be published yet: publish it now
-                    with self.reading:
-                        if self.ready:
-                            self._publish(True)
-                    sys.stderr.write("journal reader: reading again\n")
-                    self.failed = self.failed_since = None
                 stop.wait(every)
         except BaseException as e:   # the thread ends here: health() and core_started know it
             self.died = self.failed = repr(e)
             self.failed_since = self.failed_since or time.time()
             raise
+
+    def _read_once(self):
+        self.poll_started = time.monotonic()
+        try:
+            self.poll()
+            if self.failed:   # what the failed read folded may not be published yet: publish it now
+                with self.reading:
+                    if self.ready:
+                        self._publish(True)
+                sys.stderr.write("journal reader: reading again\n")
+                self.failed = self.failed_since = None
         finally:
             self.poll_started = None
 

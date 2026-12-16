@@ -114,16 +114,18 @@ class Retry(unittest.TestCase):
         t.poll()
         real, broke = t._publish, []
 
-        def publish(fed):                 # the build of the page's snapshot fails once, after the events were folded
-            if fed and not broke:
+        def publish(fed):                 # the build of the page's snapshot fails after the events were folded, and
+            if fed and len(broke) < 2:    # once more on the publish after the next good read
                 broke.append(1)
                 raise EMFILE
             return real(fed)
         t._publish = publish
-        self.run_tail(t)
+        th = self.run_tail(t)
         self.say("tiles for the south")
-        self.assertTrue(wait_for(lambda: broke and t.health()["ok"]))
-        self.assertIn("tiles for the south", json.dumps(t.snapshot, ensure_ascii=False))
+        self.assertTrue(wait_for(lambda: "tiles for the south" in json.dumps(t.snapshot, ensure_ascii=False)))
+        self.assertEqual(len(broke), 2)
+        self.assertTrue(th.is_alive())
+        self.assertTrue(wait_for(lambda: t.health()["ok"]))
 
     def test_a_rotation_broken_half_way_reads_the_new_journal_from_its_start(self):
         t = Tail(self.path)
