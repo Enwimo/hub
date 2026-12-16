@@ -551,6 +551,55 @@ test("killed in the background: the app comes back to the chat, the reading plac
   }, 30000);
 });
 
+// "Send" with no way to the hub, then the app killed (spec d3626933 §2.6, probes E and F: before, the words came back to
+// the field and nothing went by itself): the app keeps them on the phone, the page says they go once the hub answers,
+// and the app started again sends them itself — one message, with the client_id they left with
+test("sent with no hub and killed: the app sends the words itself once the hub answers", { skip, timeout: 300000 }, async () => {
+  execFileSync("python3", [path.join(here, "..", "test", "perf_seed.py"), path.join(tmp, "state"), "--add", "quay"], { cwd: core });
+  await relaunch();
+  if (!(await until("the only hub's window", windowPage, 15000).catch(() => ""))) {
+    await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
+  }
+  const p = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
+  await until("live", () => cdp(`127.0.0.1:${p}`, "['ok', 'warn'].includes(document.querySelector('#conn .dot')?.dataset.s)"), 60000);
+  await cdp(`127.0.0.1:${p}`, "location.hash = '#/s/quay'; 1");
+  await until("the field", () => cdp(`127.0.0.1:${p}`, `!!${FIELD}`), 30000);
+  const sends = () => fs.readFileSync(path.join(tmp, "requests.log"), "utf8").split("\n").filter((l) => l.includes("POST /api/send "));
+  fs.writeFileSync(path.join(tmp, "drop-sends"), "");   // no way to the hub for the words
+  try {
+    await cdp(`127.0.0.1:${p}`, `(() => { const t = ${FIELD}; t.focus(); document.execCommand('insertText', false, 'words with no hub');
+      t.closest('form').requestSubmit(); return 1; })()`);
+    const hint = await until("kept on the phone", () => cdp(`127.0.0.1:${p}`,
+      "document.querySelector('main .composer .hint')?.textContent || ''").then((s) => /kept on the phone/.test(s) && s), 30000);
+    await shots("kept-sent");
+    assert.equal(await cdp(`127.0.0.1:${p}`, `${FIELD}.value`), "", `the words are kept, not back in the field: ${hint}`);
+    assert.ok(sends().some((l) => l.includes(" dropped")), "the send was cut on its way");
+    adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    await sleep(1000);
+    adb("shell", "run-as", PKG, "kill", "-9", adb("shell", "pidof", PKG).trim());
+  } finally {
+    fs.rmSync(path.join(tmp, "drop-sends"), { force: true });   // the hub is back
+  }
+  await sleep(2000);
+  adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
+  const pid = await until("the app's process", () => adb("shell", "pidof", PKG).trim(), 30000);
+  try { adb("forward", "--remove", `tcp:${devtools}`); } catch { /* none */ }
+  adb("forward", `tcp:${devtools}`, `localabstract:webview_devtools_remote_${pid}`);
+  // the app sends what it kept by itself (the window opens; the hub answers): a send that the hub took
+  const went = await until("the kept words sent", () => sends().filter((l) => /^2\d\d /.test(l)).length > 0, 60000).catch(() => false);
+  const spool = path.join(tmp, "state", "spool");
+  const ids = new Set((fs.existsSync(spool) ? fs.readdirSync(spool) : []).map((f) => { try { return JSON.parse(fs.readFileSync(path.join(spool, f), "utf8")); } catch { return null; } })
+    .filter((e) => e?.data?.text === "words with no hub").map((e) => e.data.client_id));
+  console.log(`HUBE2E kept send: ${JSON.stringify({ went, ids: [...ids], sends: sends() })}`);
+  assert.ok(went, "the kept words went once the hub answered");
+  assert.ok(ids.size <= 1, `one message: ${[...ids]}`);
+  await until("back in the list", async () => {
+    if (await windowPage()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(800);
+    return !(await windowPage());
+  }, 30000);
+});
+
 // the owner (08.12): the loading screen went with the page's files, the hub's state came long after — an empty list
 // with no sign of loading. An empty window for a second or two reads as a hang, so the window shows the screen that is
 // coming instead: its own skeleton (the page's plates, shell/skeleton.json) from its first frame, then the page's skeleton

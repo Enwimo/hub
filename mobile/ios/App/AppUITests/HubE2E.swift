@@ -568,6 +568,46 @@ final class HubE2E: XCTestCase {
         self.back()
     }
 
+    /// "Send" with no way to the hub, then the app killed (spec d3626933 §2.6: before, the words came back to the field and
+    /// nothing went by itself): the app keeps them on the phone, the page says they go once the hub answers, and the app
+    /// started again sends them itself (the stand's drop-sends mark cuts the sends while it is there).
+    func test4mSentWithNoHubGoesOnceTheHubAnswers() throws {
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        let log = "\(dir)/requests.log"
+        let sends = { ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.contains("POST /api/send ") } }
+        launch()
+        openHub()
+        let all = app.buttons["All sessions"]
+        XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
+        all.tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
+            .allElementsBoundByIndex.first { $0.isHittable }
+        try XCTUnwrap(row, "the session long in the list").tap()
+        XCTAssertTrue(waitAddress("#/s/long", 15), "the chat opened")
+        let field = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Message to")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the field")
+        field.tap()
+        field.typeText("words with no hub")
+        FileManager.default.createFile(atPath: "\(dir)/drop-sends", contents: Data())   // no way to the hub for the words
+        defer { try? FileManager.default.removeItem(atPath: "\(dir)/drop-sends") }
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send")).firstMatch.tap()
+        let kept = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "kept on the phone")).firstMatch
+        XCTAssertTrue(kept.waitForExistence(timeout: 30), "the page says the words are kept on the phone")
+        shot("kept-sent")
+        XCTAssertTrue(sends().contains { $0.contains(" dropped") }, "the send was cut on its way")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1)
+        app.terminate()
+        try? FileManager.default.removeItem(atPath: "\(dir)/drop-sends")   // the hub is back
+        Thread.sleep(forTimeInterval: 2)
+        launch()   // its only hub opens by itself: the app sends what it kept
+        let t0 = Date()
+        while !sends().contains(where: { $0.hasPrefix("2") }), Date().timeIntervalSince(t0) < 60 { Thread.sleep(forTimeInterval: 0.5) }
+        print("HUBE2E kept send: \(sends())")
+        XCTAssertTrue(sends().contains { $0.hasPrefix("2") }, "the kept words went once the hub answered")
+        back()
+    }
+
     func waitAddress(_ suffix: String, _ seconds: TimeInterval) -> Bool {
         let t0 = Date()
         while !address().hasSuffix(suffix), Date().timeIntervalSince(t0) < seconds { Thread.sleep(forTimeInterval: 0.25) }

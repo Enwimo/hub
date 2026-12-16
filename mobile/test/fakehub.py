@@ -372,6 +372,11 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
         if not part:
             break
         rest += part
+    # <dir>/drop-sends: a message to the hub is cut with no answer while the mark is there (no way to the hub for the
+    # owner's words; the page itself still comes) — the phone app's outbox keeps them
+    if port == ports["web"] and lines[0].startswith(b"POST /api/send ") and os.path.exists(os.path.join(d, "drop-sends")):
+        log_request(d, lines[0].decode(errors="replace") + " dropped", "-")
+        return False
     slow = os.path.join(d, "slow-stream")   # a big hub's first state, megabytes through the channel: it comes late
     stream = port == ports["web"] and lines[0].startswith(b"GET /api/stream")
     if stream and os.path.exists(slow):
