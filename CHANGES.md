@@ -112,6 +112,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - In chat, Markdown links to Windows paths such as `[Open plan](D:/Reports/Plan.md)` now open in Files when the
   file is available. Add `#L12` to the path to jump to line 12. Reload the page after updating. No restart needed
   — thanks: @Enwimo (PR #200)
+- Phone app: a hub that does not answer no longer holds its window. With two hubs, the window of the one that took the
+  connection and stayed silent showed its loading skeleton with no button for up to 45 seconds, so you could not switch to
+  the other hub or add one. Now "Back to hubs" comes after a few seconds of waiting, and after 30 seconds the window says
+  the hub does not answer, with "Try again" — also for a hub the phone already opened before. Comes with the next build of
+  the app for iPhone and Android.
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
