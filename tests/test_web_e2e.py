@@ -2708,7 +2708,7 @@ class PageInChrome(test_web.WebTest):
         # the button answers with the chosen option
         self.page({"eval": "document.querySelector('.ask-card .btns .btn.primary').click(), 1"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([list(x["answers"].values()) for x in sent], [["Right"]], sent)
 
     def test_the_big_preview_fills_the_screen_on_a_phone(self):
@@ -2749,7 +2749,7 @@ class PageInChrome(test_web.WebTest):
         self.page({"eval": "(() => { const t = document.querySelector('.ask-card textarea.other'); t.value = ''; t.dispatchEvent(new Event('input', {bubbles: true}));"
                            " document.querySelector('.ask-card .other-row .btn.primary').click(); return 1; })()"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual(len(sent), 1, sent)
         text = list(sent[0]["answers"].values())[0]
         self.assertTrue(text.startswith("Attached files:\n- "), text)    # no words, no option: the picture alone is the answer
@@ -2764,10 +2764,10 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "(() => { document.querySelectorAll('.ask-card label.opt')[0].click(); return 1; })()"},
                         {"eval": "document.querySelector('.ask-card .btns .btn.primary').click(), 1"},
                         {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        text = list([e["data"] for e in self.spooled() if e["type"] == "permission.answered"][0]["answers"].values())[0]
+        sent = self.spooled_answers()
+        text = list(sent[0]["answers"].values())[0]
         self.assertTrue(text.startswith("Yes\n\nAttached files:\n- "), text)   # the chosen option first, the path under it
-        for e in [e for e in self.spooled() if e["type"] == "permission.answered"]:
-            self.ev("permission.answered", "a", request_id="r1", channel="web", owner=True)
+        self.ev("permission.answered", "a", request_id="r1", channel="web", owner=True)   # the core recorded it
         self.ev("permission.requested", "a", request_id="r2", tool="AskUserQuestion", interactive=True,
                 input={"questions": [{"question": "More?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
         c2 = ".ask-card[data-ask=r2]"
@@ -2775,7 +2775,7 @@ class PageInChrome(test_web.WebTest):
                   {"eval": self.PASTE.replace(".ask-card textarea.other", f"{c2} textarea.other")},
                   {"until": self.UPLOADED.replace(".ask-card", c2), "ms": 10000},
                   {"eval": f"document.querySelector('{c2} .btn.more').click(), 1"}, {"sleep": 1500})
-        more = [e["data"]["answers"] for e in self.spooled() if e["type"] == "permission.answered" and e["data"].get("request_id") == "r2"]
+        more = [d["answers"] for d in self.spooled_answers() if d.get("request_id") == "r2"]
         self.assertEqual(len(more), 1, more)
         self.assertTrue(list(more[0].values())[0].startswith("Need more context\n\nAttached files:\n- "), more)
 
@@ -2787,7 +2787,7 @@ class PageInChrome(test_web.WebTest):
                   {"until": self.UPLOADED, "ms": 10000},
                   {"eval": "document.querySelectorAll('.ask-card label.opt')[0].click(), 1"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual(len(sent), 1, sent)
         self.ev("permission.answered", "a", **{k: v for k, v in sent[0].items() if k != "session"})   # the core records it
         self.page({"until": "!document.querySelector('.ask-card')", "ms": 6000}, {"eval": "window.__kept = 1"})
@@ -2967,7 +2967,7 @@ class PageInChrome(test_web.WebTest):
                         {"drag": ".ask-card label.opt", "to": ".ask-card label.opt", "between": repaint},
                         {"until": "document.querySelectorAll('.feed .ask-card:not(.sent)').length === 0", "ms": 3000})
         self.assertTrue(got[-1]["until"])                    # the card collapsed at once, before the core snapshot
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d.get("answers") for d in sent], [{"Only one?": "Yes"}])
 
     def one_question(self):
@@ -3000,7 +3000,7 @@ class PageInChrome(test_web.WebTest):
         self.assertLess(got[6]["until"], 2500)
         self.assertEqual(got[7]["eval"], {"sent": True, "line": "Your answer: Yes — sending…", "err": "", "live": 0})
         self.assertTrue(got[8]["until"])                     # the receipt arrived: the core (absent here) did not record it, so "queued"
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d.get("answers") for d in sent], [{"Only one?": "Yes"}])
 
     def test_a_double_tap_and_a_tap_on_the_other_option_send_one_answer(self):
@@ -3013,7 +3013,7 @@ class PageInChrome(test_web.WebTest):
                                  "o[0].click(); o[0].click(); o[1].click(); document.querySelector('.ask-card').requestSubmit(); return 1; })()"},
                         {"until": "!!document.querySelector('.sent-line')?.textContent.includes('queued')", "ms": 5000})
         self.assertTrue(got[-1]["until"])
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers(settle=0.5)   # and no second answer after it
         self.assertEqual([d.get("answers") for d in sent], [{"Only one?": "Yes"}])
 
     def test_in_the_phone_app_an_answer_with_no_hub_is_kept_and_goes_once_the_hub_answers(self):
@@ -3916,7 +3916,7 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[1]["errors"], [])
         self.assertEqual(got[5]["errors"], [])               # no JS errors after the click
         self.assertTrue(got[4]["until"])                     # and the card collapsed at once, before the core snapshot
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d.get("behavior") for d in sent], ["allow"])
 
     # input field: type text the way the page sees it, and press a key in it
@@ -7133,7 +7133,7 @@ class PageInChrome(test_web.WebTest):
                 {"eval": "window.__posts.length"},
             )
         self.assertTrue(got[5]["until"] and got[11]["until"], got)
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([(d["request_id"], d["answers"]) for d in sent],
                          [("r2", {"What about Runs?": f"🎤 {i18n.t('web.voice.head')}: after the tests"})])
         self.assertEqual(got[-1]["eval"], 0)   # not a plain message to the session as well
@@ -11093,7 +11093,7 @@ class PageInChrome(test_web.WebTest):
         self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])   # and does not send
         got = self.page({"eval": key % "false"}, {"sleep": 800})
         self.assertTrue(got[0]["eval"])                                    # Enter — send, no line break
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "first\nsecond"}])
 
     def test_a_card_only_its_buttons_answer_shows_no_field_of_an_own_answer_and_no_more_context(self):
@@ -11117,7 +11117,7 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"], [0, False, False, 2], got)           # the buttons only
         self.page({"eval": "document.querySelector('.ask-card label.opt').click(), 1"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "A"}])   # and a tap on an option still answers
 
     def secret_card(self, **extra):
@@ -11197,7 +11197,7 @@ class PageInChrome(test_web.WebTest):
                         # a snapshot without the core's answer (the question is still pending) — the card does not expand again
                         {"eval": "import('/static/js/state.js').then((m) => m.render()), 1"}, {"sleep": 300}, {"eval": shown})
         self.assertEqual((got[5]["eval"], got[8]["eval"]), (False, False))
-        sent = [e for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers(settle=0.5)   # and no second answer after it
         self.assertEqual(len(sent), 1)
 
     def test_a_card_taken_away_elsewhere_keeps_the_typed_text(self):
@@ -11790,7 +11790,7 @@ class PageInChrome(test_web.WebTest):
                         {"eval": look},
                         {"eval": "document.querySelector('.ask-card .opt.pick:last-of-type').click(), 1"}, {"sleep": 800})
         self.assertEqual(got[2]["eval"], ["0", False, True])   # no radio circle, no general "Answer", and for the field it is hidden
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "B"}])
 
     def test_several_questions_wait_for_the_answer_button(self):
@@ -11804,7 +11804,7 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(got[-1]["eval"])                    # the "Answer" button is visible
         self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])   # the choice did not go out by itself
         self.page({"eval": "document.querySelector('.ask-card .btns button[type=submit]').click(), 1"}, {"sleep": 800})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which Chrome?": "Browser 1", "And the tests?": "Yes"}])
 
     def page_until(self, *steps):
@@ -11850,7 +11850,7 @@ class PageInChrome(test_web.WebTest):
                            "t.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()"},
                   {"mclick": ".ask-card .btns button[type=submit]"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which Chrome?": "neither", "And the tests?": "Yes"}])
 
     def test_the_big_preview_takes_a_chosen_option_back_on_the_second_choose(self):
@@ -11900,7 +11900,7 @@ class PageInChrome(test_web.WebTest):
         # not aimed: the tap is the answer, as before
         self.page_until({"mclick": ".ask-card .card-aim"}, {"until": "!document.querySelector('.ask-card.aimed')", "ms": 5000},
                   {"mclick": ".ask-card label.opt"}, {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "A"}])
 
     def test_arrow_keys_only_move_the_choice_and_enter_answers(self):
@@ -11917,7 +11917,7 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"], "C")
         self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])
         self.page({"key": "Enter"}, {"sleep": 800})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "C"}])
 
     def test_radio_sits_at_the_first_line_of_a_two_line_option(self):
@@ -11954,7 +11954,7 @@ class PageInChrome(test_web.WebTest):
         self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "The session is waiting for your answer"},
                   {"click": "Need more context"}, {"until": "document.querySelector('.ask-card .more')?.disabled"},
                   {"sleep": 500})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "Need more context",
                                                           "And the tests?": "Need more context"}])
 
@@ -11987,8 +11987,9 @@ class PageInChrome(test_web.WebTest):
         got = self.aim_and_send(1, "later, after the tests")
         self.assertEqual(got[4]["eval"][0], [False, True])   # the picked card is the marked one
         self.assertIn("Runs", got[4]["eval"][1])   # and the bar over the field names it
-        spooled = self.spooled()
-        sent = [e["data"] for e in spooled if e["type"] == "permission.answered"]
+        spooled = self.spooled_until(lambda ev: any(e["type"] == "permission.answered" for e in ev), settle=0.3)
+        # one answer a client_id: a "queued" answer is asked about again with the same one (spooled_answers)
+        sent = list({e["data"].get("client_id"): e["data"] for e in spooled if e["type"] == "permission.answered"}.values())
         self.assertEqual([(d["request_id"], d["answers"]) for d in sent], [("r2", {"What about Runs?": "later, after the tests"})])
         self.assertFalse([e for e in spooled if e["type"] == "message.received"])   # not a message to the session as well
         # the answered card collapsed, the field is empty and aimed at nothing
@@ -12000,14 +12001,14 @@ class PageInChrome(test_web.WebTest):
         self.two_cards()
         got = self.aim_and_send(0, "but only on Monday", then="document.querySelectorAll('.ask-card')[0].querySelector('input[value=\"B\"]').click()")
         self.assertIn("B", got[7]["eval"])
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([(d["request_id"], d["answers"]) for d in sent], [("r1", {"What about Release?": "B — but only on Monday"})])
 
     def test_comment_from_the_message_box_keeps_the_picks_of_a_card_with_several_questions(self):
         # a card with several questions takes an answer to each: the comment answers the ones left without a pick
         self.ask_two_questions()
         self.aim_and_send(0, "you decide", then="document.querySelector('.ask-card input[value=\"Browser 2\"]').click()")
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which Chrome?": "Browser 2", "And the tests?": "you decide"}])
 
     SAY = ("(() => { const m = document.querySelector('#msg'); m.value = %s; m.dispatchEvent(new Event('input', {bubbles: true})); "
@@ -12068,7 +12069,7 @@ class PageInChrome(test_web.WebTest):
         own = ("(() => { const o = document.querySelector('.ask-card textarea[name=other1]'); o.value = 'only the fast ones'; "
                "o.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
         self.aim_and_send(0, "you decide", then=own)
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which Chrome?": "you decide", "And the tests?": "only the fast ones"}])
 
     def test_reply_to_a_message_takes_the_field_off_the_card(self):
