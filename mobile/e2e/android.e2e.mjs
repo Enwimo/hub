@@ -669,8 +669,13 @@ j.append("secret.asked", "maps", {"item": "maps-key", "why": "call the maps API"
   const at = `127.0.0.1:${port}`;
   await cdp(at, "location.hash = '#/s/maps', 1");
   await until("the card's field", () => cdp(at, "!!document.querySelector('.secret-field .sc-value')"), 30000);
-  await cdp(at, "(document.querySelector('.secret-field .sc-value').focus(), 1)", 15000, true);
-  adb("shell", "input", "text", value);   // the system's keyboard, as a person types
+  // a tap on the field, as a person's (a page's focus() gives the WebView no input focus of the system's), then the
+  // system's keyboard types
+  const node = await until("the field on the screen", () => screen().split("<node").find((n) => /password="true"/.test(n)));
+  const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
+  adb("shell", "input", "tap", String((b[0] + b[2]) >> 1), String((b[1] + b[3]) >> 1));
+  await sleep(1000);
+  adb("shell", "input", "text", value);
   assert.equal(await until("typed", () => cdp(at, "document.querySelector('.secret-field .sc-value').value")), value);
   await cdp(at, "(document.querySelector('.secret-field .sc-save').click(), 1)", 15000, true);
   await until("saved, the line seen", () => cdp(at, "(() => { const d = document.querySelector('.ask-card .sc-done'); return !!d && d.offsetParent !== null; })()"), 20000);
