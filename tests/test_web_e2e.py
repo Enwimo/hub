@@ -23810,6 +23810,55 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-2]["eval"], ["none", "flex", True], got)
         self.assertEqual(got[-1]["errors"], [])
 
+    def test_files_opened_while_the_library_gathers_fill_in_by_themselves(self):
+        """The section opened while the live journal is still being read (a slow machine: its first answers hold no tiles
+        and say the library is gathering): the tiles come by themselves once the read is in, not behind the "new files"
+        pill — the next look is chosen by the first answer, not before it (the Android e2e under load, 16.12)."""
+        d = tempfile.mkdtemp(prefix="library-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)   # portable: a temp folder of one plain file
+        with open(os.path.join(d, "plan.md"), "w") as f:
+            f.write("# Plan\n")
+        self.ev("session.requested", "a", session_id="s-a", cwd=d)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("session.said", "a", text=f"The plan: {os.path.join(d, 'plan.md')}")
+        self.settle()
+        from core import library
+        from modules.web import library as weblib, plainget
+        start, answered, two = library.Library._start, [], threading.Event()
+
+        def late(lib):   # the background read starts once the section's two first answers (render, show) are out
+            if lib.running:
+                return
+            lib.running = True
+
+            def go():
+                two.wait(30)
+                lib.running = False
+                start(lib)
+            threading.Thread(target=go, daemon=True).start()
+
+        def slow(web, req):   # an answer after the view's show() (its next frame), as a phone's visible WebView has it
+            time.sleep(0.5)   # portable: the answer's own delay, the case under test — not a wait for a condition
+            got = weblib.get(web, req)
+            answered.append(req.path)
+            if len(answered) >= 2:
+                two.set()
+            return got
+        names = "[...document.querySelectorAll('#nav-extra .srow.nav .nm')].map((n) => n.textContent)"
+        with mock.patch.object(library.Library, "_start", late), mock.patch.dict(plainget.ROUTES, {"/api/library": slow}):
+            got = self.page({"size": [390, 844]}, {"go": f"http://127.0.0.1:{self.port}/#/"},   # a phone
+                            {"until": f"{names}.includes('Files')"}, {"eval": "(location.hash = '#/x/files', 1)"},
+                            {"until": "!!document.querySelector('.flib-note')", "ms": 10000},
+                            {"eval": "document.querySelectorAll('.flib-grid > *').length"},
+                            {"until": "document.querySelectorAll('.flib-grid > *').length === 1", "ms": 12000},
+                            {"eval": "[!!document.querySelector('.flib-note'), !!document.querySelector('.flib-pill')]"},
+                            {"errors": 300})
+        self.assertTrue(got[4]["until"], got)                         # first: the library says it is gathering
+        self.assertEqual(got[5]["eval"], 0, got)                      # with no tiles yet
+        self.assertTrue(got[6]["until"], got)                         # then its tile, by itself
+        self.assertEqual(got[7]["eval"], [False, False], got)         # gathered, and no pill to press
+        self.assertEqual(got[-1]["errors"], [])
+
     def test_the_files_of_a_chat_open_from_its_more_menu(self):
         """A chat's "Files" panel: the first item of the chat's "More" menu opens it (no button of its own in the header);
         it lists this chat's files only, the item shows it checked, × closes it and the panel is gone."""
