@@ -1163,12 +1163,10 @@ function buildView(name) {
   const label = () => (S.snap?.bus?.contacts || []).find((x) => x.name === name)?.label || name;
   const composer = buildComposer({
     // the paperclip: files for that hub (spec bus-files), up to the bus's ceiling; the hub seals each once
-    key: "hub:" + name, files: true, cls: "bus-composer",
-    // a hub of an older core, or behind a relay without files, refuses a letter with a file, yet the chat takes a text up to
-    // the owner's chat ceiling (bus.chat_requested): only a paste over it becomes a file (BUS_TEXT_MAX)
-    foldAboveBytes: BUS_TEXT_MAX,
-    label: t("web.bus.write_to", { label: label() }),
-    placeholder: t("web.dock.message_ph") + spaceHint(),
+    // foldAboveBytes: a hub of an older core, or behind a relay without files, refuses a letter with a file, yet the chat
+    // takes a text up to the owner's chat ceiling (bus.chat_requested): only a paste over it becomes a file (BUS_TEXT_MAX)
+    key: "hub:" + name, files: true, cls: "bus-composer", foldAboveBytes: BUS_TEXT_MAX,
+    label: t("web.bus.write_to", { label: label() }), placeholder: t("web.dock.message_ph") + spaceHint(),
     hint: t("web.bus.to_hub_hint", { label: label() }),
     body: (text, files) => ({ session: ":hub:" + name, text, attachments: (files || []).map((p) => p.meta).filter(Boolean) }),
     send: async (body) => {

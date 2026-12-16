@@ -5,7 +5,7 @@
 // tabs (hub.addSettings). Tabs with their own state (a search field, plugin tabs)
 // are built once and not reset by new core snapshots.
 import { aboutSection, aboutWarn, localEditsBand } from "./updates.js";
-import { el, icon } from "./dom.js";
+import { el, icon, placeNodes } from "./dom.js";
 import { goBack } from "./swipeback.js";   // the phone app: "back" moves the screen away
 import { S, render, BRIEF, setBrief, setShortPaths, setFeedAtEnd, foldOn } from "./state.js";
 for (const e of ["hub-modules", "hub-plugins", "hub-about", "hub-secrets"]) window.addEventListener(e, () => { if (S.selected === ":settings") render(); });
@@ -31,6 +31,7 @@ import { keepOpen } from "./keepopen.js";
 import { canNotify, notifyDenied, notifyOn, setNotify } from "./notify.js";
 
 const TAB = "hub.settingsTab";
+const shells = {};   // id -> the .feed and .set-page of a kept tab
 const keep = {};   // id -> tab node that is not rebuilt with a snapshot
 let pendingTabFocus = null;   // the focused tab — across several re-renders until the next frame
 // built-in tabs are separate from plugin tabs: settingsTabs() draws those (plugin render)
@@ -51,7 +52,7 @@ const builtinTabs = () => [
   // the hub bus (spec hubbus/ux §3.2): always here — without it the feature cannot be found
   { id: "hubs", title: t("web.settings.tab.hubs"), make: hubsSection, keep: true, refresh: refreshHubs },
   { id: "modules", title: t("web.settings.tab.modules"), make: modulesSection, warn: () => (browsersDown() ? 1 : 0) },
-  { id: "plugins", title: t("web.settings.tab.plugins"), make: pluginsSection, warn: pluginsWarn },
+  { id: "plugins", title: t("web.settings.tab.plugins"), make: pluginsSection, keep: true, refresh: pluginsSection, warn: pluginsWarn },
   { id: "theme", title: t("web.settings.tab.look"), make: lookSection, keep: true, refresh: refreshLook },   // theme, size, feed — all "in this browser"
 ];
 // the side column groups the sections (Settings redesign 20A): the hub itself, what it connects to, what extends it, how
@@ -441,7 +442,10 @@ export function settingsView() {
   back.type = "button";
   back.addEventListener("click", () => { if (!goBack(to)) location.hash = to; });
   h.append(back, el("h2", null, screen ? t("web.themes.text_size") : cur.title));
-  const f = el("div", "feed"), inner = el("div", "feed-inner set-page");
+  // a kept tab sits in the same .feed/.set-page on every snapshot: a node carried into a new parent is drawn from scratch,
+  // and a button under a still mouse starts its :hover transition over (the "Hide" and "Update all" blink)
+  const shell = !screen && cur.keep ? (shells[cur.id] ||= { f: el("div", "feed"), inner: el("div", "feed-inner set-page") }) : null;
+  const f = shell?.f || el("div", "feed"), inner = shell?.inner || el("div", "feed-inner set-page");
   inner.dataset.section = cur.id;
   if (screen) {
     inner.append(textSizeScreen());
@@ -456,9 +460,9 @@ export function settingsView() {
   const sub = SUBTITLE[cur.id]?.() || cur.hint;
   ph.append(el("h1", null, cur.title), ...(sub ? [el("p", null, sub)] : []));
   // above every section: the red band about own edits of the core
-  inner.append(...[ph, localEditsBand(), node].filter(Boolean));
-  f.append(inner);
-  wrap.append(h, f);
+  placeNodes(inner, [ph, localEditsBand(), node].filter(Boolean));
+  placeNodes(f, [inner]);
+  if (!shell) wrap.append(h, f);   // appending would take a kept .feed out of the page and put it back
   restoreRowFocus(heldKey);
   // the view is moved into the page after returning: focus goes to the item that held it before the move; if the owner
   // managed to move to another field within the frame, it stays there
@@ -467,7 +471,7 @@ export function settingsView() {
     if (nav?.isConnected && document.activeElement === document.body)
       nav.querySelector(`[data-settings-tab="${CSS.escape(focusedTab)}"]`)?.focus({ preventScroll: true });
   });
-  return wrap;
+  return shell ? { childNodes: [h, f] } : wrap;
 }
 
 // A link at the bottom of the side list; if the browser does not respond, it is visible from here too

@@ -838,6 +838,7 @@ function bands() {
   }
   return out;
 }
+let bandsSig = "";
 export function pluginsSection() {
   if (!wrap) {
     wrap = el("div", "plugins");
@@ -858,7 +859,9 @@ export function pluginsSection() {
   load();
   if (updates === null) loadUpdates(false);
   iconUses.clear();
-  top.replaceChildren(...bands());
+  // the bands stay the same nodes while their text is the same: a button drawn anew under a still mouse blinks ("Update all")
+  const fresh = bands(), sig = fresh.map((n) => n.outerHTML).join("");
+  if (sig !== bandsSig) { top.replaceChildren(...fresh); bandsSig = sig; }
   const mine = S.snap.plugins || [];
   const sources = new Set(mine.map((p) => (p.source || "").toLowerCase()).filter(Boolean));
   // the engines' catalogs (Claude Code, Codex) are not in the shared list: their plugins have a section of their own

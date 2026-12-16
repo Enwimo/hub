@@ -97,6 +97,19 @@ attaches to each session's next message only what it has not seen yet; the page 
   the field as a wall of text. What you type or dictate is never folded, a shorter paste stays as it is. In a linked
   hub's chat a paste stays text up to the bus chat's text limit (8 KB) and only a longer one becomes a file. Reload the
   page, no restart needed — thanks: @Eugenius-S (PR #193)
+- Settings, Plugins: the "Hide" button on the green notice after a plugin update and the "Update all" button no longer
+  blink under a still mouse while the hub works. The tab was put into a new container about once a second, and the "Update
+  all" button was built again with it, so the button under the mouse lost its hover colour and faded it in again. The
+  tab now stays in its own container, and the bands above the list change only when their text changes. Other tabs of
+  Settings that keep their state (Main, Accounts, Secrets, External hubs, Look) stay in their container too. Reload the
+  page after the update, no restart needed — thanks: @eniwito (PR #209)
+- A session that needs a key or a password you keep nowhere in the hub yet now asks for it with a card in its feed: you
+  type the value right into the card, it goes straight into Settings → Secrets, and the session gets only the secret's
+  name. For a new secret you see the sites and whether commands may have it, as the session asked, and can untick them;
+  for an existing one the card replaces only its value (the tab's PIN asks once, for this save). The field is there on
+  this computer, through the tailnet and in the Hub app; through Cloudflare and in Telegram the card says where to type
+  it and keeps «Won't give it». The value is never in the journal, the card's answer or the session's conversation.
+  Takes effect after the update's restart.
 - Phone app: opened again after the system closed it, or with no connection to the hub, the app shows the hub as of
   the last moment the phone was connected — the whole session list and the open chat — saying it is connecting, not
   "no connection", until the hub answers. The phone now keeps one connection to the hub for the page, so a page that
@@ -107,6 +120,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   with `zgrep`, `zcat` or `rg -z`; in Python list them with `journal.archives(state_dir)` (the same names as before)
   and open them with `core.archivefile.open_archive(path)`. A plain `glob("journal-*.jsonl")` and `grep` see only the
   plain ones.
+- `hub secret ask <name> --why "<what for>" [--site S] [--commands]`: a password or an API key you lack — the owner
+  types it into a card, you get only the name in the core's message, then `hub secret fill`/`exec` as usual. Never ask
+  for a value in chat or in a question form.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.

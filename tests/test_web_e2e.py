@@ -11300,6 +11300,66 @@ class PageInChrome(test_web.WebTest):
         sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "A"}])   # and a tap on an option still answers
 
+    def secret_card(self, **extra):
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("secret.asked", "a", item="gitlab-token", why="open a merge request", sites=["https://gitlab.example.com"],
+                commands=True, channel="session", owner=False, sender="a", **extra)
+        return next(e for e in journal.read(self.j.path) if e["type"] == "secret.asked")["seq"]
+
+    def test_a_secret_card_takes_the_value_in_its_own_field_and_sends_it_only_to_the_vault(self):
+        # spec d3701002: the value goes from the card's field to POST /api/secrets/card and nowhere else — not into a
+        # draft, the answer queue or localStorage; the cursor is in the field; a paste of several lines is refused, JSON is
+        # squeezed into one line; the sites and the switch as the session asked, the owner may untick
+        from modules.web import secretcardweb
+        seq = self.secret_card()
+        got_bodies = []
+
+        def fake(web, handler, body):
+            got_bodies.append(body)
+            return 200, json.dumps({"ok": True, "changed": ["new", "value"]})
+        value = "zq" + "6" * 26
+        paste = ("(() => { const f = document.querySelector('.secret-field .sc-value'); const d = new DataTransfer();"
+                 " d.setData('text/plain', %s); f.dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true,"
+                 " cancelable: true})); return [f.value, document.querySelector('.secret-field .error-text').textContent,"
+                 " document.querySelector('.secret-field .sc-note').textContent]; })()")
+        look = ("(() => { const b = document.querySelector('.secret-field'); const v = b.querySelector('.sc-value');"
+                " return [v.type, document.activeElement === v, [...b.querySelectorAll('.sc-site input')].map((c) => [c.value,"
+                " c.checked]), b.querySelector('.sc-cmd input').checked, b.querySelector('.sc-save').disabled,"
+                " !!document.querySelector('.ask-card label.opt')]; })()")
+        with mock.patch.object(secretcardweb, "card", fake):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('.secret-field .sc-value')", "ms": 8000},
+                            {"sleep": 300}, {"eval": look},
+                            {"eval": paste % json.dumps("line one\nline two")},
+                            {"eval": paste % json.dumps('{\n "type": "service",\n "key": "x1"\n}')},
+                            {"eval": "(() => { const f = document.querySelector('.secret-field .sc-value'); f.value = %s;"
+                                     " f.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()" % json.dumps(value)},
+                            {"eval": "document.querySelector('.secret-field .sc-save').click(), 1"},
+                            # the folded card shows its saved line (a sent card hides all but .sent-line)
+                            {"until": "(() => { const d = document.querySelector('.ask-card .sc-done');"
+                                      " return !!d && d.offsetParent !== null && !!d.textContent; })()", "ms": 5000},
+                            {"eval": "JSON.stringify(Object.fromEntries(Object.entries(localStorage)))"})
+        kind, focused, sites, commands, disabled, button = got[3]["eval"]
+        self.assertEqual((kind, focused, sites, commands, disabled, button),
+                         ("password", True, [["https://gitlab.example.com", True]], True, True, True))
+        self.assertEqual(got[4]["eval"][0], "")                    # several lines: nothing goes in, the reason is said
+        self.assertTrue(got[4]["eval"][1])
+        self.assertEqual(got[5]["eval"][0], '{"type":"service","key":"x1"}')   # JSON: one line
+        self.assertTrue(got[5]["eval"][2])
+        self.assertEqual(got_bodies, [{"session": "a", "request_id": f"secret:a:{seq}", "value": value,
+                                       "sites": ["https://gitlab.example.com"], "commands": True}])
+        self.assertNotIn(value, got[-1]["eval"])
+        self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])   # no answer carries it
+
+    def test_a_secret_card_through_cloudflare_has_no_field_and_still_its_button(self):
+        from modules.web import secretsweb
+        self.secret_card()
+        with mock.patch.object(secretsweb, "via", lambda web, handler: "cloudflare"):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('.secret-field .sc-remote')", "ms": 8000},
+                            {"eval": "[!!document.querySelector('.secret-field input'), document.querySelectorAll("
+                                     "'.ask-card label.opt').length]"})
+        self.assertEqual(got[-1]["eval"], [False, 1])
+
     def test_answered_card_folds_at_once_and_is_not_sent_twice(self):
         # owner complaint: pressing the button on an ask question does nothing, it takes several clicks: the answer
         # got through on the first click, but the card hung until the next snapshot (seconds under load), and the button
@@ -35526,6 +35586,55 @@ class BoardKeepsCards(PageInChrome):
         self.assertIn("Details about Slice 1: schema", got["detail"]["eval"])
 
 
+class PluginsButtonsKeepUnderMouse(PageInChrome):
+    """Settings > Plugins while the hub works (a snapshot about once a second): the "Hide" button of the notice after an update
+    and the "Update all" button stay the same nodes. The tab was put into a new container on every snapshot, so a button under
+    a still mouse started its hover transition over ("Hide"), and the "Update all" button was built anew each time: both blinked."""
+
+    # a mouse whatever the machine reports: headless Chrome on Linux has no hover and no fine pointer, and the hover colour is
+    # under (hover: hover) and (pointer: fine); the browser is told its devices (hover 2 = can hover, pointer 4 = fine)
+    CHROME_FLAGS = ("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",)
+
+    def test_the_plugins_buttons_under_the_mouse_stay_the_same_nodes_across_snapshots(self):
+        from unittest import mock
+        path = os.path.join(self.state, "plug-blink")
+        os.makedirs(path)
+        cfg = os.path.join(self.state, "hub.json")
+        with open(cfg, "w") as f:
+            json.dump({"extensions": {"cok": {"path": path, "source": "acme/cok", "hub": "^1.3"}}}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        self.ev("session.requested", "a", session_id="s-a", cwd=self.state, channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        init = ("sessionStorage.setItem('hub.pluginNotice', JSON.stringify({ text: 'acme:cok updated', ts: Date.now() }));"
+                " const f0 = window.fetch;"
+                " const ok = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { 'Content-Type': 'application/json' } }));"
+                " window.fetch = (u, o) => String(u).startsWith('/api/plugins/updates')"
+                "  ? ok({ updates: { cok: { version: '2.0', unchecked: false, review: { state: 'ok', commit: 'abc1234' } } } }) : f0(u, o);")
+        buttons = {"hide": ".plugin-notice button", "all": ".plugin-bands .sp-alert button"}
+        for theme in ("core:clean", "core:classic"):
+            for name, css in buttons.items():
+                with self.subTest(theme=theme, button=name):
+                    self.ev("session.said", "a", text=f"warm {theme} {name}")
+                    for k in range(1, 5):   # a snapshot every 1.4 s: the tab redraws no oftener than once a second
+                        threading.Timer(1.4 * k, self.ev, ["session.said", "a"], {"text": f"tick {theme} {name} {k}"}).start()
+                    got = self.page({"local": {"hub.theme": json.dumps({"id": theme})}}, {"go": "about:blank"},
+                                    {"go": f"http://127.0.0.1:{self.port}/#/settings/plugins", "init": init},
+                                    {"until": f"!!document.querySelector({css!r})", "ms": 10000},
+                                    {"eval": f"window.__btn = document.querySelector({css!r}); window.__redraws = 0;"
+                                             " new MutationObserver(() => { window.__redraws++; }).observe(document.querySelector('#app'),"
+                                             " { childList: true, subtree: true }); 1"},
+                                    {"hover": css},
+                                    # the hover itself starts one transition; one more is the button drawn anew under the mouse
+                                    {"sleep": 400},
+                                    {"eval": "window.__runs = 0; document.addEventListener('transitionrun', (e) => { if (e.target === window.__btn) window.__runs++; }, true); 1"},
+                                    {"sleep": 6500},
+                                    {"eval": f"[window.__btn === document.querySelector({css!r}), window.__btn.isConnected,"
+                                             " window.__btn.matches(':hover'), window.__redraws > 0, window.__runs]"})
+                    self.assertEqual(got[-1]["eval"], [True, True, True, True, 0], got)
+
+
 class InheritedWebTests(unittest.TestCase):
     """A class named whole (`tests.test_web_e2e.PageInChrome`, `...CleanTheme`) loads the tests it inherits from test_web
     too: five of WebTest read snap() of the core's state and were red (KeyError: 'features'), and the tests of PageInChrome
@@ -35565,6 +35674,7 @@ def load_tests(loader, standard, pattern):
     suite.addTests(HubBus(n) for n in HubBus.__dict__ if n.startswith("test"))
     suite.addTests(CleanTheme(n) for n in CleanTheme.__dict__ if n.startswith("test"))
     suite.addTests(BoardKeepsCards(n) for n in BoardKeepsCards.__dict__ if n.startswith("test"))
+    suite.addTests(PluginsButtonsKeepUnderMouse(n) for n in PluginsButtonsKeepUnderMouse.__dict__ if n.startswith("test"))
     suite.addTests(InheritedWebTests(n) for n in InheritedWebTests.__dict__ if n.startswith("test"))
     return suite
 
