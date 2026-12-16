@@ -381,8 +381,10 @@ def main(argv=None):
         if a.notes:
             with open(a.notes, encoding="utf-8") as f:
                 notes = f.read().strip()
+        desktop = pages_site.desktop_tag(a.desktop)
+        pages_site.published(desktop, a.assets)   # the download sends to files that are out
         got = write(a.release, a.out, a.base, a.assets, notes, a.min, relay=relay_doc(a.relay),
-                    privacy=privacy_page(a.privacy), desktop=pages_site.desktop_tag(a.desktop))
+                    privacy=privacy_page(a.privacy), desktop=desktop)
     except (Refused, pages_site.Refused, OSError) as e:
         print(f"pages.py: {e}", file=sys.stderr)
         return 1

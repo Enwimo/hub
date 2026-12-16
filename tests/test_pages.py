@@ -273,6 +273,36 @@ class Write(unittest.TestCase):
             self.pages.write(self.rel, self.out, BASE, "http://127.0.0.1:8/files", now=1_800_000_000,
                              desktop=("desktop-v0.4.2", "0.4.2"))
 
+    def test_the_front_page_needs_both_images_of_the_release_out(self):
+        site = load("hub_test_pages_site2", os.path.join(ROOT, "tools", "package", "pages_site.py"))
+        asked = []
+
+        class Answer:
+            def __init__(self, status):
+                self.status = status
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(missing):
+            def open_(req, timeout):
+                asked.append((req.get_method(), req.full_url))
+                if missing in req.full_url:
+                    raise OSError("HTTP Error 404: Not Found")
+                return Answer(200)
+            return open_
+        desktop = site.desktop_tag("desktop-v0.4.2")
+        site.published(desktop, ASSETS, opener("none"))
+        self.assertEqual(asked, [("HEAD", f"https://github.com/acme/agents-hub/releases/download/desktop-v0.4.2/"
+                                          f"Hub-0.4.2-mac-{arch}.dmg") for arch in ("arm64", "x64")])
+        with self.assertRaises(site.Refused) as e:
+            site.published(desktop, ASSETS, opener("mac-x64"))
+        self.assertIn("Hub-0.4.2-mac-x64.dmg is not published", str(e.exception))
+        site.published(None, ASSETS, opener("mac"))   # none: nothing to ask
+
     def test_a_release_names_the_app_s_release_or_none(self):
         with open(os.devnull, "w") as quiet:
             cmd = [sys.executable, os.path.join(ROOT, "tools", "package", "pages.py"), self.rel, "--out", self.out,
@@ -280,10 +310,11 @@ class Write(unittest.TestCase):
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, stdin=quiet)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("--desktop", r.stderr)
-            r = subprocess.run(cmd + ["--desktop", "desktop-v0.4.2"], capture_output=True, text=True, timeout=60,
-                               stdin=quiet)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertTrue(os.path.isfile(os.path.join(self.out, "pages", "download", "mac-x64", "index.html")))
+            r = subprocess.run(cmd + ["--desktop", "desktop-v0.4.2"], capture_output=True, text=True, timeout=200,
+                               stdin=quiet)   # no such release on GitHub (or no network here): nothing written
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("is not published", r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(self.out, "pages", "download")))
             r = subprocess.run(cmd + ["--desktop", "v0.4.2"], capture_output=True, text=True, timeout=60, stdin=quiet)
             self.assertEqual(r.returncode, 1)
             self.assertIn("desktop-v<X.Y.Z>", r.stderr)

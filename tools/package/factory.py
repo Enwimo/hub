@@ -58,13 +58,13 @@ OPEN_PAGES_ARGS = {   # what the open build's pages carry, each named by the rel
     "--relay": "the open build: a file with the public relay's line its pages carry, or none",
     "--privacy": "the open build: the phone app's privacy page its pages carry, or none",
     "--desktop": "the open build: the Mac app's newest release desktop-vX.Y.Z its front page downloads, or none"}
+UPLOAD = "python3 tools/package/upload.py"
+PARTS = "mac-parts.json"   # what mac-parts left: {cache name: {platform, part, sha256, size}}
 
 
 def open_pages_args(ap):
     for flag, what in OPEN_PAGES_ARGS.items():
         ap.add_argument(flag, help=what)
-UPLOAD = "python3 tools/package/upload.py"
-PARTS = "mac-parts.json"   # what mac-parts left: {cache name: {platform, part, sha256, size}}
 
 
 class Refused(Exception):

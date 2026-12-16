@@ -1252,7 +1252,8 @@ class Release(unittest.TestCase):
 
     def test_the_open_build_carries_no_key_and_its_plan_writes_its_pages(self):
         got = self.release(platforms=("linux-x64", "windows-x64"), flavor="open", forbid=("forbidden-word",),
-                           server="https://acme.example.test/agents-hub", github="acme/agents-hub")
+                           server="https://acme.example.test/agents-hub", github="acme/agents-hub",
+                           desktop="desktop-v0.4.2")
         self.assertEqual((got["flavor"], got["layer"]["flavor"]), ("open", "open"))
         for plat, p in got["platforms"].items():
             arc = os.path.join(self.out, f"agents-hub-v1.2.3-open-{plat}.tar.gz")
@@ -1267,6 +1268,9 @@ class Release(unittest.TestCase):
         self.assertIn("tools/package/pages.py", rows[0])
         self.assertIn("--base https://acme.example.test/agents-hub "
                       "--assets https://github.com/acme/agents-hub/releases/download/v1.2.3", rows[0])
+        self.assertIn("--desktop desktop-v0.4.2", rows[0])   # the front page's app release (or none)
+        self.assertIn("--desktop DESKTOP_RELEASE_TAG", self.factory.plan_open("https://x.example.test", "a/b", "v1.2.3",
+                                                                           self.out)[0])   # unnamed: pages.py refuses
         self.assertIn("tools/release_notes.py v1.2.3 --repo https://github.com/acme/agents-hub.git", rows[1])
         self.assertIn("upload.py acme/agents-hub v1.2.3 ", rows[2])
         self.assertIn("--notes", rows[2])

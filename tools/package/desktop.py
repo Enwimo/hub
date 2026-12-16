@@ -20,7 +20,8 @@ by deploy/mac/app.py); that Mac runs `python3 sign.py <kit> --team TEAM --notary
 entitlements of this source, the Developer ID of --team on every program, the hardened runtime, Gatekeeper's
 "Notarized Developer ID", the stapled ticket — and makes of them the .dmg, the zip and its feed. A build people get
 (a kit, --sign developer-id) is --mode release, made of a working copy with nothing changed against the commit it
-names. A Mac with the certificate and an
+names (kit --commit: the core's commit when the working copy is an archive of it made one commit of its own, as the
+Mac bridge's; the sheet keeps that commit's tree too). A Mac with the certificate and an
 App Store Connect key at hand builds and signs in one go (--sign developer-id, the signing settings below).
 
 For each processor of --arch (both by default: no universal app, it would be twice the size), on the first failure
@@ -911,6 +912,9 @@ def people_input(a):
     a seed. Stop otherwise."""
     if getattr(a, "commit", None) and not re.fullmatch(r"[0-9a-f]{40}", a.commit):
         raise Stop("--commit: the core's commit, 40 hex digits")
+    wrong = getattr(a, "commit", None) and claimed_elsewhere(a.commit)
+    if wrong:
+        raise Stop(wrong)
     if not a.bound:
         raise Stop("a Developer ID build goes to people: its install.sh needs the open build's pages (--pages)")
     if a.mode != "release":
@@ -935,7 +939,7 @@ def new_sheet(a, s, want, staged, electron):
     """The build's sheet before its platforms: what it is, of what, signed how, for which repo and pages."""
     return {"app": NAME, "version": a.version, "mode": a.mode, "sign": a.sign,
             "bundle_id": bundle_of(bool(a.only_hub)), "electron": electron, **chromium_of(staged, electron),
-            "commit": getattr(a, "commit", None) or commit(), "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **source_of(a), "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "team": (s and s["team"]) or (a.team if a.kit else None),
             "entitlements": want["entitlements"] if a.sign == "developer-id" else {},
             **({"only": a.only_hub} if a.only_hub else {}), "repo": a.repo,
@@ -1199,11 +1203,33 @@ def signed_back(app, item, want, team, version):
 
 
 def commit():
+    return git_rev("HEAD")
+
+
+def git_rev(what):
     try:
-        r = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
-        return r.stdout.strip() or None
+        r = subprocess.run(["git", "-C", REPO, "rev-parse", what], capture_output=True, text=True, timeout=30)
+        return (r.stdout.strip() or None) if r.returncode == 0 else None
     except OSError:
         return None
+
+
+def claimed_elsewhere(sha):
+    """kit --commit names the core's commit of an archive's one-commit repo (the Mac bridge's), which has no such
+    commit. A checkout that has it is built of HEAD: there --commit must be HEAD. -> a refusal, or None."""
+    if not git_rev(f"{sha}^{{commit}}"):
+        return None
+    head = commit()
+    if head == sha:
+        return None
+    return (f"--commit {sha[:12]}: this checkout has that commit but is at {(head or '?')[:12]} — the build would name "
+            "a commit it is not made of")
+
+
+def source_of(a):
+    """The sheet's commit (--commit's, else HEAD) and the tree it was built of (HEAD's: with --commit, the archive's
+    one commit — `git rev-parse <that commit>^{tree}` where it was made tells it was this one)."""
+    return {"commit": getattr(a, "commit", None) or commit(), "tree": git_rev("HEAD^{tree}")}
 
 
 # what goes into the app: a build people get is made of the commit it names, nothing changed beside it

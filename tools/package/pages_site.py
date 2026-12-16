@@ -28,6 +28,30 @@ def desktop_tag(value):
     return value, got.group(1)
 
 
+def published(desktop, assets, opener=None):
+    """Both .dmg of the named release answer on GitHub — or Refused: the front page would send people to a 404
+    (a release not out yet, or with one image missing). opener — urllib's, for a test."""
+    if desktop is None:
+        return
+    got = REPO.fullmatch(assets)
+    if not got:
+        return   # site() says why
+    import urllib.request
+    open_ = opener or urllib.request.urlopen
+    tag, version = desktop
+    for arch, _ in ARCHES:
+        url = dmg_url(f"{got.group(1)}/{got.group(2)}", tag, version, arch)
+        try:
+            with open_(urllib.request.Request(url, method="HEAD"), timeout=60) as r:
+                ok = 200 <= r.status < 300
+        except OSError as e:
+            ok, why = False, str(e)
+        else:
+            why = f"HTTP {r.status}"
+        if not ok:
+            raise Refused(f"--desktop {tag}: {url} is not published ({why}) — publish the app's release first")
+
+
 def dmg_url(repo, tag, version, arch):
     """The .dmg of the release, as tools/package/desktop.py names it."""
     return f"https://github.com/{repo}/releases/download/{tag}/Hub-{version}-mac-{arch}.dmg"

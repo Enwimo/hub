@@ -71,6 +71,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   installed, and the browser as before when it is not or does not answer within 10 s. The page and "Files" can prove to
   the app that they are this hub, so a program that takes the hub's port while it is down cannot pose as it. Nothing
   changes for a browser. Takes effect after a restart
+- For those who publish the open build: its pages can carry a front page that downloads the Mac app first (two
+  buttons, Apple silicon and Intel, then the one-line install), and the fixed addresses `download/mac-arm64/` and
+  `download/mac-x64/` that open the .dmg of the app's newest release. `tools/package/pages.py` now needs
+  `--desktop desktop-vX.Y.Z` (it checks both .dmg files are out) or `--desktop none` for no front page, as before;
+  `factory.py --desktop` writes it into the release plan. Nothing changes for a hub
 
 ### For sessions
 - Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them

@@ -1126,8 +1126,21 @@ class DeveloperID(unittest.TestCase):
                                    "--version", "1.0.0", "--arch", "arm64", "--commit", given])
             self.assertEqual(got, code, out.getvalue())
         with open(os.path.join(kit, "kit.json")) as f:
-            self.assertEqual(json.load(f)["commit"], core)
+            doc = json.load(f)
+        self.assertEqual(doc["commit"], core)
+        self.assertEqual(doc["sheet"].get("tree"), self.m.git_rev("HEAD^{tree}"))   # what it was made of
         self.assertIn(f"commit {core}", out.getvalue())
+        # a checkout that has the named commit is built of its HEAD: another commit of its own history is refused
+        older = self.m.git_rev("HEAD~1")
+        if older:   # not in a one-commit archive
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                got = self.m.main(["kit", "--out", os.path.join(self.root, "kit-old"), "--team", TEAM, "--pages", PAGES,
+                                   "--seed-from", self.seed_src, "--version", "1.0.0", "--arch", "arm64",
+                                   "--commit", older])
+            self.assertEqual(got, 2, out.getvalue())
+            self.assertIn("this checkout has that commit", out.getvalue())
+        self.assertIsNone(self.m.claimed_elsewhere(self.m.commit() or core))
 
     def test_nothing_is_signed_unless_the_whole_kit_is_the_signers(self):
         """The signer checks every zip of the kit before it touches the certificate: its own Team ID (--team, not the
