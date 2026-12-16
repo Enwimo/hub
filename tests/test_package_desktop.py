@@ -1114,6 +1114,21 @@ class DeveloperID(unittest.TestCase):
             return [c for c in json.load(f)["calls"] if c[0] in ("security", "xcrun") or
                     (c[0] == "codesign" and "--sign" in c)]
 
+    def test_a_kit_built_of_an_archive_names_the_cores_commit_given(self):
+        """The Mac bridge builds of a commit's archive, made one commit of its own: `kit --commit` names the core's."""
+        core = "f" * 40
+        for given, code in (("not-a-sha", 2), (core, 0)):
+            kit = os.path.join(self.root, f"kit-{code}")
+            platforms.current.rmtree(os.path.join(self.root, "apps"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                got = self.m.main(["kit", "--out", kit, "--team", TEAM, "--pages", PAGES, "--seed-from", self.seed_src,
+                                   "--version", "1.0.0", "--arch", "arm64", "--commit", given])
+            self.assertEqual(got, code, out.getvalue())
+        with open(os.path.join(kit, "kit.json")) as f:
+            self.assertEqual(json.load(f)["commit"], core)
+        self.assertIn(f"commit {core}", out.getvalue())
+
     def test_nothing_is_signed_unless_the_whole_kit_is_the_signers(self):
         """The signer checks every zip of the kit before it touches the certificate: its own Team ID (--team, not the
         kit's word), the sizes and sums, the desktop app's identifier — a bad last zip or another team signs nothing."""

@@ -909,6 +909,8 @@ def basic_input(a):
 def people_input(a):
     """A build people get (Developer ID here, or a kit): a bound install.sh, release mode, made of the commit it names,
     a seed. Stop otherwise."""
+    if getattr(a, "commit", None) and not re.fullmatch(r"[0-9a-f]{40}", a.commit):
+        raise Stop("--commit: the core's commit, 40 hex digits")
     if not a.bound:
         raise Stop("a Developer ID build goes to people: its install.sh needs the open build's pages (--pages)")
     if a.mode != "release":
@@ -933,7 +935,7 @@ def new_sheet(a, s, want, staged, electron):
     """The build's sheet before its platforms: what it is, of what, signed how, for which repo and pages."""
     return {"app": NAME, "version": a.version, "mode": a.mode, "sign": a.sign,
             "bundle_id": bundle_of(bool(a.only_hub)), "electron": electron, **chromium_of(staged, electron),
-            "commit": commit(), "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "commit": getattr(a, "commit", None) or commit(), "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "team": (s and s["team"]) or (a.team if a.kit else None),
             "entitlements": want["entitlements"] if a.sign == "developer-id" else {},
             **({"only": a.only_hub} if a.only_hub else {}), "repo": a.repo,
@@ -1268,6 +1270,8 @@ def parser(cmd):
             ap.add_argument("--launcher", action="store_true", help="the team's launcher of the hub's service (an "
                                                                      "embed's deploy/mac/Agents Hub.app) built anew "
                                                                      "and signed with the kit")
+            ap.add_argument("--commit", help="the core's commit this tree is of (40 hex), when the tree is an archive "
+                                             "of it (the Mac bridge makes one commit of its own): the kit names it")
         else:
             ap.add_argument("--no-dmg", action="store_true")
             ap.add_argument("--no-notarize", action="store_true")
