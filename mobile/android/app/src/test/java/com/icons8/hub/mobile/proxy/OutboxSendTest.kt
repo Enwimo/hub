@@ -1,0 +1,84 @@
+package com.icons8.hub.mobile.proxy
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import javax.crypto.KeyGenerator
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The outbox's words sent again (OutboxSend): the same bytes and client_id, in order, one at a time; a try the hub
+ *  does not take ends the pass and the next answer of the hub starts another; nothing goes when nothing may wait. */
+class OutboxSendTest {
+    private val dir: File = Files.createTempDirectory("hub-outbox-send").toFile()
+    private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private var clock = 1000L
+    private val outbox = Outbox(DataStore(dir, key)) { clock }
+    private val sent = mutableListOf<String>()
+    private var answer: (Request) -> Int = { 202 }
+    private var down = false
+    private val send = OutboxSend(outbox, "https://hub.example.test", { r ->
+        if (down) throw IOException("no network")
+        val body = Buffer().also { r.body!!.writeTo(it) }.readUtf8()
+        sent += "${r.method} ${r.url.encodedPath} ${r.header(Outbox.HEADER)} ${r.header("X-Hub")} $body"
+        Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(answer(r)).message("-")
+            .body("{\"ok\":true,\"receipt\":\"accepted\",\"seq\":7}".toResponseBody()).build()
+    }, { it.run() })
+
+    @After fun clean() { dir.deleteRecursively() }
+
+    private fun admit(cid: String, text: String) = outbox.admit("POST", "/api/send", listOf(Outbox.HEADER to cid),
+        "{\"session\":\"maps\",\"text\":\"$text\",\"client_id\":\"$cid\"}".toByteArray())!!
+
+    @Test fun whatWaitsGoesInOrderWithItsOwnBytesAndClientId() {
+        admit("aaaaaaaa01", "first"); clock++
+        admit("aaaaaaaa02", "second")
+        send.kick()
+        assertEquals(listOf(
+            "POST /api/send aaaaaaaa01 1 {\"session\":\"maps\",\"text\":\"first\",\"client_id\":\"aaaaaaaa01\"}",
+            "POST /api/send aaaaaaaa02 1 {\"session\":\"maps\",\"text\":\"second\",\"client_id\":\"aaaaaaaa02\"}"), sent)
+        assertEquals(listOf("answered", "answered"), outbox.list().map { it.state })
+        assertEquals("{\"ok\":true,\"receipt\":\"accepted\",\"seq\":7}", String(outbox.list()[0].answer))
+        send.kick()   // nothing may wait now: no pass, nothing read
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun noNetworkOrABusyHubEndsThePassAndTheNextAnswerGoesOn() {
+        admit("bbbbbbbb01", "first"); clock++
+        admit("bbbbbbbb02", "second")
+        down = true
+        assertFalse(send.pass())
+        assertEquals(listOf("waiting", "waiting"), outbox.list().map { it.state })
+        down = false
+        answer = { 503 }
+        assertFalse(send.pass())
+        assertEquals(1, sent.size)                         // the second waits behind the first: the order holds
+        answer = { 202 }
+        send.kick()
+        assertEquals(listOf("answered", "answered"), outbox.list().map { it.state })
+    }
+
+    @Test fun aRefusalIsKeptForThePageAndTheRestGoOn() {
+        admit("cccccccc01", "first"); clock++
+        admit("cccccccc02", "second")
+        answer = { r -> if (Buffer().also { r.body!!.writeTo(it) }.readUtf8().contains("first")) 409 else 202 }
+        assertTrue(send.pass())
+        assertEquals(listOf("refused", "answered"), outbox.list().map { it.state })
+    }
+
+    @Test fun pastTenMinutesNothingGoesByItself() {
+        admit("dddddddd01", "old")
+        clock += Outbox.RETRY_MS + 1
+        send.kick()
+        assertEquals(emptyList<String>(), sent)
+        assertEquals("stale", outbox.list().single().state)
+    }
+}

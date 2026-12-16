@@ -4334,6 +4334,65 @@ class PageInChrome(test_web.WebTest):
         texts = [e["data"]["text"] for e in journal.read(self.j.path) if e["type"] == "message.received"]
         self.assertEqual(texts, ["first", "second"])
 
+    # the phone app's outbox (spec d3626933 §2.4) played in the page: with window.__hubDown a send that carries its
+    # client_id in X-Hub-Client-Id is written to test.box and answered "kept" (503, X-Hub-Outbox: kept), as the app's
+    # proxy answers when the hub does not; /__app/outbox lists and removes the entries; HUB_BACK sends what waits to the
+    # real hub as the app would and writes down its answer
+    APP_OUTBOX = (
+        "{ const real = window.fetch, all = () => JSON.parse(localStorage.getItem('test.box') || '{}'),"
+        "  save = (b) => localStorage.setItem('test.box', JSON.stringify(b)); window.__hubDown = true;"
+        "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href), cid = init.headers?.['X-Hub-Client-Id'];"
+        "    if (p.pathname === '/api/send' && cid && window.__hubDown) { const b = all();"
+        "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: '/api/send', body: init.body, answer: '' }; save(b);"
+        "      return new Response('{\"error\":\"kept\"}', { status: 503, headers: { 'X-Hub-Outbox': 'kept' } }); }"
+        "    if (p.pathname === '/__app/outbox') return new Response(JSON.stringify({ entries: Object.values(all()) }), { status: 200 });"
+        "    if (p.pathname.startsWith('/__app/outbox/')) { const b = all(); delete b[decodeURIComponent(p.pathname.slice(14))]; save(b);"
+        "      return new Response(null, { status: 204 }); }"
+        "    return real(url, init); }; }")
+    HUB_BACK = ("(async () => { window.__hubDown = false; const b = JSON.parse(localStorage.getItem('test.box') || '{}');"
+                " for (const e of Object.values(b)) { if (e.state !== 'waiting') continue;"
+                "  const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub': '1' }, body: e.body });"
+                "  e.answer = await r.text(); e.state = r.ok ? 'answered' : 'refused'; }"
+                " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+
+    def test_the_phone_app_keeps_a_send_with_no_hub_and_it_goes_once_the_hub_answers(self):
+        # spec d3626933 §2.6: "Send" with no way to the hub — before, the words came back to the field ("it may have
+        # arrived"); the app keeps them on the phone: the field is empty, the caption says they go once the hub answers,
+        # and when it does they are one message. 10 minutes with no hub (stale): the words come back to the field, asked
+        # to be sent again. A browser (no app) is not touched: tests of the send around this keep their own
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        self.core_decides()
+        box, hint = "#msg", "document.querySelector('.composer .hint').textContent"
+        texts = lambda: [e["data"]["text"] for e in journal.read(self.j.path) if e["type"] == "message.received"]   # noqa: E731
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"until": "!!document.querySelector('#msg')", "ms": 15000},
+                        {"eval": self.fn(self.TYPE, box, "words with no hub")}, {"eval": self.fn(self.KEY, box, False)},
+                        {"until": f"{hint}.includes('kept on the phone')", "ms": 8000}, {"sleep": 2500},
+                        {"eval": f"[document.querySelector('#msg').value, {hint}, Object.keys(JSON.parse(localStorage.getItem('test.box')))]"})
+        self.assertTrue(got[5]["until"], got)
+        self.assertEqual(got[-1]["eval"][0], "", "the words are kept, not back in the field")
+        self.assertEqual(len(got[-1]["eval"][2]), 1)
+        self.assertEqual(texts(), [])
+        got = self.page({"eval": self.HUB_BACK}, {"until": f"!{hint}.includes('kept on the phone')", "ms": 15000},
+                        {"eval": "[document.querySelector('#msg').value, document.querySelector('.composer .error-text').textContent,"
+                                 " localStorage.getItem('test.box')]"})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual(got[-1]["eval"][:2], ["", ""])
+        self.assertEqual(got[-1]["eval"][2], "{}", "the entry goes once its outcome is read")
+        self.assertEqual(texts(), ["words with no hub"])
+        # 10 minutes with no hub: nothing goes by itself, the words are back with the question
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"eval": "window.__hubDown = true; 1"}, {"eval": self.fn(self.TYPE, box, "second words")},
+                        {"eval": self.fn(self.KEY, box, False)}, {"until": f"{hint}.includes('kept on the phone')", "ms": 8000},
+                        {"eval": stale},
+                        {"until": "document.querySelector('.composer .error-text').textContent.includes('did not go out in 10 minutes')", "ms": 15000},
+                        {"eval": "document.querySelector('#msg').value"})
+        self.assertTrue(got[5]["until"], got)
+        self.assertEqual(got[-1]["eval"], "second words")
+        self.assertEqual(texts(), ["words with no hub"])
+
     def test_a_resend_after_the_first_woke_the_session_keeps_its_client_id(self):
         # wake is not in the repeat's signature: the first message that arrived woke the session, so the repeat of the same
         # text goes without it, with the same id, otherwise the core would deliver it a second time (quote and reply-to are in

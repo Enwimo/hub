@@ -69405,6 +69405,8 @@
   "web.composer.save_recording": "3f19acf8b597",
   "web.composer.send_cut": "b1eb8299a9a7",
   "web.composer.send_failed": "445cb6a71dae",
+  "web.composer.send_kept": "0b2c7d5ae500",
+  "web.composer.send_kept_stale": "d45c92782248",
   "web.composer.send_lost": "79177f351cac",
   "web.composer.send_queued": "daec6f017555",
   "web.composer.send_stuck": "335960ae991c",
