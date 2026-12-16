@@ -835,6 +835,22 @@ $ hub secret fill cloud-console otp
 ! the mask catches printing by accident, not on purpose (base64, a file)
 ! a value in a command's arguments (`curl -H "…$T"`) is seen by every user of a Linux machine: prefer programs that read the variable, or `curl -H @-`
 
+hub secret ask <name> --why "<what for>" [--site S]… [--commands] [--login]
+: ask the owner for a key or a password by a card
+  A password or an API key you lack (not in `hub secret list`, no file the owner pointed you to): a card in your
+  feed, the owner types the value into it, the value goes into the vault, you get only the name — the core's message
+  says it is there, its sites and whether commands may have it; then `fill` or `exec` as with any secret. End your
+  turn after it: the answer comes as a message. The same name asked again names the open card; an existing name — the
+  owner replaces only its value. Declined — do not ask again in this task.
+--why "…"  what for, one line up to 200: the owner reads it on the card, it becomes the secret's note
+--site S  a site `fill` may put it into (repeat for more)
+--commands  ask that `exec` may give it to commands
+--login  the card asks for a login too
+@ session, hub
+$ hub secret ask gitlab-token --why "open a merge request" --site gitlab.example.com --commands
+! never ask for a value in chat or in a question form: only this card keeps it out of the journal
+! a mini-hub's executor asks its lead in words; the lead asks the owner
+
 hub secret pin [set]
 : (owner) the PIN of the Settings → Secrets tab
   Once set, the tab opens only after it; agents' `hub secret` commands never ask for it. Without a word — whether it is

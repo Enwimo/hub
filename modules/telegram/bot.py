@@ -45,7 +45,7 @@ from core.daemon import default_state_dir  # noqa: E402
 from core.hold import Hold  # noqa: E402
 from modules.jira import links as jira  # noqa: E402
 from modules.tailnet import access  # noqa: E402
-from modules.telegram import business, digest, fmt, hubs, mermaid, rich  # noqa: E402
+from modules.telegram import business, corecards, digest, fmt, hubs, mermaid, rich  # noqa: E402
 from modules.voice import speech  # noqa: E402
 from modules.web import attach  # noqa: E402
 from modules.voice import transcribe as voice  # noqa: E402
@@ -2699,11 +2699,10 @@ class Bot:
             if card is None:
                 return
             kind, name, data = "permission.requested", card[0], card[1]
-        elif kind in ("session.parallel_set", "session.folder"):   # the number meeting a folder that is not git (whichever
-            # came last): the core's card "make it a repository"
-            card = self.repo_card(st, ev)
+        elif kind in corecards.EVENTS:   # the core's card opened ("make it a repository", a secret) or a secret put in
+            card = self.core_card(st, kind, data, ev)
             if card is not None:
-                kind, name, data = "permission.requested", card[0], card[1]
+                kind, name, data = card
         if kind == "permission.requested" and name in st["sessions"]:
             if data.get("auto") == "allow" and ev.get("src") == "host":   # the core allowed it itself (permissions.auto_allow)
                 return
@@ -3056,17 +3055,7 @@ class Bot:
                                    "interactive": True}
         return None
 
-    @staticmethod
-    def repo_card(st, ev):
-        """(session, form data) of the card "make this folder a repository" that this session.parallel_set opened
-        (core/repocard.py: the card's number is the fact's), or None."""
-        qid = f"q{ev.get('seq')}"
-        for sname, sess in st["sessions"].items():
-            for a in sess.get("asks") or []:
-                if a.get("id") == qid and (a.get("hubbus") or {}).get("kind") == "repo":
-                    return sname, {"request_id": a["request_id"], "tool": "AskUserQuestion", "input": a.get("input") or {},
-                                   "interactive": True}
-        return None
+    core_card = staticmethod(corecards.core_card)   # the core's own cards: a repository, a secret
 
     def on_ask(self, name, data):
         rid, tool, inp = data.get("request_id"), data.get("tool"), data.get("input") or {}
