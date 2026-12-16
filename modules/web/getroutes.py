@@ -1,7 +1,10 @@
 """GET routes of the page served by modules of their own, by the exact path (the query string aside): the big
 server file looks them up in one place (Web.handler.do_GET) instead of an `if` each. A handler is (web, request) ->
-(code, body); it imports its module when asked, as the routes did in place."""
+(code, body). A module new since the last release is imported here at once, not when asked: after a rollback to a
+tree without it, the running page still has it (tests/test_mixed_versions)."""
 import json
+
+from modules.web import library
 
 
 def _connect(web, req):   # Settings -> General -> Phone (modules/connect/web.py)
@@ -20,7 +23,6 @@ def _secrets(web, req):   # Settings -> Secrets: the vault without values (modul
 
 
 def _library(web, req):   # the section "Files" and a chat's "Files" panel (modules/web/library.py)
-    from modules.web import library
     return library.get(web, req)
 
 

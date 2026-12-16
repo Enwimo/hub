@@ -4446,7 +4446,7 @@ class PageInChrome(test_web.WebTest):
                                  "document.querySelector('form.inputbox .pchip')?.textContent || '']"},
                         {"eval": "(window.__in.set({text: '', files: []}), JSON.stringify(window.__in.draft()))"},
                         {"eval": "JSON.stringify(Object.keys(window.__in).sort())"})
-        self.assertEqual(json.loads(got[3]["eval"]), [{"clock": 1, "composerTransport": 1, "composerLeading": 1, "views": 1, "viewToolbar": 1, "openSettings": 1, "receipt": 1, "banner": 1, "subgroups": 1, "dictate": 1, "sidebar": 1, "inputRecord": 1, "messageAt": 1, "viewBadge": 1, "themeOptions": 1, "viewSearch": 1, "cardAt": 1, "asidePanel": 1, "messageMenu": 1}, True])
+        self.assertEqual(json.loads(got[3]["eval"]), [{"clock": 1, "composerTransport": 1, "composerLeading": 1, "views": 1, "viewToolbar": 1, "openSettings": 1, "receipt": 1, "banner": 1, "subgroups": 1, "dictate": 1, "sidebar": 1, "inputRecord": 1, "messageAt": 1, "viewBadge": 1, "themeOptions": 1, "viewSearch": 1, "cardAt": 1, "asidePanel": 1, "messageMenu": 1, "sessionActions": 1}, True])
         self.assertEqual(got[8]["eval"], "In queue: will go later.")   # the plugin transport's phrase, as is
         bodies = json.loads(got[13]["eval"])
         self.assertEqual(len(bodies), 2)
@@ -20232,7 +20232,7 @@ class PageInChrome(test_web.WebTest):
                                      f"const l = {row}.querySelector('.plugin-part'); [l.getAttribute('aria-expanded'), l.classList.contains('clamp-1')]"},
                             {"errors": 1500})
         self.assertTrue(got[2]["until"], got[2])
-        self.assertEqual(got[3]["eval"], ["Installed 2", "Catalog", "Available to install 3", "Claude and Codex plugins 1", "Marketplaces 2"])
+        self.assertEqual(got[3]["eval"], ["Installed 3", "Catalog", "Available to install 3", "Claude and Codex plugins 1", "Marketplaces 2"])
         self.assertEqual(got[4]["eval"], "dusk,notes,owl")       # fox of zeta is not in the shared list
         self.assertFalse(got[5]["eval"])                          # one catalog left there: no catalog filter
         self.assertEqual(got[6]["eval"], "shop,zeta")             # the catalogs themselves stay at the bottom
@@ -22262,7 +22262,7 @@ class PageInChrome(test_web.WebTest):
                         {"until": "(" + item + ")?.getAttribute('aria-current') === 'true'"})
         same, glyph, sched, hover, names = got[0]["eval"]
         self.assertEqual([same, glyph, sched, hover], [True, True, True, True], got)
-        self.assertEqual(names, ["Settings", "Away…", "Schedule", "Flow", "Usage", "Board"])   # same order
+        self.assertEqual(names, ["Settings", "Away…", "Schedule", "Files", "Flow", "Usage", "Board"])   # same order
         self.assertTrue(got[-1]["until"], got)                   # the chosen kind is marked, on the same item
 
     def test_menu_items_follow_the_theme_icons(self):
@@ -22296,9 +22296,9 @@ class PageInChrome(test_web.WebTest):
         # how many items (schedule, kind) carry the theme's icon
         kits = "document.querySelectorAll('#nav-extra .srow.nav .glyph .kit-img').length"
         items = "[...document.querySelectorAll('#nav-extra .srow.nav')]"
-        same = "(() => { const n = " + items + "; return n.length === 6 && n.every((b, i) => b === window.__nav[i]); })()"
+        same = "(() => { const n = " + items + "; return n.length === 7 && n.every((b, i) => b === window.__nav[i]); })()"
         got = self.page({"local": {"hub.settingsTab": "theme"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                        {"wait": "Bricks"}, {"until": items + ".length === 6"},   # the plugin view, "Flow" and "Usage" arrive later
+                        {"wait": "Bricks"}, {"until": items + ".length === 7"},   # the plugin view, "Files", "Flow" and "Usage" arrive later
                         {"eval": kits}, {"eval": "(window.__nav = " + items + ", 1)"},
                         {"click": "Bricks"}, {"until": kits + " === 2"}, {"eval": kits}, {"eval": same},
                         {"click": "Classic"}, {"until": kits + " === 0"}, {"eval": kits}, {"eval": same})
@@ -23250,8 +23250,9 @@ class PageInChrome(test_web.WebTest):
                  ".map((b) => [b.textContent.trim(), b.getAttribute('aria-checked')])")
         pick = "([...document.querySelectorAll('.head .menu [role^=menuitem]')].find((b) => b.textContent.trim() === 'Files').click(), 1)"
         rows = "[...document.querySelectorAll('.side:not([hidden]) .flib-panel .flib-row .flib-name')].map((n) => n.textContent)"
+        loaded = "[...document.querySelectorAll('#nav-extra .srow.nav .nm')].some((n) => n.textContent === 'Files')"
         got = self.page({"local": {"hub.files.panel": "0"}}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"},
-                        {"until": "!!document.querySelector('.head .menu-btn')"},
+                        {"until": f"!!document.querySelector('.head .menu-btn') && {loaded}", "ms": 15000},   # the plugin is in
                         {"eval": "[!!document.querySelector('.side:not([hidden])'), (document.querySelector('.head .menu-btn').click(), 1)]"},
                         {"until": "document.querySelectorAll('.head .menu [role^=menuitem]').length > 0"}, {"eval": items},
                         {"eval": pick}, {"until": f"{rows}.length === 1", "ms": 15000}, {"eval": rows},
@@ -23298,7 +23299,9 @@ class PageInChrome(test_web.WebTest):
         pick = ("(document.querySelector('.head .menu-btn').click(), [...document.querySelectorAll('.head .menu [role^=menuitem]')]"
                 ".find((b) => b.textContent.trim() === 'Files').click(), 1)")
         got = self.page({"local": {"hub.files.panel": "0"}}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"},
-                        {"until": "!!document.getElementById('media-btn')"}, {"until": f"{seen}.length === 1"}, {"eval": seen},
+                        {"until": "!!document.getElementById('media-btn') && [...document.querySelectorAll('#nav-extra .srow.nav .nm')]"
+                                  ".some((n) => n.textContent === 'Files')", "ms": 15000},   # both plugins are in
+                        {"until": f"{seen}.length === 1"}, {"eval": seen},
                         {"eval": pick}, {"until": f"{seen}.join() === 'files'"}, {"eval": seen},
                         {"eval": "(document.getElementById('media-btn').click(), 1)"}, {"until": f"{seen}.join() === 'side-media'"},
                         {"eval": seen},
@@ -23601,7 +23604,7 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "(document.querySelector('main .menu-btn').click(), 1)"},
                         {"until": "!!document.querySelector('.menu-item')"}, {"eval": items})
         self.assertTrue(got[4]["until"], got)
-        self.assertEqual(got[5]["eval"], ["Skills and MCP", "Put to sleep"], got)   # no "Remove from the list"
+        self.assertEqual(got[5]["eval"], ["Files", "Skills and MCP", "Put to sleep"], got)   # no "Remove from the list"
         # a parked session waiting for you (tool request) has no "Remove", like a sleeping one with a question: it would
         # vanish
         self.ev("session.requested", "c", session_id="s-c", cwd="/w", channel="cli", owner=True)
@@ -29765,7 +29768,7 @@ class Languages(PageInChrome):
             "Cmd", "Ctrl", "Tab", "Alt", "PR", "MR", "OK", "ID", "Wi", "Fi", "macOS", "Linux", "Windows", "iPhone",
             "Mac", "PWA", "HTTP", "HTTPS", "localhost", "tailnet", "Tailscale", "LAN", "Jira", "Teams", "SVG", "PNG",
             "UTC", "GMT", "AM", "PM", "zz", "alpha", "beta", "sid", "Handy", "Whisper", "Codex", "Anthropic",
-            "flow", "usage", "daily",
+            "flow", "usage", "files", "daily",   # the preinstalled plugins' names in Settings → Plugins
             # month names in dates (toLocaleString in English for the pseudo-language): the browser, not the catalog
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 
@@ -32925,7 +32928,7 @@ class CleanTheme(PageInChrome):
         rest = {"row": True, "foot": False, "open": False, "sheet": False, "last": None, "order": None, "sign": None}
         # (under the line "Hubs" with the link sign, the owner's q778888, then "Settings")
         opened = {"row": True, "foot": False, "open": True, "sheet": True, "last": "conn",
-                  "order": ["flow", "schedule", "away", "usage", "app-hubs", "conn"], "sign": "link"}
+                  "order": ["flow", "schedule", "away", "usage", "files", "app-hubs", "conn"], "sign": "link"}
         self.assertEqual([json.loads(s["eval"]) for s in got if "eval" in s],
                          [dict(rest, focus="other"), dict(opened, focus="sheet"), dict(rest, focus="menu"),
                           dict(opened, focus="item"), dict(rest, focus="other")])
