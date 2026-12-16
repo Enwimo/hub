@@ -20,9 +20,9 @@
   const ALONE = window.top === window && !query.has("embed");
 
   // ---- the windows. Sizes are the landing frame's at 1440, times k: the window and the phone 576 high, 50 apart; the
-  // window's bar 28, the phone 277 wide (a 268 screen in a 4.5 frame) with a 38 status bar
+  // window's bar 28, the phone 280 wide (a 268 screen in a 6 frame) with a 38 status bar
   const frames = { nora: $("nora"), theo: $("theo") };
-  const H = 576, BAR = 28, PHONE_W = 277, EDGE = 4.5, SBAR = 38, GAP = 50, SCREEN = PHONE_W - 2 * EDGE;
+  const H = 576, BAR = 28, PHONE_W = 280, EDGE = 6, SBAR = 38, GAP = 50, SCREEN = PHONE_W - 2 * EDGE;
   const NORA_H = 800;                   // Nora's page, logical: 800 high, as wide as the window lets it (1024 at least)
   const NORA_MIN = 1024, NORA_MAX = 1360;
   const THEO = [390, Math.round((H - 2 * EDGE - SBAR) * 390 / SCREEN)];   // Theo's page, logical: an iPhone's width
@@ -114,7 +114,8 @@
 
   function tick() {
     if (laid !== narrow.matches) layout();   // a window resized with no event (a rotated phone, an emulator)
-    sbarColour($("screen-theo"), "theo");
+    // Theo's phone beside the window keeps the frame's white bar (its caption plate shows on it)
+    if (PHONE_ONLY) sbarColour($("screen-theo"), "theo");
     sbarColour($("screen-nora"), "nora");
     bridge();
     setTimeout(tick, 250);
