@@ -537,8 +537,14 @@ final class HubE2E: XCTestCase {
         let all = app.buttons["All sessions"]
         XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
         all.tap()
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
-            .allElementsBoundByIndex.first { $0.isHittable }
+        // the first screen may be what the app's keeper of the stream kept from an earlier run (spec d3626933 §2.2),
+        // with no session long yet: its row comes with the hub's live snapshot
+        var row: XCUIElement?
+        for _ in 0..<60 where row == nil {
+            row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
+                .allElementsBoundByIndex.first { $0.isHittable }
+            if row == nil { Thread.sleep(forTimeInterval: 0.5) }
+        }
         try XCTUnwrap(row, "the session long in the list").tap()
         XCTAssertTrue(waitAddress("#/s/long", 15), "the chat opened")
         Thread.sleep(forTimeInterval: 3)
@@ -580,8 +586,14 @@ final class HubE2E: XCTestCase {
         let all = app.buttons["All sessions"]
         XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
         all.tap()
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
-            .allElementsBoundByIndex.first { $0.isHittable }
+        // the first screen may be what the app's keeper of the stream kept from an earlier run (spec d3626933 §2.2),
+        // with no session long yet: its row comes with the hub's live snapshot
+        var row: XCUIElement?
+        for _ in 0..<60 where row == nil {
+            row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
+                .allElementsBoundByIndex.first { $0.isHittable }
+            if row == nil { Thread.sleep(forTimeInterval: 0.5) }
+        }
         try XCTUnwrap(row, "the session long in the list").tap()
         XCTAssertTrue(waitAddress("#/s/long", 15), "the chat opened")
         let field = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Message to")).firstMatch
