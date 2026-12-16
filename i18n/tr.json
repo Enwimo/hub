@@ -536,6 +536,29 @@
  "cli.compact.none": "arşivlerde tekrar yok — sıkıştırılacak bir şey yok",
  "cli.compact.only_owner": "günlük arşivlerini yalnızca sahip veya hub sıkıştırabilir",
  "cli.compact.shorter": "arşiv okunurken kısaldı",
+ "cli.compress.busy": "bir sıkıştırma geçişi zaten çalışıyor — bitince komutu yeniden çalıştırın",
+ "cli.compress.decompress_found": {
+  "one": "{count} arşiv sıkıştırılmış; açık hâlde {mb} MB daha fazla yer kaplar; açmak için: hub journal decompress --apply",
+  "other": "{count} arşiv sıkıştırılmış; açık hâlde {mb} MB daha fazla yer kaplar; açmak için: hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "sıkıştırılmış arşiv yok — açılacak bir şey yok",
+ "cli.compress.decompressed": {
+  "one": "{count} arşiv açıldı: diskte {mb} MB daha fazla yer kaplıyor.",
+  "other": "{count} arşiv açıldı: diskte {mb} MB daha fazla yer kaplıyor."
+ },
+ "cli.compress.done": {
+  "one": "{count} arşiv sıkıştırıldı: {mb} MB boşaldı.",
+  "other": "{count} arşiv sıkıştırıldı: {mb} MB boşaldı."
+ },
+ "cli.compress.found": {
+  "one": "{days} günden eski {count} arşiv sıkıştırılmış tutulabilir, şu an {mb} MB; sıkıştırmak için: hub journal compress --apply",
+  "other": "{days} günden eski {count} arşiv sıkıştırılmış tutulabilir, şu an {mb} MB; sıkıştırmak için: hub journal compress --apply"
+ },
+ "cli.compress.none": "{days} günden eski sıkıştırılmamış arşiv yok — sıkıştırılacak bir şey yok",
+ "cli.compress.off": "sıkıştırma kapalı: arşivler sıkıştırılmadan kalır",
+ "cli.compress.on": "sıkıştırma açık: {days} günden eski arşivler her rotasyondan sonra sıkıştırılır",
+ "cli.compress.only_owner": "günlük arşivlerini yalnızca sahip veya hub sıkıştırıp açabilir",
+ "cli.compress.stopped": "erken durduruldu — komutu daha sonra yeniden çalıştırın",
  "cli.contacts.bus_liaison": "veri yolu: {name} (irtibatçı üzerinden: hub send liaison --to {name} \"…\")",
  "cli.contacts.bus_owner": "veri yolu: {name} ({status})",
  "cli.contacts.hub_liaison": " — irtibatçı üzerinden: hub send liaison --to {name} \"…\"",
@@ -7020,6 +7043,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "Güncellemeler",
  "web.settings.group_voice_reply": "Telegram'da sesli yanıt",
+ "web.settings.journal_compress": "Eski günlük arşivlerini sıkıştırılmış tut",
+ "web.settings.journal_compress_days": "Şundan eski arşivleri sıkıştır (gün)",
+ "web.settings.journal_compress_days_hint": "son günler olduğu gibi kalır: oturumlar bunlarda grep ile arama yapar",
+ "web.settings.journal_compress_hint": "gzip ile aynı baytlar, yaklaşık 5 kat daha küçük; bir sonraki yeni günlükle başlar",
  "web.settings.language": "Dil",
  "web.settings.language_auto": "Otomatik",
  "web.settings.language_hint": "Sayfanın, Dosyalar'ın ve yeni ajanların CLAUDE.md dosyasının dili. Otomatik: mesajlarınızın dili; diller gelmeden önce çalışan bir hub Rusça kalır; aksi halde tarayıcının dili.",

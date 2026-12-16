@@ -534,6 +534,25 @@
  "cli.compact.none": "归档中没有重复内容 — 无需压缩",
  "cli.compact.only_owner": "只有所有者或 Hub 可以压缩日志归档",
  "cli.compact.shorter": "读取期间归档变短了",
+ "cli.compress.busy": "已有一轮压缩在进行中，结束后请重新运行该命令",
+ "cli.compress.decompress_found": {
+  "other": "{count} 个归档已压缩；解压后将多占 {mb} MB；如需解压：hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "没有已压缩的归档，无需解压",
+ "cli.compress.decompressed": {
+  "other": "已解压 {count} 个归档：磁盘占用增加 {mb} MB。"
+ },
+ "cli.compress.done": {
+  "other": "已压缩 {count} 个归档：释放 {mb} MB。"
+ },
+ "cli.compress.found": {
+  "other": "{count} 个超过 {days} 天的归档可压缩保存，当前占 {mb} MB；如需压缩：hub journal compress --apply"
+ },
+ "cli.compress.none": "没有超过 {days} 天的未压缩归档，无需压缩",
+ "cli.compress.off": "压缩已关闭：归档保持未压缩状态",
+ "cli.compress.on": "压缩已开启：每次轮转后会压缩超过 {days} 天的归档",
+ "cli.compress.only_owner": "只有所有者或 Hub 可以压缩或解压日志归档",
+ "cli.compress.stopped": "已提前停止，请稍后重新运行该命令",
  "cli.contacts.bus_liaison": "总线：{name}（通过联络员：hub send liaison --to {name} \"…\"）",
  "cli.contacts.bus_owner": "总线：{name}（{status}）",
  "cli.contacts.hub_liaison": " — 通过联络员：hub send liaison --to {name} \"…\"",
@@ -6918,6 +6937,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "更新",
  "web.settings.group_voice_reply": "Telegram 语音回复",
+ "web.settings.journal_compress": "压缩保存旧的日志归档",
+ "web.settings.journal_compress_days": "压缩超过以下天数的归档",
+ "web.settings.journal_compress_days_hint": "最近几天的归档保持原样：会话用 grep 在其中搜索",
+ "web.settings.journal_compress_hint": "内容与 gzip 相同，体积约缩小为 1/5；从下一份新日志开始生效",
  "web.settings.language": "语言",
  "web.settings.language_auto": "自动",
  "web.settings.language_hint": "用于页面、文件和新智能体的 CLAUDE.md。自动：跟随你消息的语言；在多语言功能之前就已运行的 Hub 保持俄语；否则跟随浏览器。",

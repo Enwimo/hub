@@ -536,6 +536,29 @@
  "cli.compact.none": "os arquivos não têm repetições — nada a compactar",
  "cli.compact.only_owner": "só o titular ou o hub compacta os arquivos do diário",
  "cli.compact.shorter": "o arquivo ficou menor durante a leitura",
+ "cli.compress.busy": "uma compactação já está em andamento — execute o comando de novo quando ela terminar",
+ "cli.compress.decompress_found": {
+  "one": "{count} arquivo está compactado; descompactado, ocupa mais {mb} MB; para descompactar: hub journal decompress --apply",
+  "other": "{count} arquivos estão compactados; descompactados, ocupam mais {mb} MB; para descompactar: hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "nenhum arquivo compactado — nada para descompactar",
+ "cli.compress.decompressed": {
+  "one": "{count} arquivo descompactado: mais {mb} MB no disco.",
+  "other": "{count} arquivos descompactados: mais {mb} MB no disco."
+ },
+ "cli.compress.done": {
+  "one": "{count} arquivo compactado: {mb} MB liberados.",
+  "other": "{count} arquivos compactados: {mb} MB liberados."
+ },
+ "cli.compress.found": {
+  "one": "{count} arquivo com mais de {days} dias pode ficar compactado, agora ocupa {mb} MB; para compactar: hub journal compress --apply",
+  "other": "{count} arquivos com mais de {days} dias podem ficar compactados, agora ocupam {mb} MB; para compactar: hub journal compress --apply"
+ },
+ "cli.compress.none": "nenhum arquivo descompactado com mais de {days} dias — nada para compactar",
+ "cli.compress.off": "compactação desativada: os arquivos ficam descompactados",
+ "cli.compress.on": "compactação ativada: arquivos com mais de {days} dias são compactados após cada rotação",
+ "cli.compress.only_owner": "só o titular ou o hub pode compactar ou descompactar os arquivos do diário",
+ "cli.compress.stopped": "interrompido antes do fim — execute o comando de novo mais tarde",
  "cli.contacts.bus_liaison": "barramento: {name} (pelo correspondente: hub send liaison --to {name} \"…\")",
  "cli.contacts.bus_owner": "barramento: {name} ({status})",
  "cli.contacts.hub_liaison": " — pelo correspondente: hub send liaison --to {name} \"…\"",
@@ -7037,6 +7060,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "Atualizações",
  "web.settings.group_voice_reply": "Resposta por voz no Telegram",
+ "web.settings.journal_compress": "Manter arquivos antigos do diário compactados",
+ "web.settings.journal_compress_days": "Compactar arquivos com mais de (dias)",
+ "web.settings.journal_compress_days_hint": "os últimos dias ficam como estão: as sessões fazem buscas neles com grep",
+ "web.settings.journal_compress_hint": "Os mesmos bytes, em gzip, cerca de 5 vezes menores; começa no próximo diário novo",
  "web.settings.language": "Idioma",
  "web.settings.language_auto": "Automático",
  "web.settings.language_hint": "Da página, dos Arquivos e do CLAUDE.md dos novos agentes. Automático: o idioma das suas mensagens; um hub que já rodava antes dos idiomas continua em russo; senão, o do navegador.",

@@ -534,6 +534,25 @@
  "cli.compact.none": "アーカイブに重複はありません — 圧縮するものはありません",
  "cli.compact.only_owner": "ジャーナルのアーカイブを圧縮できるのはオーナーかハブだけです",
  "cli.compact.shorter": "読み込み中にアーカイブが短くなりました",
+ "cli.compress.busy": "圧縮処理はすでに実行中です。終了後にもう一度コマンドを実行してください",
+ "cli.compress.decompress_found": {
+  "other": "{count} 件のアーカイブが圧縮されています。展開すると {mb} MB 増えます。展開するには: hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "圧縮されたアーカイブはありません。展開するものはありません",
+ "cli.compress.decompressed": {
+  "other": "{count} 件のアーカイブを展開しました。ディスク使用量が {mb} MB 増えました。"
+ },
+ "cli.compress.done": {
+  "other": "{count} 件のアーカイブを圧縮しました。{mb} MB 解放されました。"
+ },
+ "cli.compress.found": {
+  "other": "{days} 日より古いアーカイブ {count} 件を圧縮して保存できます（現在 {mb} MB）。圧縮するには: hub journal compress --apply"
+ },
+ "cli.compress.none": "{days} 日より古い未圧縮のアーカイブはありません。圧縮するものはありません",
+ "cli.compress.off": "圧縮はオフです。アーカイブは未圧縮のままです",
+ "cli.compress.on": "圧縮はオンです。ローテーションのたびに {days} 日より古いアーカイブを圧縮します",
+ "cli.compress.only_owner": "ジャーナルのアーカイブを圧縮・展開できるのはオーナーかハブだけです",
+ "cli.compress.stopped": "途中で停止しました。後でもう一度コマンドを実行してください",
  "cli.contacts.bus_liaison": "バス: {name}（連絡役経由: hub send liaison --to {name} \"…\"）",
  "cli.contacts.bus_owner": "バス: {name}（{status}）",
  "cli.contacts.hub_liaison": " — 連絡役経由: hub send liaison --to {name} \"…\"",
@@ -6918,6 +6937,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "更新",
  "web.settings.group_voice_reply": "Telegram での音声返信",
+ "web.settings.journal_compress": "古いジャーナルのアーカイブを圧縮して保存",
+ "web.settings.journal_compress_days": "圧縮するアーカイブの経過日数",
+ "web.settings.journal_compress_days_hint": "直近の日の分はそのまま残ります。セッションが grep で検索するためです",
+ "web.settings.journal_compress_hint": "gzip と同じ内容で、サイズは約 5 分の 1。次に作られるジャーナルから適用されます",
  "web.settings.language": "言語",
  "web.settings.language_auto": "自動",
  "web.settings.language_hint": "ページ、ファイル、新しいエージェントの CLAUDE.md の言語。自動：メッセージの言語。言語機能より前から動いているハブはロシア語のまま。それ以外はブラウザの言語。",
