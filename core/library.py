@@ -346,6 +346,8 @@ class Library:
                 self.hooked += apps
                 self.gen += 1
 
+    __call__ = rows   # the library is the page reader's rows hook itself: web.tail.rows = Library(...)
+
     def _finished(self):
         """Writes that ended since (the reader updates the row in place): their appearances; under the lock."""
         done = [k for k, (_, row) in self.writes.items() if row.get("status") != "running"]
