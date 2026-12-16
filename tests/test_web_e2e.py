@@ -95,7 +95,7 @@ class PageInChrome(test_web.WebTest):
                                         f"--user-data-dir={self.profile}", "--window-size=1300,900",
                                         # the browser language is Russian: page texts in the tests are compared in Russian
                                         # (core/i18n.py human: a new hub with no setting uses the browser language)
-                                        "--lang=ru", "--accept-lang=ru",
+                                        "--lang=ru", "--accept-lang=ru", *self.CHROME_FLAGS,
                                         "--disable-component-update", "--disable-background-networking",
                                         "--no-first-run", "--no-default-browser-check", "about:blank"],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -128,6 +128,7 @@ class PageInChrome(test_web.WebTest):
                 pass
         shutil.rmtree(self.profile, ignore_errors=True)
 
+    CHROME_FLAGS = ()   # a class that needs more of the browser's launch line than the others
     zone = None   # five_am(): the page's time zone in every page() of the test
 
     def page(self, *steps):
@@ -1103,6 +1104,90 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "document.documentElement.dataset.snap || ''"})
         self.assertTrue(got[1]["until"], "a new stream opened, its snapshot held")
         self.assertEqual(got[2]["eval"], "1", "the mark stays through a reconnect")
+
+    # what a phone app before html[data-hub-state] asks the page (its window's state probe and its kept-screen look): the
+    # page's own word must say the same at every moment these did
+    EARLIER_STATE = ("(() => { if (document.querySelector('form[action=\"/signin\"]')) return 'signin';"
+                     " const d = document.querySelector('#conn .dot'); if (!d) return 'old';"
+                     " if (document.documentElement.classList.contains('from-cache')) return 'cached';"
+                     " const s = d.dataset.s || 'wait', r = document.documentElement;"
+                     " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
+                     " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()")
+    EARLIER_KEPT = "document.documentElement.classList.contains('from-cache')"
+
+    @staticmethod
+    def app_probe(name):
+        """The app's probe as its Android window writes it (the iOS one is the same: mobile/test/stateprobe.test.mjs)."""
+        src = pathlib.Path(__file__).resolve().parent.parent.joinpath(
+            "mobile/android/app/src/main/java/com/icons8/hub/mobile/hubview/HubWindow.kt").read_text(encoding="utf-8")
+        text = ""
+        for line in src[src.index(f"const val {name} ="):].splitlines():
+            text += "".join(re.sub(r"\\(.)", r"\1", m) for m in re.findall(r'"((?:[^"\\]|\\.)*)"', line))
+            if line.rstrip().endswith('})()"'):
+                return text
+        raise AssertionError(name)
+
+    def watch_probes(self):
+        """A script for the document's start: after every change of the page (a MutationObserver runs before the next task,
+        and the app's look is a task of its own), the earlier app's two looks and this one's, kept when they change."""
+        looks = ", ".join(f"() => {p}" for p in (self.EARLIER_STATE, self.app_probe("STATE_PROBE"),
+                                                  self.EARLIER_KEPT, self.app_probe("KEPT_PROBE")))
+        return (f"{{ const looks = [{looks}]; window.__looks = [];"
+                " const look = () => { if (document.readyState === 'loading') return;"   # the apps look once it is parsed
+                " const a = looks.map((f) => f()), k = JSON.stringify(a);"
+                " if (window.__looks.at(-1)?.k !== k) window.__looks.push({ k, a }); };"
+                " new MutationObserver(look).observe(document, { attributes: true, childList: true, subtree: true });"
+                " document.addEventListener('readystatechange', look); }")
+
+    def assert_same_moments(self, looks, want):
+        """Every look of the page: the earlier app's answer is this app's; `want` — the states seen, in their order."""
+        for x in looks:
+            earlier, now, kept_earlier, kept_now = x["a"]
+            self.assertEqual(now, earlier, looks)
+            self.assertEqual(kept_now, kept_earlier, looks)
+        seen = [x["a"][1] for x in looks]
+        seen = [s for i, s in enumerate(seen) if not i or seen[i - 1] != s]
+        self.assertEqual(seen, want, looks)
+
+    def test_the_page_says_its_state_to_the_phone_app_at_the_moments_its_marks_did(self):
+        # html[data-hub-state] (appstate.js) is what the app reads now instead of the page's own marks (#conn .dot,
+        # html[data-snap], html.from-cache): a redesign of those can no longer move when the app's loading screen goes.
+        # The page keeps the marks for the earlier builds; the two answers are the same at every moment
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.turn("a", "where is the lighthouse?", said="Kept answer about the lighthouse")
+        hold = ("window.__held = []; window.__es = []; const E = window.EventSource; window.EventSource = class extends E {"
+                " constructor(...a) { super(...a); window.__es.push(this); }"
+                " addEventListener(type, f, ...a) { if (type !== 'snapshot') return super.addEventListener(type, f, ...a);"
+                " return super.addEventListener(type, (e) => window.__let ? f(e) : window.__held.push(() => f(e)), ...a); } };")
+        url = f"http://127.0.0.1:{self.port}/#/"
+        # the stream opens, its first snapshot held; it fails, the page tries again; the snapshot comes; a reconnect after it
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.watch_probes() + hold},
+                        {"until": "window.__held.length > 0 && document.querySelector('#conn .dot')?.dataset.s === 'ok'", "ms": 15000},
+                        {"eval": "document.documentElement.getAttribute('data-hub-state')"},
+                        {"eval": "window.__es.at(-1).onerror(), 1"},
+                        {"until": "document.documentElement.dataset.hubState === 'off'", "ms": 5000},
+                        {"until": "window.__es.length > 1 && window.__held.length > 1", "ms": 30000},
+                        {"eval": "window.__let = true, window.__held.forEach((f) => f()), 1"},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 15000},
+                        {"eval": "window.__let = false, window.__es.at(-1).onerror(), 1"},
+                        {"until": "document.querySelector('#conn .dot')?.dataset.s === 'off'", "ms": 5000},
+                        {"eval": "window.__looks"})
+        self.assertTrue(all(x.get("until", True) for x in got[2:-1]), got)
+        self.assertEqual(got[3]["eval"], "", "on, empty, while the first snapshot has not come")
+        self.assert_same_moments(got[-1]["eval"], ["wait", "off", "wait", "ok"])
+        # the app's kept hub: drawn at once with no hub to answer, then live
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        self.page({"go": "about:blank"}, {"go": url, "init": self.APP_CACHE}, {"wait": "Kept answer about the lighthouse", "ms": 15000})
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.watch_probes() + self.APP_CACHE + self.NO_STREAM},
+                        {"until": "document.documentElement.dataset.hubState === 'cached'", "ms": 8000}, {"sleep": 500},
+                        {"eval": "window.__looks"})
+        self.assertTrue(got[2]["until"])
+        self.assert_same_moments(got[-1]["eval"], ["wait", "cached"])
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.watch_probes() + self.APP_CACHE},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 15000}, {"eval": "window.__looks"})
+        self.assertTrue(got[2]["until"])
+        self.assert_same_moments(got[-1]["eval"], ["wait", "cached", "ok"])
 
     def test_a_background_tab_lets_its_stream_go_and_keeps_the_waiting_count(self):
         # another tab leads the background (its lock is taken before the page scripts): this one, hidden for a while,
@@ -12412,7 +12497,11 @@ class PageInChrome(test_web.WebTest):
         self.assertFalse(still, got)
         self.assertEqual(where, "#/s/a", got)
         # a run() that opens another chat: the page stays there, the menu's step is not given back over it
-        got = self.page(*self.PHONE, {"eval": "window.__ran = null; window.__nav = true; 1"},
+        # (the row above was cloned by hand: a clone has no entry the feed keeps for its rows (feed.js messageOf), the feed
+        # itself builds a row anew with it; a fresh page gives the feed's own rows)
+        got = self.page(*self.PHONE, {"go": "about:blank"}, {"go": url, "init": self.APP}, {"wait": "Report ready"},
+                        {"until": "window.__ready === true", "ms": 8000},
+                        {"eval": "window.__ran = null; window.__nav = true; 1"},
                         {"press": ".feed .row.out .md", "ms": 650}, {"until": "!!document.querySelector('.msg-menu.on')", "ms": 3000},
                         {"eval": tap}, {"until": "!!window.__ran && location.hash === '#/s/b'", "ms": 3000}, {"sleep": 500},
                         {"eval": "[!!document.querySelector('.msg-menu.on'), location.hash, (history.state || {}).hubMsgMenu || null]"})
@@ -33987,6 +34076,48 @@ class CleanTheme(PageInChrome):
                         {"until": segs + " === 'seg board-switch fold-seg clean-board | seg fold-seg clean-view'"}, {"eval": segs})
         self.assertTrue(got[2]["until"], got)   # Clean marks them on its pass after the core's render
 
+    def test_a_long_board_keeps_its_scroll_while_the_summary_line_is_put_back_at_every_snapshot(self):
+        # the core redraws the board body on every snapshot and puts its scroll back (boards.js boardFrame); Clean then prepends its copy
+        # of the direction summary (boardRecap, 84 px with its margin), and Chrome's scroll anchoring added that height to the scroll:
+        # the board of a direction drifted down by itself, 84 px a snapshot. The board body takes no anchoring (feed.css)
+        from unittest import mock
+        root = os.path.join(self.state, "directions")
+        d = os.path.join(root, "maps", "backlog", "tasks")
+        os.makedirs(d)
+        for i in range(30):   # a column taller than the window
+            with open(os.path.join(d, f"task-{i + 1}.md"), "w") as f:
+                f.write(f"---\nid: TASK-{i + 1}\ntitle: 'Slice {i + 1}'\nstatus: To Do\n---\n\n## Description\n\nText\n")
+        env = mock.patch.dict(os.environ, {"HUB_DIRECTIONS": root})
+        env.start()
+        self.addCleanup(env.stop)
+        self.ev("session.requested", "maps", session_id="s-m", cwd="/m", channel="cli", owner=True)
+        self.ev("session.started", "maps", session_id="s-m")
+        self.ev("session.recap", "maps", text="Slices the map import", by="model", channel="cli", owner=True)
+        self.settle()
+        stop = threading.Event()
+
+        def live():   # a snapshot every 1.3 s: the page redraws the board body at each
+            i = 0
+            while not stop.wait(1.3):
+                i += 1
+                self.ev("session.said", "maps", text=f"Live {i} about the beacon")
+        worker = threading.Thread(target=live, daemon=True)
+        self.addCleanup(worker.join, 3)
+        self.addCleanup(stop.set)
+        worker.start()
+        top = "document.querySelector('.boards-body').scrollTop"
+        redraws = "window.__n"   # how many times the body's children were replaced since the scroll was set
+        got = self.page({"size": [1200, 700]}, {"local": {"hub.boardOpen": '["maps"]'}}, self.go("#/s/maps"),
+                        {"until": "document.querySelectorAll('.board .board-card').length === 30 && !!document.querySelector('.boards-body > .clean-recap')", "ms": 8000},
+                        {"eval": "(() => { const b = document.querySelector('.boards-body'); b.scrollTop = 700; window.__n = 0;"
+                                 " new MutationObserver((m) => window.__n += m.length).observe(b, { childList: true });"
+                                 " return [b.scrollTop, b.scrollHeight - b.clientHeight]; })()"},
+                        *[x for _ in range(5) for x in ({"sleep": 1500}, {"eval": top})], {"eval": redraws})
+        self.assertEqual(got[4]["eval"][0], 700, got[4])   # the board is taller than the window: 700 is reachable
+        self.assertGreater(got[4]["eval"][1], 700)
+        self.assertGreaterEqual(got[-1]["eval"], 5, "the page did not redraw the board body: the test proved nothing")
+        self.assertEqual([g["eval"] for g in got[5:-1] if "eval" in g], [700] * 5)   # and the scroll stayed where it was put
+
     def test_clean_mirrors_in_a_right_to_left_language(self):
         cfg = os.path.join(self.state, "hub-lang.json")
         with open(cfg, "w") as f:
@@ -34725,6 +34856,107 @@ class CleanTheme(PageInChrome):
         self.assertGreater(float(opacity), 0.99, opacity)
 
 
+class BoardKeepsCards(PageInChrome):
+    """A direction's board in Clean while the hub works (a snapshot about once a second): a card whose data did not change stays
+    the same node. Clean fades the hover colour in (`transition: background-color 150ms`), so a card put in anew under a still
+    mouse started without the hover and faded to it again: the card under the mouse blinked. A card whose data changed is built
+    anew, and every handler of a kept card acts on the current data, not on the data of the snapshot it was built from."""
+
+    CLEAN = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+    # a mouse whatever the machine reports: headless Chrome on Linux has no hover and no fine pointer, and Clean's hover colour is under
+    # (hover: hover) and (pointer: fine); the page's media cannot be emulated for these two, the browser is told its devices (hover
+    # 2 = can hover, pointer 4 = fine)
+    CHROME_FLAGS = ("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",)
+    # the board's data is the page's own /api/backlog answer once, then what the test puts into window.__cards (one change at a time)
+    STUB = ("const f = window.fetch; window.__cards = null; window.fetch = (u, o) => String(u).startsWith('/api/backlog') && window.__cards"
+            " ? Promise.resolve(new Response(JSON.stringify(window.__cards))) : f(u, o);")
+    ITEM = '.board-item[data-id="%s"]'
+    CARDS6 = "document.querySelectorAll('.board .board-card').length == 6"
+
+    def setUp(self):
+        super().setUp()
+        self.picking_board()
+        stop = threading.Event()
+
+        def pulse():   # the hub at work: a new line in the journal, so a new snapshot, every 1.3 s (the board redraws at most once a second)
+            n = 0
+            while not stop.wait(1.3):
+                n += 1
+                self.ev("session.said", "maps", text=f"Noted: step {n}.")
+        worker = threading.Thread(target=pulse, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(stop.set)
+
+    def board(self, *steps, init=""):
+        """Clean on the board, six cards drawn, the data stub in place; then the steps."""
+        return self.named({"go": "about:blank"}, self.CLEAN, {"go": self.BOARD % self.port, "look": None, "init": self.STUB + init},
+                          {"until": self.CARDS6, "ms": 10000},
+                          {"eval": "fetch('/api/backlog?slug=maps').then((r) => r.json()).then((d) => { window.__cards = d; }), 1"},
+                          {"until": "!!window.__cards", "ms": 5000}, *steps)
+
+    def test_a_card_under_the_mouse_stays_the_same_node_and_keeps_its_hover_colour_across_snapshots(self):
+        card = self.ITEM % "TASK-2" + " .board-card"
+        bg = f"getComputedStyle(document.querySelector('{card}')).backgroundColor"
+        # every animation frame for five seconds (three or four snapshots): which node is there, what colour it has; headless draws
+        # 12-24 frames a second, so it is read per frame, not by a timer
+        record = ("(() => { const sel = %s, first = document.querySelector(sel), want = getComputedStyle(first).backgroundColor;"
+                  " const r = window.__rec = {frames: 0, swapped: 0, off: 0, muts: 0, want, seen: [], done: false};"
+                  # one batch per redraw: the column heads are built anew each time, the cards are not
+                  " new MutationObserver(() => { r.muts++; }).observe(document.querySelector('.boards-body'), {childList: true, subtree: true});"
+                  " const t0 = performance.now(); const step = () => { const c = document.querySelector(sel); r.frames++;"
+                  " if (c !== first) r.swapped++; const now = c ? getComputedStyle(c).backgroundColor : null;"
+                  " if (now !== want) { r.off++; if (r.seen.length < 5) r.seen.push(now); }"
+                  " if (performance.now() - t0 < 5200) requestAnimationFrame(step); else r.done = true; };"
+                  " requestAnimationFrame(step); return 1; })()") % json.dumps(card)
+        got = self.board(("idle", {"eval": bg}), {"hover": card}, {"sleep": 600}, ("hovered", {"eval": bg}), {"eval": record},
+                         {"until": "window.__rec.done", "ms": 12000}, ("rec", {"eval": "window.__rec"}))
+        idle, hovered, rec = got["idle"]["eval"], got["hovered"]["eval"], got["rec"]["eval"]
+        self.assertNotEqual(idle, hovered, "the mouse is on the card but it has no hover colour: the test sees nothing")
+        self.assertGreaterEqual(rec["muts"], 3, f"the board was not redrawn while the mouse stood: nothing was tested {rec}")
+        self.assertGreater(rec["frames"], 20, rec)
+        self.assertEqual(rec["swapped"], 0, f"the card under the mouse was replaced by a new node {rec}")
+        self.assertEqual(rec["want"], hovered)
+        self.assertEqual(rec["off"], 0, f"the card under the mouse left its hover colour on some frames {rec}")
+
+    def test_a_card_whose_data_changed_is_updated_and_the_others_stay(self):
+        keep = ("[...document.querySelectorAll('.board-item')].forEach((i) => { i.__mark = 1; i.querySelector('.board-card').__mark = 1; }), 1")
+        marks = ("(() => Object.fromEntries([...document.querySelectorAll('.board-item')].map((i) => [i.dataset.id, "
+                 "[!!i.__mark, !!i.querySelector('.board-card').__mark, i.querySelector('.t').textContent]])))()")
+        edit = ("window.__cards.tasks.find((t) => t.id === 'TASK-2').title = 'Slice 2: renamed'; "
+                "window.__cards.tasks.find((t) => t.id === 'TASK-3').priority = 'high'; 1")
+        got = self.board({"eval": keep}, {"eval": edit},
+                         {"until": "[...document.querySelectorAll('.board-card .t')].some((t) => t.textContent === 'Slice 2: renamed')", "ms": 25000},
+                         ("now", {"eval": marks}))
+        now = got["now"]["eval"]
+        self.assertEqual(now["TASK-2"][2], "Slice 2: renamed")
+        self.assertEqual(now["TASK-2"][:2], [False, False], "a changed card kept its old node")
+        self.assertEqual(now["TASK-3"][:2], [False, False], "a card with a new priority kept its old node")
+        for id in ("TASK-1", "TASK-4", "TASK-5", "TASK-6"):
+            self.assertEqual(now[id][:2], [True, True], f"{id} did not change but was replaced")
+
+    def test_a_kept_card_acts_on_the_current_data_after_a_snapshot_changed_it(self):
+        # the status is not in the card's markup (a card moves to another column), so the card stays the same node and its
+        # handlers must not carry the status the build saw: the pick goes to the field with the new one
+        keep = "document.querySelector('%s .board-card').__mark = 1; document.querySelector('%s').__mark = 1, 1" % (self.ITEM % "TASK-1", self.ITEM % "TASK-1")
+        move = "window.__cards.tasks.find((t) => t.id === 'TASK-1').status = 'In Progress'; 1"
+        where = ("(() => { const i = document.querySelector('%s'); return [i.closest('.board-col').querySelector('h3').textContent, !!i.__mark, "
+                 "!!i.querySelector('.board-card').__mark]; })()") % (self.ITEM % "TASK-1")
+        chip = "[...document.querySelectorAll('form.composer .mention-bar .mchip')].map((c) => c.title)"
+        got = self.board({"eval": keep}, {"eval": move},
+                         {"until": "document.querySelector('%s').closest('.board-col').querySelector('h3').textContent.startsWith('In Progress')" % (self.ITEM % "TASK-1"),
+                          "ms": 25000},
+                         ("where", {"eval": where}),
+                         {"mclick": self.ITEM % "TASK-1" + " .pick-box"}, {"sleep": 400}, ("picked", {"eval": chip}),
+                         {"mclick": self.ITEM % "TASK-1" + " .board-card"}, {"sleep": 400},
+                         ("detail", {"eval": "document.querySelector('.board-detail')?.textContent || ''"}),
+                         ("open", {"eval": "document.querySelector('.board-card.open')?.closest('.board-item')?.dataset.id || null"}))
+        self.assertEqual(got["where"]["eval"], ["In Progress 2", True, True], "the card that only moved was built anew")
+        self.assertEqual(got["picked"]["eval"], ["TASK-1 Slice 1: schema (In Progress)"])
+        self.assertEqual(got["open"]["eval"], "TASK-1")
+        self.assertIn("Details about Slice 1: schema", got["detail"]["eval"])
+
+
 class InheritedWebTests(unittest.TestCase):
     """A class named whole (`tests.test_web_e2e.PageInChrome`, `...CleanTheme`) loads the tests it inherits from test_web
     too: five of WebTest read snap() of the core's state and were red (KeyError: 'features'), and the tests of PageInChrome
@@ -34763,6 +34995,7 @@ def load_tests(loader, standard, pattern):
     suite.addTests(OneEngine(n) for n in OneEngine.__dict__ if n.startswith("test"))
     suite.addTests(HubBus(n) for n in HubBus.__dict__ if n.startswith("test"))
     suite.addTests(CleanTheme(n) for n in CleanTheme.__dict__ if n.startswith("test"))
+    suite.addTests(BoardKeepsCards(n) for n in BoardKeepsCards.__dict__ if n.startswith("test"))
     suite.addTests(InheritedWebTests(n) for n in InheritedWebTests.__dict__ if n.startswith("test"))
     return suite
 
