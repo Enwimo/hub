@@ -52,6 +52,12 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The hub's mark is the new logo on the page: the browser tab (with the red dot for unread), the installed page (the
   home-screen and app icons) and the Linux launcher. It replaces the old orange dots. Reload the page (a tab may keep
   the old icon until it is reopened), no restart needed — thanks: @Eugenius-S (PR #207)
+- Tests: the page tests need Node 22 or newer (it has the global `WebSocket` and `navigator`). With an older Node first in
+  PATH, a dozen tests failed with "navigator is not defined" or "WebSocket is not defined". They now take a Node 22+ from
+  PATH or the usual places (nvm, fnm, Volta, Homebrew, `/usr/local/bin`; on Windows nvm-windows in `%NVM_HOME%` or
+  `%APPDATA%\nvm`, fnm, Volta and `%ProgramFiles%\nodejs`), and if there is none they are skipped with "Node 22 or newer
+  is needed for the page tests; found v20.19.2" (no node at all: "Node 22 or newer is needed for the page tests; no node
+  found"). The README demo and the phone app's shot tools take the same Node. No restart needed — thanks: @visualpharm (PR #205)
 - On a hub with Codex next to Claude Code, a session moved to the other engine now picks up the conversation where it
   was: the core's note carries what you and others wrote to it on the old engine and its replies (long ones keep their
   start and end), its open cards to you and what it said it waits for, and how it can look up anything older. Going
