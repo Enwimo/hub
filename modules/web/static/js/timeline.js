@@ -140,8 +140,9 @@ function whole(t, items, name) {
   const fresh = items.slice(-LIMIT), first = fresh.length ? fresh[0].seq : Infinity;
   const cap = (S.reading?.(name) ? LIMIT * 4 : LIMIT) - fresh.length;
   const before = t.epoch && t.epoch !== S.snap.epoch && cap > 0 ? t.items.filter((it) => it.seq < first).slice(-cap) : [];
+  // between the new first row's number and the one before it: never the number of a row of this run
   const low = fresh.length ? fresh[0].k : 0;
-  return before.map((it, i) => ({ ...it, k: low - before.length + i })).concat(fresh);
+  return before.map((it, i) => ({ ...it, k: low - 1 + (i + 1) / (before.length + 1) })).concat(fresh);
 }
 
 // bring the feed of `name` to the revision from the snapshot; one fetch per session at a time, revisions that arrive

@@ -73,7 +73,7 @@ await tick(60000);await settle();assert.equal(calls.length,3);
 await answer(2,data(1,{items:[row(4,40,'new-4'),row(5,41,'new-5'),row(6,42,'new-6')]}));await settle();
 const got=S.snap.timelines.sample;
 assert.deepEqual(got.map(it=>it.text),['old-1','old-2','old-3','new-4','new-5','new-6']);
-assert.deepEqual(got.map(it=>it.k),[37,38,39,40,41,42]);assert.equal(m.loaded('sample'),true);
+assert.deepEqual(got.map(it=>it.k),[39.25,39.5,39.75,40,41,42]);assert.equal(m.loaded('sample'),true);
 ''')
 
     def test_a_session_with_no_conversation_id_is_not_carried(self):

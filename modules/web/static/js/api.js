@@ -258,13 +258,15 @@ if (/\bAgentsHub\/[0-9.]+ \((iOS|Android)\)/.test(navigator.userAgent)) window._
 // hub): an empty hub, seq 0, no sessions. Taken, it took the open chat off every page that reconnected after a restart
 // of the page — the session gone, its feed dropped, then drawn anew from its top once the journal was read (on a phone:
 // scrolling into a dark void, then the chat back at its start). A page that has seen the journal keeps showing it: the
-// empty snapshot is held as the base of the stream's patches, the first one with the journal is taken. A journal really
-// started anew is taken after HOLD_EMPTY_MS
+// empty snapshot is held as the base of the stream's patches, the first one with the journal is taken (release). A
+// journal really started anew is taken after HOLD_EMPTY_MS
 const HOLD_EMPTY_MS = 180000;
 const unread = (snap) => !snap?.seq && S.snap?.seq > 0;
-function hold(me, snap, take) {
-  if (!unread(snap)) { me.__held = null; return false; }
-  if (!me.__held) setTimeout(() => { if (me === es && me.__held) { S.snap = me.__held; me.__held = null; take(); } }, HOLD_EMPTY_MS);
+function hold(me, snap, release) {
+  if (!unread(snap)) { clearTimeout(me.__holdTimer); me.__held = null; return false; }
+  if (!me.__held) {
+    me.__holdTimer = setTimeout(() => { const s = me.__held; me.__held = null; if (me === es && s) release(s); }, HOLD_EMPTY_MS);
+  }
   me.__held = snap;
   return true;
 }
@@ -313,17 +315,28 @@ function stream(fresh = false) {
     }
     if (me !== es) return;
     if (keeping && me.__keeper === undefined) me.__keeper = false;   // no `kept` before it: the hub's own stream
-    if (hold(me, snap, take)) return;
+    me.__heldKept = false;
+    if (hold(me, snap, release)) return;
     S.snap = snap;
     take();
   });
+  // a held snapshot (hold) the journal reached: taken as the frame it came in — the keeper's live one as the keeper's
+  // (its feeds seeded with it), any other as a snapshot of the stream
+  const release = (snap) => {
+    if (me.__heldKept) fromKeeper(snap, 0, true);
+    else S.snap = snap;
+    me.__heldKept = false;
+    take();
+  };
   // after that the server sends only the parts of the snapshot that changed (it used to be hundreds of KB a second):
   // a new object, so "the snapshot changed" comparisons see the change; the unchanged parts are the same objects
   me.addEventListener("patch", (e) => {
-    if (me !== es || !(me.__held || S.snap)) return;
-    const patched = applyPatch(me.__held || S.snap, JSON.parse(e.data));
+    const base = me.__held;
+    if (me !== es || !(base || S.snap)) return;
+    const patched = applyPatch(base || S.snap, JSON.parse(e.data));
     if (!patched) return connect();   // a patch was lost: a new stream starts with a full snapshot
-    if (hold(me, patched, take)) return;
+    if (hold(me, patched, release)) return;
+    if (base) return release(patched);
     S.snap = patched;
     take();
   });
@@ -332,6 +345,8 @@ function stream(fresh = false) {
   if (keeping) followKept(me, {
     kept: (snap, live, gen) => {
       if (me !== es) return;
+      // the live connection the keeper holds reached a page server still reading its journal: held as any stream's
+      if (live && unread(snap)) { fromKeeper(null, gen, live); me.__heldKept = true; hold(me, snap, release); return; }
       fromKeeper(snap, gen, live);
       if (!snap) return;
       if (live) return take();
