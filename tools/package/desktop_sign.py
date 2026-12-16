@@ -283,6 +283,27 @@ class BadKit(Refused):
     """Not a kit of desktop.py: code 2."""
 
 
+def kit_app(x):
+    """An app entry of kit.json: {name, file: <name>.unsigned.zip, size, sha256}."""
+    name = x.get("name") if isinstance(x, dict) else None
+    return isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,99}", name) is not None and \
+        x.get("file") == f"{name}.unsigned.zip" and isinstance(x.get("size"), int) and \
+        re.fullmatch(r"[0-9a-f]{64}", str(x.get("sha256"))) is not None
+
+
+def kit_shape(doc):
+    """kit.json's document has the form desktop.py kit writes."""
+    if not isinstance(doc, dict) or doc.get("v") != 1:
+        return False
+    if not re.fullmatch(r"[A-Z0-9]{10}", str(doc.get("team"))) or not re.fullmatch(r"\d+\.\d+\.\d+", str(doc.get("version"))):
+        return False
+    ent = doc.get("entitlements")
+    if not isinstance(ent, dict) or not isinstance(doc.get("reasons"), dict) or \
+            not all(isinstance(v, list) for v in ent.values()):
+        return False
+    return isinstance(doc.get("apps"), list) and bool(doc["apps"]) and all(kit_app(x) for x in doc["apps"])
+
+
 def read_kit(kit):
     """kit.json, checked: {v, version, bundle_id, team, entitlements, reasons, apps: [{name, file, size, sha256}]};
     BadKit otherwise — and for a kit asking for an entitlement off ALLOWED."""
@@ -291,18 +312,7 @@ def read_kit(kit):
             doc = json.load(f)
     except (OSError, ValueError) as e:
         raise BadKit(f"{kit}: no kit.json of desktop.py kit ({e})") from None
-
-    def app_ok(x):
-        name = x.get("name") if isinstance(x, dict) else None
-        return isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,99}", name) is not None and \
-            x.get("file") == f"{name}.unsigned.zip" and isinstance(x.get("size"), int) and \
-            re.fullmatch(r"[0-9a-f]{64}", str(x.get("sha256"))) is not None
-    ok = isinstance(doc, dict) and doc.get("v") == 1 and re.fullmatch(r"[A-Z0-9]{10}", str(doc.get("team"))) and \
-        re.fullmatch(r"\d+\.\d+\.\d+", str(doc.get("version"))) and \
-        isinstance(doc.get("entitlements"), dict) and isinstance(doc.get("reasons"), dict) and \
-        all(isinstance(v, list) for v in doc["entitlements"].values()) and \
-        isinstance(doc.get("apps"), list) and doc["apps"] and all(app_ok(x) for x in doc["apps"])
-    if not ok:
+    if not kit_shape(doc):
         raise BadKit(f"{kit}: kit.json is not a kit of desktop.py")
     over = sorted(f"{r}: {e}" for r, names in doc["entitlements"].items() for e in names if e not in ALLOWED.get(r, ()))
     if over:

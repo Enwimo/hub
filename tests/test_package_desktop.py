@@ -20,7 +20,6 @@ import shutil
 import struct
 import sys
 import tempfile
-import types
 import unittest
 from unittest import mock
 
@@ -279,10 +278,12 @@ class Pieces(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
 
-def factory_out(root, tag="v1.13.0", archs=("arm64", "x64"), extra=()):
+def factory_out(root, tag="v1.13.0", archs=("arm64", "x64"), extra=(), contract=True):
     """A factory's output folder as tools/package/factory.py leaves it: release.json, each platform's environment (a
-    tar.gz with its code-seed — the hub's own claude wrapper among it — its programs and the texts of licenses) and its
-    sheet. extra: more paths inside each environment (an ffmpeg of an older release)."""
+    tar.gz with its code-seed — the hub's own claude wrapper and the app's contract among it — its programs and the
+    texts of licenses) and its sheet. extra: more paths inside each environment (an ffmpeg of an older release);
+    contract False: the code of a release older than the app's hello."""
+    extra = tuple(extra) + (("code-seed/modules/web/apphello.py",) if contract else ())
     import hashlib
     import tarfile
     out = os.path.join(root, "factory")
@@ -381,6 +382,23 @@ class Seed(unittest.TestCase):
         with self.assertRaises(self.m.Refused) as e:
             self.m.make_seed(os.path.join(self.root, "work3"), with_git, "v1.13.0", "arm64")
         self.assertIn("runtime/git: git", str(e.exception))
+
+    def test_a_seed_older_than_the_apps_contract_is_refused(self):
+        """The environment of a release whose code has no hello of the app (modules/web/apphello.py) would install a
+        hub the app's window never opens: refused when the seed is made, and named by the check of a made one."""
+        old = factory_out(os.path.join(self.root, "old"), contract=False)
+        with self.assertRaises(self.m.Refused) as e:
+            self.m.make_seed(os.path.join(self.root, "work-old"), old, "v1.13.0", "arm64")
+        self.assertIn(self.m.CONTRACT, str(e.exception))
+        folder, doc = self.m.make_seed(os.path.join(self.root, "work"), self.src, "v1.13.0", "arm64")
+        self.assertEqual(self.m.check_seed(os.path.dirname(folder)), [])
+        env = os.path.join(folder, doc["environment"]["name"])
+        shutil.copy2(os.path.join(old, doc["environment"]["name"]), env)   # an older release's archive put in its place
+        with open(os.path.join(folder, "seed.json"), "w") as f:
+            json.dump({**doc, "environment": {**doc["environment"], "size": os.path.getsize(env),
+                                              "sha256": self.m.fetch.sha256(env)}}, f)
+        bad = self.m.check_seed(os.path.dirname(folder))
+        self.assertTrue(any(self.m.CONTRACT in b for b in bad), bad)
 
     def test_what_the_app_never_carries_by_name(self):
         flagged = lambda *names: [b.split(":")[0] for b in self.m.not_ours(names)]   # noqa: E731
@@ -700,8 +718,7 @@ class DeveloperID(unittest.TestCase):
         for p in (mock.patch.object(self.m.sys, "platform", "darwin"),
                   mock.patch.object(self.m, "OPENSSL", "openssl"),          # the stand-in on the PATH
                   mock.patch.object(self.m.tempfile, "mkdtemp", mkdtemp),
-                  mock.patch.object(self.m.macapp, "_deploy_app",
-                                    lambda: types.SimpleNamespace(make_icon=lambda svg, out: put(out, b"icns")))):
+                  mock.patch.object(self.m.desktop_dmg, "make_icon", lambda out: put(out, b"icns"))):
             p.start()
             self.addCleanup(p.stop)
 

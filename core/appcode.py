@@ -80,7 +80,8 @@ def macho(head):
 # .gitignore like .publish-deny — it names exactly what must not appear
 DENY = ".open-deny"
 # what the layer never carries (the publish tree without them, app spec §3.1)
-LEFT_OUT = ("tests/*", "evals/*", "docs/*", ".git/*", ".github/*", "EMBED.json",   # EMBED.json: the MANIFEST says it
+# desktop/: the desktop app's own source (tools/package/desktop.py builds it from a checkout); a hub runs none of it
+LEFT_OUT = ("tests/*", "evals/*", "docs/*", "desktop/*", ".git/*", ".github/*", "EMBED.json",   # EMBED.json: the MANIFEST says it
             *(src + "/*" for src, _ in OPEN_SWAP))   # the open flavor's own files where they lie (the cut moved them)
 # ...nor the top of an embed's (core/embed.py) tests folder and its company's build profile — only at its top: a module's
 # own tests/ or profile.json deeper in it is code
