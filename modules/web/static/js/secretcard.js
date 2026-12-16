@@ -15,15 +15,31 @@ const MIN = 4, MAX = 4096;     // modules/secrets/vault.VALUE_MIN, VALUE_MAX
 const focused = new Set();     // cards whose field took the cursor once: a later redraw does not take it from the owner
 let gate = null;               // GET /api/secrets once per page load: {values, via, pin, cards_done}
 
+// -> the state, or null when the request failed (not kept: the next card asks again)
 function info(again = false) {
   if (!gate || again) {
-    const asked = fetch("/api/secrets", { headers: { "X-Hub": "1" } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    gate = asked.then((g) => {
-      if (!g) gate = null;   // a failure is not kept: the next card asks again
-      return g || {};
-    });
+    const p = fetch("/api/secrets", { headers: { "X-Hub": "1" } }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((g) => {
+        if (!g && gate === p) gate = null;
+        return g;
+      });
+    gate = p;
   }
   return gate;
+}
+
+// the card drawn again on the state now (a PIN set meanwhile, the name there meanwhile), with what was typed kept; a
+// failed request keeps the card as it is and says why the save did not go
+async function redraw(box, f, asker, req, block, why, err) {
+  const g = await info(true);
+  if (!g) { err.textContent = why; return; }
+  const kept = [".sc-value", ".sc-login"].map((s) => box.querySelector(s)?.value || "");
+  box.replaceChildren();
+  draw(box, f, asker, req, block, g);
+  [".sc-value", ".sc-login"].forEach((s, i) => {
+    const x = box.querySelector(s);
+    if (x && kept[i]) { x.value = kept[i]; x.dispatchEvent(new Event("input", { bubbles: true })); }
+  });
 }
 
 function field(type, label, cls) {
@@ -85,7 +101,7 @@ function sitesBox(block) {
 export function secretField(f, asker, req, block) {
   const box = el("div", "secret-field");
   box.dataset.item = block.item;
-  info().then((g) => draw(box, f, asker, req, block, g));
+  info().then((g) => draw(box, f, asker, req, block, g || {}));
   return box;
 }
 
@@ -175,12 +191,10 @@ function draw(box, f, asker, req, block, g) {
     if (!res.error) return done(f, box, value);
     if (res.data?.rev) rev = res.data.rev;   // replaced or added meanwhile: the owner decides again on the version now
     if (res.data?.code === "exists" && !replace) {
-      box.replaceChildren();
-      return draw(box, f, asker, req, { ...block, exists: true, rev, now_sites: [], now_fields: [] }, await info(true));
+      return redraw(box, f, asker, req, { ...block, exists: true, rev, now_sites: [], now_fields: [] }, res.error, err);
     }
     if (res.data?.code === "pin" && !pin) {   // a PIN set after this page loaded: the card asks for it now
-      box.replaceChildren();
-      return draw(box, f, asker, req, { ...block, rev }, await info(true));
+      return redraw(box, f, asker, req, { ...block, rev }, res.error, err);
     }
     err.textContent = res.error;
     check();

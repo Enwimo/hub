@@ -182,6 +182,18 @@ class Answering(Card):
         self.ev("secret.saved", None, item="gitlab-token", changed=["value"], **WEB)   # the owner on the tab
         self.assertIsNone(self.card())
         self.assertIn("hub secret list", self.told(since=since)[0])
+        self.ask()   # the owner's own `hub secret add` in the terminal (no session, by terminal) closes it too
+        self.ev("secret.saved", None, item="gitlab-token", changed=["value"], by="terminal", source="stdin",
+                **{"channel": "web", "owner": False})
+        self.assertIsNone(self.card())
+
+    def test_a_deny_is_a_no(self):
+        self.ask()
+        a = self.card()
+        since = self.seq
+        self.assertIsNone(self.ev("permission.answered", "notes", request_id=a["request_id"], behavior="deny", **WEB))
+        self.assertIsNone(self.card())
+        self.assertIn("declined the secret gitlab-token", self.told(since=since)[0])
 
     def test_a_card_number_of_someone_else_is_not_a_save_of_this_card(self):
         self.ask()
@@ -245,6 +257,30 @@ class Telegram(Card):
         closed.clear()
         corecards.core_card(bot, self.st, "secret.saved", {"item": "x"}, {"seq": 99})
         self.assertEqual(closed, [])   # nothing open is closed twice
+
+    def test_the_bot_names_the_cards_own_key_leaves_other_closings_to_its_sweep_and_waits_for_its_outbox(self):
+        lines = []
+
+        class Bot:
+            outbox = []
+            st = {"asks": {}}
+
+            def close_ask(self, name, data, seq=None, rejected=False):
+                lines.append((data["request_id"], data["answers"][""]))
+        bot = Bot()
+        self.ask()
+        self.ask(item="aws-key")
+        token, aws = self.card(), self.card(item="aws-key")
+        bot.st["asks"] = {"1": {"session": "notes", "request_id": token["request_id"]},
+                          "2": {"session": "notes", "request_id": aws["request_id"]}}
+        self.ev("question.withdrawn", "notes", request_id=aws["request_id"], **by("notes"))   # gone, not by a value
+        self.save(token["request_id"])
+        bot.outbox = ["a half-sent event"]
+        corecards.core_card(bot, self.st, "secret.saved", {"item": "other"}, {"seq": self.seq})
+        self.assertEqual(lines, [])   # the outbox holds an event: later
+        bot.outbox = []
+        corecards.core_card(bot, self.st, "secret.saved", {"item": "other"}, {"seq": self.seq})
+        self.assertEqual(lines, [(token["request_id"], "🔑 gitlab-token")])   # its own name; the withdrawn one: the sweep's
 
 
 class Command(unittest.TestCase):

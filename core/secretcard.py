@@ -186,10 +186,16 @@ def answered(st, ev, ask, pick, actions):
     written how it closed): the session learns which; a withdrawal is its own doing."""
     if ev["type"] == "question.withdrawn":
         return
-    if ev["type"] == "permission.answered" and pick != NO:   # words (a value typed as an answer?): not this card's way
-        raise Rejected(WORDS)
+    if ev["type"] == "permission.answered" and pick != NO and _worded(ev.get("data") or {}):
+        raise Rejected(WORDS)   # words (a value typed as an answer?): not this card's way; a "deny" is a «No»
     text = DISMISSED if ev["type"] == "question.dismissed" else DECLINED
     _tell(st, ev, ask["hubbus"].get("session"), text.format(item=ask["hubbus"].get("item"), id=ask["id"]))
+
+
+def _worded(data):
+    """An answer with text of its own (not a deny, not empty)."""
+    answers = data.get("answers") if isinstance(data.get("answers"), dict) else {}
+    return data.get("behavior") != "deny" and any(str(v).strip() for v in answers.values())
 
 
 def saved(st, ev, data, ctx=None):
@@ -202,8 +208,8 @@ def saved(st, ev, data, ctx=None):
     own = isinstance(card, str) and CARD.match(card) and tools.from_owner(data) and data.get("channel") == "web"
     if own:
         _own(st, ev, data, card, item)
-    elif not (tools.from_owner(data) and {"value", "new"} & set(data.get("changed") or [])):
-        return   # a session's own `hub secret add` is no owner's answer: the owner still decides on the card
+    elif not ((tools.from_owner(data) or data.get("by") == "terminal") and {"value", "new"} & set(data.get("changed") or [])):
+        return   # a session's own `hub secret add` is no owner's answer (the terminal's is): the owner still decides
     while True:   # the other open cards of this name: the value is there now
         holder, ask = _find(st, lambda a: is_card(a) and a["hubbus"].get("item") == item)
         if ask is None:
@@ -248,7 +254,7 @@ def _close(st, ev, holder, ask):
     holder["asks"].remove(ask)
     st["owner"]["reminders"].pop(f"q:{holder['name']}:{ask['request_id']}", None)
     reducer._answered(holder, ev, {**(ev.get("data") or {}), "request_id": ask["request_id"]}, "allow", ask=ask)
-    holder["answered"][-1]["secret"] = True
+    holder["answered"][-1].update(secret=True, item=ask["hubbus"].get("item"))   # Telegram's line names the key
     q = (st.get("questions") or {}).get(ask["id"])
     if q is not None and ask["id"] in (st.get("questions_open") or []):   # the registry (core/questions.py): answered,
         st["questions_open"].remove(ask["id"])                           # not closed — its settle sees no answers here
