@@ -1317,28 +1317,9 @@ class Web:
         if path == "/api/session/remove":   # a sleeping, parked or failed one; the core shuts down and removes a free worker
             return self.act_decided("session.remove_requested", name, {}, {s: "web.srv.remove_asleep_only"
                                                                            for s in ("starting", "idle", "busy", "dialog", "held")})
-        if path == "/api/tools/grant":   # Settings -> Plugins "Give to a session…": the owner's word, as hub tools grant
-            tool = body.get("tool")
-            if not isinstance(tool, str) or tool not in (snap.get("catalog") or {}):
-                return 409, self.t("web.srv.tool_not_in_catalog", tool=str(tool or ""))
-            code, out = self.put_decided("tools.granted", name, {"tool": tool})
-            return (code, {"ok": True, "text": self.t("web.srv.tool_granted", tool=tool, name=name)}) if out == "ok" \
-                else (code, out)
-        if path == "/api/tools/revoke":   # the owner's word, as hub tools revoke; the core refuses a base one in words
-            tool = body.get("tool")
-            if not isinstance(tool, str) or not tool:
-                return 400, self.t("web.srv.tool_not_in_catalog", tool="")
-            code, out = self.put_decided("tools.revoked", name, {"tool": tool})
-            return (code, {"ok": True, "text": self.t("web.srv.tool_revoked", tool=tool, name=name)}) if out == "ok" \
-                else (code, out)
-        if path == "/api/tools":
-            tool, action = body.get("tool"), body.get("action")
-            waiting = [r for r in sessions[name].get("requests") or [] if r["tool"] == tool and r["state"] == "needs-owner"]
-            if action not in ("approve", "deny") or not waiting:
-                return 409, self.t("web.srv.request_decided")
-            self.put("tools.approved" if action == "approve" else "tools.denied", name,
-                     {"tool": tool, "reason": (body.get("reason") or "").strip() or None})
-            return 202, "ok"
+        if path == "/api/tools" or path.startswith("/api/tools/"):   # give, take, answer, "Not needed" (toolsweb.py)
+            from modules.web import toolsweb
+            return toolsweb.act(self, path, body, name, sessions, snap) or (404, self.t("web.srv.no_action"))
         if path in ("/api/question/dismiss", "/api/answer", "/api/permission"):
             return self.answer(path, body, name, sessions[name])
         return 404, self.t("web.srv.no_action")

@@ -1,0 +1,86 @@
+"""The page's actions on a session's tools (spec d3716993): give, take back, the owner's answer on a card, "Not needed"
+on the hub's advice. Every one is the owner's word (channel web) and the core decides it: these handlers only check the
+shape and pass what the owner was shown (`fp` of the catalog entry, `rid` of a card's request), so the core grants only
+while that still holds (core/tools.shown_now).
+
+- POST /api/tools/grant {session, tool, fp?} — as `hub tools grant` from his terminal ("Give to a session…", the panel,
+  the band of the hub's advice).
+- POST /api/tools/revoke {session, tool} — as `hub tools revoke` (from icons8/hub#180).
+- POST /api/tools {session, tool, action: approve|deny, rid?, fp?, reason?} — his answer on a tool card; with
+  `items: [{tool, rid, fp}]` and action approve — "Connect all shown": each one the core still holds as shown, the answer
+  says how each went.
+- POST /api/tools/suggest {session, tool, action: dismiss} — "Not needed" on the hub's advice."""
+
+FP_MAX = 32
+
+
+def _shown(item):
+    """What the owner was shown, as the core compares it: a short fingerprint and a request's id, nothing else."""
+    out = {}
+    if isinstance(item.get("fp"), str) and 0 < len(item["fp"]) <= FP_MAX:
+        out["fp"] = item["fp"]
+    if isinstance(item.get("rid"), int) and not isinstance(item.get("rid"), bool):
+        out["rid"] = item["rid"]
+    return out
+
+
+def act(web, path, body, name, sessions, snap):
+    """(code, answer) of one of the tool actions, or None for another path."""
+    f = ROUTES.get(path)
+    return f(web, body, name, sessions, snap) if f else None
+
+
+def _grant(web, body, name, sessions, snap):
+    tool = body.get("tool")
+    if not isinstance(tool, str) or tool not in (snap.get("catalog") or {}):
+        return 409, web.t("web.srv.tool_not_in_catalog", tool=str(tool or ""))
+    code, out = web.put_decided("tools.granted", name, {"tool": tool, **_shown(body)})
+    return (code, {"ok": True, "text": web.t("web.srv.tool_granted", tool=tool, name=name)}) if out == "ok" else (code, out)
+
+
+def _revoke(web, body, name, sessions, snap):   # the core refuses a base one in words
+    tool = body.get("tool")
+    if not isinstance(tool, str) or not tool:
+        return 400, web.t("web.srv.tool_not_in_catalog", tool="")
+    code, out = web.put_decided("tools.revoked", name, {"tool": tool})
+    return (code, {"ok": True, "text": web.t("web.srv.tool_revoked", tool=tool, name=name)}) if out == "ok" else (code, out)
+
+
+def _suggest(web, body, name, sessions, snap):
+    if body.get("action") != "dismiss" or not isinstance(body.get("tool"), str):
+        return 400, web.t("web.srv.no_action")
+    return web.put_decided("tools.suggest_dismissed", name, {"tool": body["tool"]})
+
+
+def _card(web, body, name, sessions, snap):
+    if isinstance(body.get("items"), list) and body.get("action") == "approve":
+        return _approve_shown(web, name, body["items"])
+    return _answer(web, name, sessions, body)
+
+
+def _answer(web, name, sessions, body):
+    """His answer on one tool card, as before; with the card's `rid` and `fp` the core checks it is the one shown."""
+    tool, action = body.get("tool"), body.get("action")
+    waiting = [r for r in sessions[name].get("requests") or [] if r["tool"] == tool and r["state"] == "needs-owner"]
+    if action not in ("approve", "deny") or not waiting:
+        return 409, web.t("web.srv.request_decided")
+    if action == "approve" and _shown(body):
+        return web.put_decided("tools.approved", name, {"tool": tool, **_shown(body)})
+    web.put("tools.approved" if action == "approve" else "tools.denied", name,
+            {"tool": tool, "reason": (body.get("reason") or "").strip() or None})
+    return 202, "ok"
+
+
+def _approve_shown(web, name, items):
+    """ "Connect all shown": the rows that were on the screen, each with its request's id and fingerprint; the core
+    approves only what it still holds as shown. The answer: {tool: "ok" | the core's refusal}."""
+    got = {}
+    for item in items[:20]:
+        if not isinstance(item, dict) or not isinstance(item.get("tool"), str) or "rid" not in _shown(item):
+            continue
+        code, out = web.put_decided("tools.approved", name, {"tool": item["tool"], **_shown(item)})
+        got[item["tool"]] = "ok" if code == 202 else out
+    return (202 if got else 409), {"ok": bool(got), "items": got}
+
+
+ROUTES = {"/api/tools/grant": _grant, "/api/tools/revoke": _revoke, "/api/tools/suggest": _suggest, "/api/tools": _card}
