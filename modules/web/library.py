@@ -312,10 +312,11 @@ def get(web, req):
             snap = _snaps.get(q["snap"])
         if snap and (snap["local"] != local or snap["query"] != {**q, "snap": None, "page": 0}):
             snap = None   # another client's kind, or the filters changed: a new snapshot from the first page
-    # a later page of a snapshot that is gone (pushed out, or the filters changed): the first page of a new one, said so
-    # — the page starts its list again instead of appending the first tiles twice
-    expired = bool(q["snap"]) and snap is None and q["page"] > 0
-    snap = snap or _snapshot(web, q, local, req.reading)
+    # a snapshot named and gone (pushed out, or the filters changed): said so, and the answer's snapshot is not kept —
+    # the page asks again without one (its list starts over instead of appending the first tiles twice, and a look
+    # for new files does not push other clients' snapshots out)
+    expired = bool(q["snap"]) and snap is None
+    snap = snap or (_build if expired else _snapshot)(web, q, local, req.reading)
     snap["used"] = time.time()
     start = q["page"] * PAGE if snap["id"] == q["snap"] else 0
     done, total, live = web.library.progress()

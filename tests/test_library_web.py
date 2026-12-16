@@ -188,6 +188,7 @@ class Api(unittest.TestCase):
         _, got = get("/api/library?snap=nosuch&page=2")
         self.assertTrue(got["expired"])
         self.assertEqual((got["page"], self.names(got)), (0, ["a.png"]))
+        self.assertNotIn(got["snap"], weblib._snaps)   # the page asks again without it: nothing is pushed out for it
 
     def test_home_and_full_path_are_one_file(self):
         plan = self.file("plan.md")

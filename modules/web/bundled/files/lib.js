@@ -20,7 +20,10 @@ export function howName(hub, it) {
 // one request: {snap, page, expired, items, more, counts, groups, changed, progress} or {error}
 export async function load(q) {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v != null && v !== "" && v !== "all" || k === "page" && v) p.set(k, v);
+  for (const [k, v] of Object.entries(q)) {
+    if (v == null || v === "" || v === 0 || (k === "group" || k === "type") && v === "all") continue;   // the defaults
+    p.set(k, v);
+  }
   try {
     const r = await fetch("/api/library?" + p.toString(), { headers: { "X-Hub": "1" } });
     if (r.status === 404) return { off: true, items: [] };
@@ -66,8 +69,10 @@ function ago(hub, ts) {
 }
 
 function badge(hub, it) {
-  const ext = (it.name.split(".").pop() || "").slice(0, EXT_SHORT);
-  const b = hub.el("span", "flib-badge", ext.toUpperCase());
+  const dot = it.name.lastIndexOf(".");
+  const ext = dot > 0 ? it.name.slice(dot + 1, dot + 1 + EXT_SHORT) : "";   // README, Dockerfile: no extension to show
+  const b = hub.el("span", "flib-badge", ext ? ext.toUpperCase() : null);
+  if (!ext) b.append(hub.icon("file"));
   b.dataset.kind = it.kind;
   return b;
 }

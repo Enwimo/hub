@@ -14,42 +14,74 @@ function query(page) {
   return { ...q, snap: page ? data?.snap : null, page: page || 0 };
 }
 
+// every request has a number: an answer is drawn only when it answers the latest one (a search typed fast, a tab
+// clicked while a page loads — the newest query wins, none is dropped)
+let asked = 0;
 async function fetchPage(page = 0) {
-  if (loading) return;
+  if (page && loading) return;   // the next page waits for the one in flight; a new query does not
+  const mine = ++asked;
   loading = true;
   const got = await lib.load(query(page));
+  if (mine !== asked) return;
   loading = false;
   if (got.error || got.off) { data = { ...(data || {}), error: got.error, off: got.off }; return paint(); }
-  if (!page || got.expired) items = [];
+  if (got.expired) return reload();   // the server forgot our snapshot: a new one from the first page
+  if (!page) items = [];
   data = got;
   items = items.concat(got.items || []);
   paint();
+  nearEnd();
 }
 
-function reload() { items = []; data = data && { ...data, items: [] }; fetchPage(0); }
+function reload() { items = []; data = data && { ...data, items: [], page: 0 }; fetchPage(0); }
+
+// the end of the list is in view already (a short list, or it was reached while a request ran): the next page now
+function nearEnd() {
+  const s = parts?.sentinel;
+  if (!s || !data?.more || loading || !s.isConnected) return;
+  if (s.getBoundingClientRect().top < innerHeight + 600) fetchPage((data.page || 0) + 1);
+}
 
 // while the view is open: the history is still being gathered — the first page again soon (it grows); afterwards only
 // a look at what came since (the pill), without touching the tiles already shown
-const GATHER_MS = 3000, PEEK_MS = 30000;
-let timer = null;
-const gathering = () => { const p = data?.progress; return !!p && (!p.live || p.done < p.total); };
+const GATHER_MS = 3000, PEEK_MS = 30000, STILL = 10;   // STILL looks with no progress: it is stuck, look rarely
+let timer = null, still = 0, seen = null;
+const gathering = () => {
+  if (data?.building) return true;   // the page's first read of the journal is not done yet
+  const p = data?.progress;
+  return !!p && (!p.live || p.done < p.total);
+};
+async function peek() {
+  if (!data?.snap || loading) return;
+  const got = await lib.load({ ...query(0), snap: data.snap });
+  if (got.error || got.off) return;
+  if (got.expired) { if ((data.page || 0) === 0) reload(); else { data.changed = Math.max(1, data.changed || 0); paint(); } return; }
+  if (got.changed !== data.changed || JSON.stringify(got.progress) !== JSON.stringify(data.progress)) {
+    data.changed = got.changed;
+    data.progress = got.progress;
+    paint();
+  }
+}
 function tick() {
   clearTimeout(timer);
+  const p = JSON.stringify(data?.progress || null) + (data?.building ? "b" : "");
+  still = p === seen ? still + 1 : 0;
+  seen = p;
+  const fast = gathering() && still < STILL;
   timer = setTimeout(async () => {
     if (!root?.isConnected) return;
-    if (gathering()) await fetchPage(0);
-    else if (data?.snap && !loading) {
-      const got = await lib.load({ ...query(0), snap: data.snap });
-      if (!got.error && !got.off && got.snap === data.snap && got.changed !== data.changed) { data.changed = got.changed; paint(); }
-    }
+    // gathering: the first page again while the owner has not scrolled past it; a longer list keeps its tiles, the
+    // pill says what came
+    if (fast && (data?.building || (data?.page || 0) === 0)) await fetchPage(0);
+    else await peek();
     tick();
-  }, gathering() ? GATHER_MS : PEEK_MS);
+  }, fast ? GATHER_MS : PEEK_MS);
 }
 
 function setQ(k, v) {
   if (q[k] === v) return;
   q[k] = v;
-  if (k !== "type") q.type = "all";
+  if (k === "group" || k === "q") q.type = "all";   // another set of files; a new order keeps the tab
   reload();
 }
 
@@ -100,6 +132,10 @@ function groupSelect(g) {
   add("sent", hub.t("web.library.sent"));
   for (const a of g?.agents || []) add("agent:" + a.name, hub.t("web.library.agent_n", { name: a.name, count: a.n }));
   if (g?.removed) add("removed", hub.t("web.library.removed"));
+  if (![...s.options].some((o) => o.selected)) {   // chosen on a wide screen and not in this list: its executors, a gone agent
+    const [kind, name] = q.group.split(/:(.*)/);
+    add(q.group, kind === "executors" ? `${name}: ${hub.t("web.library.executors")}` : name || q.group);
+  }
   s.addEventListener("change", () => setQ("group", s.value));
   return s;
 }
@@ -173,6 +209,7 @@ function paint() {
     parts.main.append(parts.head, parts.tabs, parts.notes, parts.body, parts.sentinel);
     root.replaceChildren(parts.side, parts.main);
     root.classList.add("flib");
+    more?.disconnect();
     more = new IntersectionObserver((es) => {
       if (es.some((e) => e.isIntersecting) && data?.more && !loading) fetchPage((data.page || 0) + 1);
     }, { rootMargin: "600px" });
