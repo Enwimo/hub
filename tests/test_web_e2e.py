@@ -10788,6 +10788,64 @@ class PageInChrome(test_web.WebTest):
         sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "A"}])   # and a tap on an option still answers
 
+    def secret_card(self, **extra):
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("secret.asked", "a", item="gitlab-token", why="open a merge request", sites=["https://gitlab.example.com"],
+                commands=True, channel="session", owner=False, sender="a", **extra)
+        return next(e for e in journal.read(self.j.path) if e["type"] == "secret.asked")["seq"]
+
+    def test_a_secret_card_takes_the_value_in_its_own_field_and_sends_it_only_to_the_vault(self):
+        # spec d3701002: the value goes from the card's field to POST /api/secrets/card and nowhere else — not into a
+        # draft, the answer queue or localStorage; the cursor is in the field; a paste of several lines is refused, JSON is
+        # squeezed into one line; the sites and the switch as the session asked, the owner may untick
+        from modules.web import secretcardweb
+        seq = self.secret_card()
+        got_bodies = []
+
+        def fake(web, handler, body):
+            got_bodies.append(body)
+            return 200, json.dumps({"ok": True, "changed": ["new", "value"]})
+        value = "zq" + "6" * 26
+        paste = ("(() => { const f = document.querySelector('.secret-field .sc-value'); const d = new DataTransfer();"
+                 " d.setData('text/plain', %s); f.dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true,"
+                 " cancelable: true})); return [f.value, document.querySelector('.secret-field .error-text').textContent,"
+                 " document.querySelector('.secret-field .sc-note').textContent]; })()")
+        look = ("(() => { const b = document.querySelector('.secret-field'); const v = b.querySelector('.sc-value');"
+                " return [v.type, document.activeElement === v, [...b.querySelectorAll('.sc-site input')].map((c) => [c.value,"
+                " c.checked]), b.querySelector('.sc-cmd input').checked, b.querySelector('.sc-save').disabled,"
+                " !!document.querySelector('.ask-card label.opt')]; })()")
+        with mock.patch.object(secretcardweb, "card", fake):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('.secret-field .sc-value')", "ms": 8000},
+                            {"sleep": 300}, {"eval": look},
+                            {"eval": paste % json.dumps("line one\nline two")},
+                            {"eval": paste % json.dumps('{\n "type": "service",\n "key": "x1"\n}')},
+                            {"eval": "(() => { const f = document.querySelector('.secret-field .sc-value'); f.value = %s;"
+                                     " f.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()" % json.dumps(value)},
+                            {"eval": "document.querySelector('.secret-field .sc-save').click(), 1"},
+                            {"until": "!!document.querySelector('.secret-field .sc-done')", "ms": 5000},
+                            {"eval": "JSON.stringify(Object.fromEntries(Object.entries(localStorage)))"})
+        kind, focused, sites, commands, disabled, button = got[3]["eval"]
+        self.assertEqual((kind, focused, sites, commands, disabled, button),
+                         ("password", True, [["https://gitlab.example.com", True]], True, True, True))
+        self.assertEqual(got[4]["eval"][0], "")                    # several lines: nothing goes in, the reason is said
+        self.assertTrue(got[4]["eval"][1])
+        self.assertEqual(got[5]["eval"][0], '{"type":"service","key":"x1"}')   # JSON: one line
+        self.assertTrue(got[5]["eval"][2])
+        self.assertEqual(got_bodies, [{"session": "a", "request_id": f"secret:a:{seq}", "value": value,
+                                       "sites": ["https://gitlab.example.com"], "commands": True}])
+        self.assertNotIn(value, got[-1]["eval"])
+        self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])   # no answer carries it
+
+    def test_a_secret_card_through_cloudflare_has_no_field_and_still_its_button(self):
+        from modules.web import secretsweb
+        self.secret_card()
+        with mock.patch.object(secretsweb, "via", lambda web, handler: "cloudflare"):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('.secret-field .sc-remote')", "ms": 8000},
+                            {"eval": "[!!document.querySelector('.secret-field input'), document.querySelectorAll("
+                                     "'.ask-card label.opt').length]"})
+        self.assertEqual(got[-1]["eval"], [False, 1])
+
     def test_answered_card_folds_at_once_and_is_not_sent_twice(self):
         # owner complaint: pressing the button on an ask question does nothing, it takes several clicks: the answer
         # got through on the first click, but the card hung until the next snapshot (seconds under load), and the button

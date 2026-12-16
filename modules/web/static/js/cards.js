@@ -10,6 +10,7 @@ import { fieldMic } from "./dictate.js";
 import { fileFaceEl, openAskBox, reportFrame } from "./askbox.js";
 import { addFiles, chipNodes, droppedFiles, pickFiles } from "./attachments.js";
 import { boxes } from "./boxes.js";
+import { secretField } from "./secretcard.js";
 
 function reasonInput() {
   const why = el("input");
@@ -351,6 +352,7 @@ export function askCard(s, req) {
     if (qs.length > 1) legend.append(el("div", "q-of", t("web.cards.q_of", { n: i + 1, total: qs.length })));
     legend.append(rich(readable(q.question), s));
     fs.append(legend);
+    if (q.secret) fs.append(secretField(f, asker, req, q.secret));   // a secret card: its value field (secretcard.js)
     // what the session's helpers handed it in this turn (core/cardresults.py): the work it asks about, to open from here
     if (i === 0 && req.results?.length) fs.append(askResults(req.results, s));
     const shown = [];   // the options that have a preview, for the big view

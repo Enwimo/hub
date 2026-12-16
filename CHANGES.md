@@ -26,6 +26,18 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build.
+- A session that needs a key or a password you keep nowhere in the hub yet now asks for it with a card in its feed: you
+  type the value right into the card, it goes straight into Settings → Secrets, and the session gets only the secret's
+  name. For a new secret you see the sites and whether commands may have it, as the session asked, and can untick them;
+  for an existing one the card replaces only its value (the tab's PIN asks once, for this save). The field is there on
+  this computer, through the tailnet and in the Hub app; through Cloudflare and in Telegram the card says where to type
+  it and keeps «Won't give it». The value is never in the journal, the card's answer or the session's conversation.
+  Takes effect after the update's restart.
+
+### For sessions
+- `hub secret ask <name> --why "<what for>" [--site S] [--commands]`: a password or an API key you lack — the owner
+  types it into a card, you get only the name in the core's message, then `hub secret fill`/`exec` as usual. Never ask
+  for a value in chat or in a question form.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
