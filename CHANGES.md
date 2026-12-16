@@ -49,6 +49,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   larger text size and in right-to-left languages too. When the row runs out of room, "Done" becomes a tick, then the
   sound wave hides, then the clock. Wider screens and Classic look as before. Reload the page, no restart needed
   — thanks: @visualpharm (PR #202)
+- The hub's mark is the new logo on the page: the browser tab (with the red dot for unread), the installed page (the
+  home-screen and app icons) and the Linux launcher. It replaces the old orange dots. Reload the page (a tab may keep
+  the old icon until it is reopened), no restart needed — thanks: @Eugenius-S (PR #207)
 
 ### For sessions
 - Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
