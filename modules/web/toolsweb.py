@@ -4,8 +4,8 @@ shape and pass what the owner was shown (`fp` of the catalog entry, `rid` of a c
 while that still holds (core/tools.shown_now).
 
 - POST /api/tools/grant {session, tool, fp?} — as `hub tools grant` from his terminal ("Give to a session…", the panel,
-  the band of the hub's advice).
-- POST /api/tools/revoke {session, tool} — as `hub tools revoke` (from icons8/hub#180).
+  the band of the hub's advice); POST /api/tools/revoke {session, tool} — as `hub tools revoke`. One function for both
+  (give_or_take, from icons8/hub#180): no tool named — 400, one the catalog lacks on a grant — 409.
 - POST /api/tools {session, tool, action: approve|deny, rid?, fp?, reason?} — his answer on a tool card; with
   `items: [{tool, rid, fp}]` and action approve — "Connect all shown": each one the core still holds as shown, the answer
   says how each went.
@@ -30,20 +30,28 @@ def act(web, path, body, name, sessions, snap):
     return f(web, body, name, sessions, snap) if f else None
 
 
-def _grant(web, body, name, sessions, snap):
-    tool = body.get("tool")
-    if not isinstance(tool, str) or tool not in (snap.get("catalog") or {}):
-        return 409, web.t("web.srv.tool_not_in_catalog", tool=str(tool or ""))
-    code, out = web.put_decided("tools.granted", name, {"tool": tool, **_shown(body)})
-    return (code, {"ok": True, "text": web.t("web.srv.tool_granted", tool=tool, name=name)}) if out == "ok" else (code, out)
-
-
-def _revoke(web, body, name, sessions, snap):   # the core refuses a base one in words
-    tool = body.get("tool")
+def give_or_take(web, path, name, tool, catalog, shown=None):
+    """POST /api/tools/grant and /api/tools/revoke: the owner gives a session a tool or takes it back from the page
+    (Settings -> Plugins "Give to a session…", the Tools panel, the band of the advice), as hub tools grant / revoke in
+    the terminal; the core decides (icons8/hub#180, @ManyLattice). shown — what the owner saw (fp), for a grant."""
+    grant = path == "/api/tools/grant"
     if not isinstance(tool, str) or not tool:
-        return 400, web.t("web.srv.tool_not_in_catalog", tool="")
-    code, out = web.put_decided("tools.revoked", name, {"tool": tool})
-    return (code, {"ok": True, "text": web.t("web.srv.tool_revoked", tool=tool, name=name)}) if out == "ok" else (code, out)
+        return 400, web.t("web.srv.tool_missing")
+    if grant and tool not in catalog:
+        return 409, web.t("web.srv.tool_not_in_catalog", tool=tool)
+    code, out = web.put_decided("tools.granted" if grant else "tools.revoked", name, {"tool": tool, **(shown or {})})
+    if out != "ok":
+        return code, out
+    said = web.t("web.srv.tool_granted" if grant else "web.srv.tool_revoked", tool=tool, name=name)
+    return code, {"ok": True, "text": said}
+
+
+def _give(web, body, name, sessions, snap):
+    return give_or_take(web, "/api/tools/grant", name, body.get("tool"), snap.get("catalog") or {}, _shown(body))
+
+
+def _take(web, body, name, sessions, snap):   # the core refuses a base one in words
+    return give_or_take(web, "/api/tools/revoke", name, body.get("tool"), snap.get("catalog") or {})
 
 
 def _suggest(web, body, name, sessions, snap):
@@ -83,4 +91,4 @@ def _approve_shown(web, name, items):
     return (202 if got else 409), {"ok": bool(got), "items": got}
 
 
-ROUTES = {"/api/tools/grant": _grant, "/api/tools/revoke": _revoke, "/api/tools/suggest": _suggest, "/api/tools": _card}
+ROUTES = {"/api/tools/grant": _give, "/api/tools/revoke": _take, "/api/tools/suggest": _suggest, "/api/tools": _card}

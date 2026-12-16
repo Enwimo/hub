@@ -2436,6 +2436,24 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   `reviewed`. Deprecated (`DEPRECATED`, until 2.0): `hub market`. In the snapshot each plugin (`plugins[]`) has
   `page_access` (`"full"` means it has page code: full access to the page, declared or not; otherwise `null`) and `market`
   (the name of the catalog it was installed from; no field means not from a catalog).
+- Giving and taking a tool: `POST /api/tools/grant {session, tool}` and `POST /api/tools/revoke {session, tool}` are the
+  owner's word, as `hub tools grant` and `hub tools revoke` in the terminal (`tools.granted` / `tools.revoked` with
+  `owner: true`, `channel: "web"`). 202 `{ok, text}` means the core accepted it: a free session restarts with the new set
+  now, a busy one after its turn, a sleeping or parked one when it wakes. The core's refusal is 409 `{error}` in its words
+  (a base tool every session has, a tool the session lacks or already has); a `tool` grant does not find in the hub's
+  catalog is 409, no `tool` is 400, an unknown session is 404. `GET /api/marketplaces` says which of the two this server
+  takes: `grant: true`, `revoke: true` (no field: an older server, use the terminal command).
+- What the owner was shown (API 1.48): each catalog entry in `GET /api/snapshot` has `fp`, a fingerprint of its risk,
+  what it runs, what comes with it (`with`) and who holds a one-for-all tool, plus `skills`, `base`, `exclusive`, `only`
+  and `with` where set; its `risk` and `runs` already include what comes with it. A grant (`fp`) and an answer on a tool
+  card (`POST /api/tools {session, tool, action, fp, rid}`, `rid` — the request's id in the session row's `requests`)
+  hold only while that is still so: else 409 "the conditions changed". `POST /api/tools {session, action: "approve",
+  items: [{tool, rid?, fp}]}` answers several cards of one session at once: 202 `{items: {tool: "ok" | refusal}}`.
+- The hub's advice (API 1.48): a session row's `suggest` lists the tools the core advises it — `[{tool, why: "owner_named"
+  | "skill_file", name, quote?, since}]`; `POST /api/tools/suggest {session, tool, action: "dismiss"}` is the owner's
+  "Not needed". The bundled plugin "tools" draws them with the session's tools in the right panel; the page asks it to
+  open with the window event `hub-tools-open` (`detail` — the session's name; a listener that takes it calls
+  `preventDefault()`, else the page opens "Skills and MCP").
 - The direction board (API 1.30): `GET /api/backlog?slug=<direction>` also returns `facts`, the core's facts about cards
   (`core/board.py`): `cards` `{TASK-N: {kind, …}}`: `working` (an executor is working on it: `who`, `gist`, `waiting`,
   `stuck`, `handed` out of `total`), `unsorted` (all linked ones handed in, and the lead or owner did not touch the status

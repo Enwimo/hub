@@ -199,6 +199,21 @@ class Served(test_web.WebTest):
         self.assertEqual(code, 409, body)    # it does not have it any more: the core's refusal, in words
         self.assertEqual(self.req("POST", "/api/tools/revoke", {"session": "ghost", "tool": "maps@shop"})[0], 404)
 
+    def test_revoke_refuses_a_base_tool_in_the_cores_words_and_a_missing_name_like_grant(self):
+        self.core_decides()
+        self.j.append("catalog.loaded", None, {"tools": {"maps@shop": {"kind": "plugin", "path": self.plugin,
+                                                                       "description": "Tiles", "risk": ["code"]},
+                                                         "core:hub-base": {"kind": "plugin", "base": True}}})
+        self.settle()
+        code, body = self.req("POST", "/api/tools/revoke", {"session": "a", "tool": "core:hub-base"})
+        self.assertEqual(code, 409, body)
+        self.assertIn("base", json.loads(body)["error"])
+        for path in ("/api/tools/revoke", "/api/tools/grant"):
+            for body in ({"session": "a"}, {"session": "a", "tool": ""}, {"session": "a", "tool": 5}):
+                code, out = self.req("POST", path, body)
+                self.assertEqual((code, json.loads(out)["error"]), (400, "name the tool"), (path, body))
+        self.assertEqual([e for e in self.spooled() if e["type"] in ("tools.granted", "tools.revoked")], [])
+
     def test_remove_takes_it_off_through_the_catalog_installer(self):
         code, body = self.req("POST", "/api/plugins/remove", {"name": "maps@shop"})
         self.assertEqual(code, 200, body)
