@@ -537,6 +537,29 @@
  "cli.compact.none": "los archivos no tienen repeticiones — nada que compactar",
  "cli.compact.only_owner": "solo el titular o el hub compactan los archivos del registro",
  "cli.compact.shorter": "el archivo se acortó mientras se leía",
+ "cli.compress.busy": "ya hay una compresión en curso; vuelva a ejecutar el comando cuando termine",
+ "cli.compress.decompress_found": {
+  "one": "{count} archivo está comprimido; sin comprimir ocupa {mb} MB más; para descomprimir: hub journal decompress --apply",
+  "other": "{count} archivos están comprimidos; sin comprimir ocupan {mb} MB más; para descomprimir: hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "no hay archivos comprimidos: nada que descomprimir",
+ "cli.compress.decompressed": {
+  "one": "Se descomprimió {count} archivo: {mb} MB más en disco.",
+  "other": "Se descomprimieron {count} archivos: {mb} MB más en disco."
+ },
+ "cli.compress.done": {
+  "one": "Se comprimió {count} archivo: {mb} MB liberados.",
+  "other": "Se comprimieron {count} archivos: {mb} MB liberados."
+ },
+ "cli.compress.found": {
+  "one": "{count} archivo de más de {days} días puede guardarse comprimido; ahora ocupa {mb} MB; para comprimir: hub journal compress --apply",
+  "other": "{count} archivos de más de {days} días pueden guardarse comprimidos; ahora ocupan {mb} MB; para comprimir: hub journal compress --apply"
+ },
+ "cli.compress.none": "no hay archivos sin comprimir de más de {days} días: nada que comprimir",
+ "cli.compress.off": "la compresión está desactivada: los archivos quedan sin comprimir",
+ "cli.compress.on": "la compresión está activada: los archivos de más de {days} días se comprimen tras cada rotación",
+ "cli.compress.only_owner": "solo el titular o el hub pueden comprimir o descomprimir los archivos del registro",
+ "cli.compress.stopped": "detenido antes de terminar; vuelva a ejecutar el comando más tarde",
  "cli.contacts.bus_liaison": "bus: {name} (a través del enlace: hub send liaison --to {name} \"…\")",
  "cli.contacts.bus_owner": "bus: {name} ({status})",
  "cli.contacts.hub_liaison": " — a través del enlace: hub send liaison --to {name} \"…\"",
@@ -7076,6 +7099,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "Actualizaciones",
  "web.settings.group_voice_reply": "Respuesta de voz en Telegram",
+ "web.settings.journal_compress": "Guardar comprimidos los archivos antiguos del registro",
+ "web.settings.journal_compress_days": "Comprimir archivos de más de (días)",
+ "web.settings.journal_compress_days_hint": "los últimos días quedan tal cual: las sesiones buscan en ellos con grep",
+ "web.settings.journal_compress_hint": "Los mismos bytes que gzip, unas 5 veces más pequeños; empieza con el próximo registro nuevo",
  "web.settings.language": "Idioma",
  "web.settings.language_auto": "Automático",
  "web.settings.language_hint": "De la página, los Archivos y el CLAUDE.md de los agentes nuevos. Automático: el idioma de tus mensajes; un hub que funcionaba antes de los idiomas sigue en ruso; si no, el del navegador.",
