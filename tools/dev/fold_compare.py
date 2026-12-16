@@ -28,6 +28,7 @@ on a busy machine; run it with `nice -n 19`, two at a time at most.
 import argparse
 import atexit
 import glob
+import gzip
 import hashlib
 import json
 import os
@@ -52,14 +53,23 @@ def _ts_of(line):
 
 
 def archives(folder):
-    """The archive files, oldest first (by the seq in the name)."""
-    found = glob.glob(os.path.join(folder, "journal-*-*.jsonl"))
-    return sorted(found, key=lambda p: int(re.search(r"-(\d+)\.jsonl$", p).group(1)))
+    """The archive files, oldest first (by the seq in the name); an archive kept compressed is its .gz, unless the plain
+    file lies next to it (core/archivefile.py)."""
+    plain = glob.glob(os.path.join(folder, "journal-*-*.jsonl"))
+    found = plain + [p for p in glob.glob(os.path.join(folder, "journal-*-*.jsonl.gz")) if p[:-3] not in plain]
+    return sorted(found, key=lambda p: int(re.search(r"-(\d+)\.jsonl(?:\.gz)?$", p).group(1)))
+
+
+def _open(path, mode="r"):
+    """An archive file for reading, plain or .gz: text (mode "r") or bytes ("rb")."""
+    if path.endswith(".gz"):
+        return gzip.open(path, "rt" if mode == "r" else "rb", **({"encoding": "utf-8"} if mode == "r" else {}))
+    return open(path, mode, **({"encoding": "utf-8"} if mode == "r" else {}))
 
 
 def rotate_line(path):
     """The `rotate` snapshot of an archive file: (line number, ts), or None."""
-    with open(path, encoding="utf-8") as f:
+    with _open(path) as f:
         for i, line in enumerate(f):
             if ROTATE in line[:300]:
                 return i, _ts_of(line)
@@ -72,7 +82,7 @@ def window(folder, out, days=7.0, now=None):
     at = {"first": None, "last": None, "gaps": []}
     with open(out, "w", encoding="utf-8", newline="\n") as o:
         for path, line_no in _window_files(folder, days, now):
-            with open(path, encoding="utf-8") as f:
+            with _open(path) as f:
                 for i, line in enumerate(f):
                     if i >= line_no:   # a later file's rotate snapshot is an event of the journal too
                         _carry(line, at, o)
@@ -113,7 +123,7 @@ def _carry(line, at, out):
 
 
 def _ts_of_last(path):
-    with open(path, "rb") as f:
+    with _open(path, "rb") as f:
         f.seek(0, os.SEEK_END)
         f.seek(max(0, f.tell() - (1 << 20)))
         tail = f.read().decode("utf-8", "replace").splitlines()
