@@ -31,6 +31,9 @@ object Answer {
          * page stream (ended when silent).
          */
         data class Hub(val kept: String?, val whole: Boolean, val stream: Boolean) : Route
+        /** The page follows the hub's stream through the keeper (spec d3626933 §2.2): `/api/stream?…&kept=1`, or
+         *  `kept=fresh` — it could not apply what was kept. Answered from the phone, never asked of the hub. */
+        data class Keeper(val fresh: Boolean) : Route
     }
 
     /** What happens to the kept copy of a file after the hub's answer. */
@@ -49,10 +52,12 @@ object Answer {
     /** What a revalidation of a kept copy decides: the copy's fate and whether this phone is revoked. */
     data class Recheck(val copy: CopyAct, val revoked: Boolean)
 
-    /** Where a request goes. [web] — it came to the page's port; [kept] — null when the phone keeps no files. */
-    fun route(web: Boolean, method: String, target: String, lang: String, kept: Kept?): Route {
+    /** Where a request goes. [web] — it came to the page's port; [kept] — null when the phone keeps no files;
+     *  [keeping] — the window has a keeper of the stream (else a kept=1 goes to the hub, which ignores it). */
+    fun route(web: Boolean, method: String, target: String, lang: String, kept: Kept?, keeping: Boolean = false): Route {
         if (web && target.substringBefore('?') == Rules.REPORT) return Route.Report
         if (AppRoutes.mine(target)) return Route.App(web)
+        if (keeping && web && method == "GET") keptAsk(target)?.let { return Route.Keeper(it) }
         val name = if (kept != null && web && method == "GET") PageStore.name(target) else null
         if (name != null && kept!!.first(name)) kept.copy(name, lang)?.let { return Route.Copy(name, it) }
         val whole = name != null && !kept!!.has(name)
@@ -65,6 +70,15 @@ object Answer {
         web && method == "POST" && target.substringBefore('?') == SIGNOUT && code in 200..299
 
     const val SIGNOUT = "/api/signout"
+
+    /** The page's stream through the keeper: null — not one (no kept=, another path); false — kept=1; true — kept=fresh. */
+    fun keptAsk(target: String): Boolean? {
+        if (target.substringBefore('?') != STREAM) return null
+        val v = target.substringAfter('?', "").split('&').firstOrNull { it.startsWith("kept=") }?.substringAfter('=')
+        return when (v) { "1" -> false; "fresh" -> true; else -> null }
+    }
+
+    const val STREAM = "/api/stream"
 
     /** The window shows a failed request's reason only for the page's own document (Files' is their sheet's). */
     fun failTells(web: Boolean, dest: String?): Boolean = dest == "document" && web

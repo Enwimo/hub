@@ -269,8 +269,10 @@ class HubViewPlugin : Plugin() {
         if (way == PathState.Way.DIRECT && !files) activity?.runOnUiThread { live[route]?.takeIf { it.paths === p }?.let { reroute(it) } }
     }
 
-    /** the page's stream to the way the proxy takes now, with no break (the page's window.__hubReroute) */
+    /** the page's stream to the way the proxy takes now, with no break: the keeper's connection (spec d3626933 §2.2)
+     *  and the page's own (window.__hubReroute; a page following the keeper leaves it to the keeper) */
     private fun reroute(e: Live) {
+        e.proxy?.reroute()
         activity?.runOnUiThread { if (live[e.id] === e) e.window.web.evaluateJavascript("window.__hubReroute && window.__hubReroute()", null) }
     }
 

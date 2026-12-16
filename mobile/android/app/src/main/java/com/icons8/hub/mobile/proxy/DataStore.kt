@@ -62,6 +62,10 @@ class DataStore(private val dir: File, private val key: SecretKey) {
         if (order > 0) orders[name] = order
     }
 
+    /** The hub's stream as last kept (spec d3626933 §2.2): its own folder beside the values, the same key — a wipe or a
+     *  forgetting takes it with them. */
+    fun frames() = FrameStore(File(dir, "stream"), key)
+
     /** Every value of the hub (its key is the caller's to drop first). */
     fun wipe() = synchronized(lock) { dir.deleteRecursively() }
 

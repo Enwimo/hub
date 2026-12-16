@@ -1,0 +1,181 @@
+package com.icons8.hub.mobile.proxy
+
+import java.io.IOException
+import java.io.InputStream
+
+/**
+ * The keeper's connection to the hub (spec d3626933 §2.2): `GET /api/stream?delta=2` through the window's channel while
+ * KeptStream wants it, each frame handed to it as it comes. One connection at a time, held by one thread; a new one —
+ * when KeptStream asks (its patches outgrew the snapshot, a page could not use what was kept) — replaces it quietly: the
+ * pages' streams go on and get its snapshot. A connection that fails ends the pages' streams (KeptStream.down: each
+ * follows again and shows "connecting") and is tried again with a growing pause while a page follows.
+ * reroute(): the way to the hub changed — a new connection opens beside, and takes over at its snapshot; none within
+ * REROUTE_MS — the old one stays.
+ */
+class StreamKeeper(
+    private val kept: KeptStream,
+    /** GET /api/stream?delta=2 to the hub, on the way the proxy takes now (throws when it cannot) */
+    private val open: () -> Hub,
+    /** a thread of the proxy's pool */
+    private val run: (Runnable) -> Unit,
+    /** the hub answered (its snapshot): what waits in the outbox goes */
+    private val onSnapshot: () -> Unit,
+    /** the hub no longer knows this phone */
+    private val onRevoked: () -> Unit,
+    private val sleep: (Long) -> Unit = Thread::sleep,
+) {
+    /** One answer of the hub to the stream's request: its status, its body (null when it has none), its JSON reason. */
+    class Hub(val code: Int, val body: InputStream?, val revoked: Boolean, val close: () -> Unit)
+
+    private class Conn(val hub: Hub) {
+        val frames = SseFrames()
+        @Volatile var restart = false
+    }
+
+    private enum class End { FAILED, NEW, UNWANTED, REPLACED, OFF }
+
+    private val lock = Any()
+    private var active: Conn? = null
+    private var running = false
+    private var stopped = false
+    @Volatile private var fails = 0
+
+    /** A page follows or left (or asked for a new snapshot): the connection starts when wanted, a new one when asked. */
+    fun poke() {
+        synchronized(lock) {
+            if (stopped) return
+            if (!running) {
+                if (!kept.wanted()) return
+                running = true
+                run(Runnable { drive(null) })
+                return
+            }
+        }
+        if (kept.takeNew()) restart()
+    }
+
+    /** The way to the hub changed (home, the service): a connection on the new way beside, taking over at its snapshot. */
+    fun reroute() {
+        synchronized(lock) { if (stopped || active == null) return }
+        run(Runnable { beside() })
+    }
+
+    /** The window closes or its data goes: the connection ends, nothing more is written (KeptStream.stop first). */
+    fun stop() {
+        val c = synchronized(lock) {
+            stopped = true
+            active.also { active = null }
+        }
+        c?.hub?.close?.invoke()
+    }
+
+    private fun restart() {
+        val c = synchronized(lock) { active } ?: return
+        c.restart = true
+        c.hub.close()
+    }
+
+    /** The connection's thread: connect, read, again — until no page wants it, or another thread took over. */
+    private fun drive(first: Conn?) {
+        var c = first
+        while (true) {
+            if (c == null) {
+                if (synchronized(lock) { stopped || !kept.wanted() }) { kept.down(); synchronized(lock) { running = false }; return }
+                c = connect()
+                if (c == null) { kept.down(); if (!rest(pause(fails++))) return; continue }
+                synchronized(lock) {
+                    if (stopped) { c!!.hub.close(); running = false; return }
+                    active = c
+                }
+            }
+            val why = pump(c!!)
+            if (why == End.REPLACED) return   // the connection beside drives now
+            c.hub.close()
+            synchronized(lock) { if (active === c) active = null }
+            when (why) {
+                End.NEW -> {}   // quietly: the pages' streams go on, the next snapshot comes to them
+                End.OFF -> { synchronized(lock) { running = false }; return }
+                End.UNWANTED -> { kept.down(); synchronized(lock) { running = false }; return }
+                else -> { kept.down(); if (!rest(pause(fails++))) return }
+            }
+            c = null
+        }
+    }
+
+    /** A pause; false — the window closed meanwhile (its pool's threads are interrupted): the thread ends. */
+    private fun rest(ms: Long): Boolean = try { sleep(ms); true } catch (e: InterruptedException) { false }
+
+    private fun connect(): Conn? {
+        val h = try { open() } catch (e: IOException) { return null } catch (e: InterruptedException) { return null }
+        if (h.code == 200 && h.body != null) return Conn(h)
+        h.close()
+        if (h.revoked) onRevoked()
+        return null
+    }
+
+    /** Reads one connection until it ends; every frame to KeptStream. */
+    private fun pump(c: Conn, buf: ByteArray = ByteArray(BUF)): End {
+        val input = c.hub.body!!
+        try {
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) return gone(c)
+                val frames = try { c.frames.feed(buf, 0, n) } catch (e: IllegalStateException) {
+                    kept.disable()   // a frame bigger than the keeper keeps: the pages' streams go to the hub as any
+                    return End.OFF
+                }
+                for (f in frames) {
+                    synchronized(lock) { if (active !== c) return End.REPLACED; kept.up(f) }
+                    if (f.event == KeptStream.SNAPSHOT) { fails = 0; onSnapshot() }
+                }
+                if (kept.takeNew()) return End.NEW
+                if (!kept.wanted()) return End.UNWANTED
+            }
+        } catch (e: IOException) {
+            return gone(c)
+        }
+    }
+
+    private fun gone(c: Conn): End = when {
+        synchronized(lock) { active !== c } -> End.REPLACED
+        c.restart -> End.NEW
+        else -> End.FAILED
+    }
+
+    /** reroute(): a connection on the new way; it takes over once its snapshot came within REROUTE_MS. */
+    private fun beside() {
+        val c = connect() ?: return
+        val took = java.util.concurrent.atomic.AtomicBoolean(false)
+        run(Runnable { if (rest(REROUTE_MS) && !took.get()) c.hub.close() })
+        val buf = ByteArray(BUF)
+        try {
+            while (true) {
+                val n = c.hub.body!!.read(buf)
+                if (n < 0) return c.hub.close()
+                val frames = c.frames.feed(buf, 0, n)
+                if (frames.isEmpty()) continue
+                if (frames[0].event != KeptStream.SNAPSHOT) return c.hub.close()
+                val old = synchronized(lock) {
+                    if (stopped || active == null) return c.hub.close()
+                    took.set(true)
+                    active.also { active = c }
+                }
+                old?.hub?.close?.invoke()   // its thread sees it replaced and ends
+                for (f in frames) synchronized(lock) { if (active === c) kept.up(f) }
+                onSnapshot()
+                break
+            }
+        } catch (e: Exception) {
+            c.hub.close()
+            return
+        }
+        drive(c)
+    }
+
+    companion object {
+        private const val BUF = 64 * 1024
+        const val REROUTE_MS = 10_000L
+        /** 1, 2, 4, 8, then 15 s between attempts while a page follows. */
+        fun pause(fails: Int): Long = minOf(15_000L, 1000L shl minOf(fails, 4))
+    }
+}

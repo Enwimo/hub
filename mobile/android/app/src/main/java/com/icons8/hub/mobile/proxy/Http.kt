@@ -160,6 +160,14 @@ object Http {
         out.flush()
     }
 
+    /** One piece of a chunked body, flushed (an empty one ends the body). */
+    fun writeChunk(out: OutputStream, b: ByteArray) {
+        out.write((Integer.toHexString(b.size) + "\r\n").toByteArray())
+        out.write(b)
+        out.write("\r\n".toByteArray())
+        out.flush()
+    }
+
     /** A streamed body in chunks: flushed on every piece, so EventSource sees each event as the hub sends it. */
     fun copyChunked(input: InputStream, out: OutputStream) {
         val buf = ByteArray(16 * 1024)
