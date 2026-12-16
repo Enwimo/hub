@@ -154,6 +154,29 @@ final class StreamKeeperTests: XCTestCase {
         XCTAssertFalse(b.closed)
     }
 
+    func testAKeeperStoppedInItsPauseLeavesTheNextKeepersPagesAlone() {
+        // review: the proxy makes a new keeper over the same KeptStream after the background; the old one, waking from
+        // its pause after a failed attempt, ended the new one's pages and stopped the frames going to the disk
+        let woke = DispatchSemaphore(value: 0), paused = DispatchSemaphore(value: 0)
+        let old = StreamKeeper(kept: kept, open: { throw POSIXError(.ENETDOWN) }, run: { work in Thread { work() }.start() },
+                               onSnapshot: {}, onRevoked: {}, sleep: { _ in paused.signal(); woke.wait() })
+        let first = kept.follow(fresh: false)!
+        old.poke()
+        XCTAssertEqual(paused.wait(timeout: .now() + 5), .success)
+        old.stop()   // the background
+        let a = line()
+        let p = follow()   // the next keeper (setUp's), the page following again
+        a.say("snapshot", s1)
+        XCTAssertEqual(next(p), ["snapshot", s1])
+        woke.signal()   // the old one wakes
+        Thread.sleep(forTimeInterval: 0.3)
+        a.say("patch", "p1")
+        XCTAssertEqual(next(p), ["patch", "p1"], "the page goes on")
+        var last: [String]?
+        while let x = next(first, wait: 0) { last = x }
+        XCTAssertEqual(last, ["end"])
+    }
+
     func testARevokedPhoneIsSaidAndAFrameTooBigTurnsTheKeeperOff() {
         _ = line(Line(status: 403, revoked: true))
         let p = follow()

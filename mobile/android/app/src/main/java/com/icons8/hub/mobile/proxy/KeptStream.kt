@@ -103,8 +103,15 @@ class KeptStream(private val store: FrameStore, private val clock: () -> Long = 
         !stopped && !off && (followers.isNotEmpty() || clock() - leftAt < GRACE_MS)
     }
 
-    /** Whether the connection held should be replaced by a new one (asked once: the answer clears it). */
-    fun takeNew(): Boolean = synchronized(lock) { wantNew.also { wantNew = false } }
+    /** Whether the connection held should be replaced by a new one (asked once: the answer clears it). The connection
+     *  asks it at every frame and ping: a page that waits for a snapshot while the disk refuses gets one once a minute. */
+    fun takeNew(): Boolean = synchronized(lock) {
+        if (!wantNew && live && broken && followers.any { it.waitSnapshot } && clock() - lastBrokenNew >= BROKEN_AGAIN_MS) {
+            lastBrokenNew = clock()
+            wantNew = true
+        }
+        wantNew.also { wantNew = false }
+    }
 
     /** A frame bigger than the keeper keeps: off for this window — the pages' streams end and go to the hub as any. */
     fun disable() = synchronized(lock) {

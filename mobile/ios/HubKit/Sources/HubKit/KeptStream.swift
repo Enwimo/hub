@@ -142,10 +142,15 @@ public final class KeptStream {
         return !stopped && !off && (!followers.isEmpty || clock() - leftAt < Self.graceMs)
     }
 
-    /// Whether the connection held should be replaced by a new one (asked once: the answer clears it).
+    /// Whether the connection held should be replaced by a new one (asked once: the answer clears it). The connection
+    /// asks it at every frame and ping: a page that waits for a snapshot while the disk refuses gets one once a minute.
     public func takeNew() -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        if !wantNew && live && broken && followers.contains(where: { $0.waitSnapshot }) && clock() - lastBrokenNew >= Self.brokenAgainMs {
+            lastBrokenNew = clock()
+            wantNew = true
+        }
         let w = wantNew
         wantNew = false
         return w

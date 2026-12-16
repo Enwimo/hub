@@ -251,8 +251,10 @@ final class LoopbackProxy {
         lock.lock()
         listeners = [w, f]
         if keeper == nil { keeper = k }
+        let now = keeper
         lock.unlock()
         start()
+        now?.poke()   // a page that followed while there was no keeper (in the background) gets its connection
         NSLog("HubProxy resumed on %d, %d (%d were open)", webPort, filesPort, old.count)
         return true
     }

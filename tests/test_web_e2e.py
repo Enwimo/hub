@@ -1370,6 +1370,14 @@ class PageInChrome(test_web.WebTest):
                         {"eval": f"[{state}, localStorage.getItem('hub.first_screen.v2'), window.__streams.length]"})
         self.assertTrue(got[3]["until"], got)
         self.assertEqual(got[-1]["eval"], [["ok", "ok"], None, 1], got)
+        # the same window whose stream is the hub's (no keeper answered it: no `kept`) moves its own stream as before
+        count = ("{ const R = window.EventSource; window.__streams = [];"
+                 " window.EventSource = class extends R { constructor(u) { super(u); window.__streams.push(String(u)); } }; }")
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA + count},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 10000},
+                        {"eval": "window.__hubReroute?.(), 1"},
+                        {"until": "window.__streams.length === 2", "ms": 5000})
+        self.assertTrue(got[2]["until"] and got[-1]["until"], got)
 
     # the row at the top of the open feed and its offset (appplace.js rowAt)
     TOP_ROW = ("(() => { const f = document.querySelector('main .feed'), top = f.getBoundingClientRect().top;"

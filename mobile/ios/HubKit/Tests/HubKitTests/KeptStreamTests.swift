@@ -93,8 +93,8 @@ final class KeptStreamTests: XCTestCase {
         _ = k.follow(fresh: false)
         XCTAssertFalse(k.takeNew(), "not again within a minute")
         clock += KeptStream.brokenAgainMs
-        _ = k.follow(fresh: false)
-        XCTAssertTrue(k.takeNew())
+        XCTAssertTrue(k.takeNew(), "a page still waiting for a snapshot gets one when the minute is up")
+        XCTAssertFalse(k.takeNew())
     }
 
     func testNothingIsWrittenOnceStopped() {

@@ -124,38 +124,72 @@ public final class StreamKeeper {
         while true {
             if c == nil {
                 lock.lock()
-                let quit = stopped || !kept.wanted
+                let unwanted = stopped || !kept.wanted
                 lock.unlock()
-                if quit { kept.down(); finish(); return }
+                if unwanted { down(); if quit() { return } else { continue } }
                 guard let n = connect() else {
-                    kept.down()
-                    sleep(Self.pause(fails))
+                    down()
+                    if !rest(Self.pause(fails)) { return }
                     fails += 1
                     continue
                 }
                 lock.lock()
-                if stopped { lock.unlock(); n.hub.close(); finish(); return }
+                // stopped, or a connection beside took over meanwhile: this one is not needed
+                if stopped || active != nil {
+                    if stopped { running = false }
+                    lock.unlock()
+                    n.hub.close()
+                    return
+                }
                 active = n
                 lock.unlock()
                 c = n
             }
             let why = pump(c!)
-            if case .replaced = why { return }   // the connection beside drives now
             c!.hub.close()
             lock.lock()
-            if active === c { active = nil }
+            // another took over (a connection beside, at its snapshot): it drives now; this one only ends
+            if case .replaced = why { lock.unlock(); return }
+            if active !== c { lock.unlock(); return }
+            active = nil
             lock.unlock()
             switch why {
             case .new: break   // quietly: the pages' streams go on, the next snapshot comes to them
             case .off: finish(); return
-            case .unwanted: kept.down(); finish(); return
+            case .unwanted: down(); if quit() { return }
             default:
-                kept.down()
-                sleep(Self.pause(fails))
+                down()
+                if !rest(Self.pause(fails)) { return }
                 fails += 1
             }
             c = nil
         }
+    }
+
+    /// The pages' streams end with the connection — unless this keeper was stopped: a stopped one never touches what the
+    /// window keeps (the proxy makes a new keeper over the same KeptStream after the background).
+    private func down() {
+        lock.lock()
+        defer { lock.unlock() }
+        if !stopped { kept.down() }
+    }
+
+    /// The thread ends — unless a page came to follow meanwhile (it found the thread still running, and nobody else
+    /// starts one): then it goes on. -> true when it ends.
+    private func quit() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if !stopped && kept.wanted { return false }
+        running = false
+        return true
+    }
+
+    /// A pause; false — the keeper was stopped meanwhile: the thread ends.
+    private func rest(_ t: TimeInterval) -> Bool {
+        sleep(t)
+        lock.lock()
+        defer { lock.unlock() }
+        return !stopped
     }
 
     private func connect() -> Conn? {

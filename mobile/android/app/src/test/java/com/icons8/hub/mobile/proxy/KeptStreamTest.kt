@@ -106,8 +106,8 @@ class KeptStreamTest {
         k.follow(false)
         assertFalse("not again within a minute", k.takeNew())
         clock += KeptStream.BROKEN_AGAIN_MS
-        k.follow(false)
-        assertTrue(k.takeNew())
+        assertTrue("a page still waiting for a snapshot gets one when the minute is up", k.takeNew())
+        assertFalse(k.takeNew())
     }
 
     @Test fun nothingIsWrittenOnceStopped() {

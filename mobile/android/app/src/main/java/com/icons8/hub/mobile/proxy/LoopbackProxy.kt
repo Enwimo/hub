@@ -229,7 +229,8 @@ class LoopbackProxy(
         val request = OkRequest.Builder().url(hubWeb + KEEPER_TARGET).headers(headers.build()).get()
             .tag(Silence::class.java, Silence(streamSilence)).build()
         val r = paths?.execute(false, request) ?: client.newCall(request).execute()
-        val revoked = Answer.revoked(r.code, r.header("Content-Type")) { r.peekBody(4096).string() }
+        val revoked = try { Answer.revoked(r.code, r.header("Content-Type")) { r.peekBody(4096).string() } }
+            catch (e: Exception) { r.close(); throw e }
         return StreamKeeper.Hub(r.code, if (r.code == 200) r.body.byteStream() else null, revoked) { r.close() }
     }
 

@@ -20,10 +20,11 @@ export const streamUrl = (fresh = false) => "/api/stream?delta=2" + (keeping ? `
 const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
 // The kept frames of one stream, applied apart from the page's state until kept-end: then on.kept(snap, live, gen) —
-// snap null when nothing was kept — or on.fresh() when a kept frame did not apply
+// snap null when nothing was kept — or on.fresh() when a kept frame did not apply. A stream that got `kept` is the
+// keeper's (me.__keeper): the app moves its connection itself when the way to the hub changes
 export function followKept(me, on) {
   let snap = null, gen = 0, broken = false;
-  me.addEventListener("kept", (e) => { snap = null; broken = false; gen = parse(e.data)?.gen || 0; });
+  me.addEventListener("kept", (e) => { me.__keeper = true; snap = null; broken = false; gen = parse(e.data)?.gen || 0; });
   me.addEventListener("kept-snapshot", (e) => { snap = parse(e.data); broken = !snap; });
   me.addEventListener("kept-patch", (e) => {
     if (broken || !snap) { broken = true; return; }

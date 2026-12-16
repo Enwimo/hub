@@ -133,6 +133,36 @@ class StreamKeeperTest {
         kept.stop()
     }
 
+    @Test fun aKeeperStoppedInItsPauseLeavesTheNextKeepersPagesAlone() {
+        // review: iOS makes a new keeper over the same KeptStream after the background; the old one, waking from its
+        // pause after a failed attempt, ended the new one's pages and stopped the frames going to the disk
+        val woke = java.util.concurrent.CountDownLatch(1)
+        val paused = java.util.concurrent.CountDownLatch(1)
+        val old = StreamKeeper(kept, { throw IOException("no hub") }, { r -> Thread(r).apply { isDaemon = true }.start() }, {}, {},
+            { paused.countDown(); woke.await() })
+        val first = kept.follow(false)!!
+        old.poke()
+        assertTrue(paused.await(5, TimeUnit.SECONDS))
+        old.stop()   // the background
+        val a = Line()
+        lines.put(a)
+        val p = follow()   // the next keeper (setUp's), the page following again
+        a.say("snapshot", S1)
+        assertEquals(listOf("snapshot", S1), next(p))
+        woke.countDown()   // the old one wakes
+        Thread.sleep(300)
+        a.say("patch", "p1")
+        assertEquals("the page goes on", listOf("patch", "p1"), next(p))
+        assertEquals(listOf("end"), drain(first).last())
+        keeper.stop()
+        kept.stop()
+    }
+
+    private fun drain(p: KeptStream.Follower): List<List<String>> {
+        val out = mutableListOf<List<String>>()
+        while (true) out += (next(p, 0) ?: return out)
+    }
+
     @Test fun aRevokedPhoneIsSaidAndAFrameTooBigTurnsTheKeeperOff() {
         lines.put(Line(403, revoked = true))
         val p = follow()

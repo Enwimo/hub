@@ -80,33 +80,48 @@ class StreamKeeper(
         var c = first
         while (true) {
             if (c == null) {
-                if (synchronized(lock) { stopped || !kept.wanted() }) { kept.down(); synchronized(lock) { running = false }; return }
+                if (synchronized(lock) { stopped || !kept.wanted() }) { down(); if (quit()) return else continue }
                 c = connect()
-                if (c == null) { kept.down(); if (!rest(pause(fails++))) return; continue }
+                if (c == null) { down(); if (!rest(pause(fails++))) return; continue }
                 synchronized(lock) {
-                    if (stopped) { c!!.hub.close(); running = false; return }
+                    // stopped, or a connection beside took over meanwhile: this one is not needed
+                    if (stopped || active != null) { c!!.hub.close(); if (stopped) running = false; return }
                     active = c
                 }
             }
             val why = pump(c!!)
-            if (why == End.REPLACED) return   // the connection beside drives now
             c.hub.close()
-            synchronized(lock) { if (active === c) active = null }
+            synchronized(lock) {
+                // another took over (a connection beside, at its snapshot): it drives now; this one only ends
+                if (why == End.REPLACED || active !== c) return
+                active = null
+            }
             when (why) {
                 End.NEW -> {}   // quietly: the pages' streams go on, the next snapshot comes to them
                 End.OFF -> { synchronized(lock) { running = false }; return }
-                End.UNWANTED -> { kept.down(); synchronized(lock) { running = false }; return }
-                else -> { kept.down(); if (!rest(pause(fails++))) return }
+                End.UNWANTED -> { down(); if (quit()) return }
+                else -> { down(); if (!rest(pause(fails++))) return }
             }
             c = null
         }
     }
 
+    /** The pages' streams end with the connection — unless this keeper was stopped: a stopped one never touches what
+     *  the window keeps (iOS makes a new keeper over the same KeptStream after the background). */
+    private fun down() { synchronized(lock) { if (!stopped) kept.down() } }
+
+    /** The thread ends — unless a page came to follow meanwhile (it found the thread still running, and nobody else
+     *  starts one): then it goes on. -> true when it ends. */
+    private fun quit(): Boolean = synchronized(lock) {
+        if (!stopped && kept.wanted()) false else { running = false; true }
+    }
+
     /** A pause; false — the window closed meanwhile (its pool's threads are interrupted): the thread ends. */
-    private fun rest(ms: Long): Boolean = try { sleep(ms); true } catch (e: InterruptedException) { false }
+    private fun rest(ms: Long): Boolean = try { sleep(ms); synchronized(lock) { !stopped } } catch (e: InterruptedException) { false }
 
     private fun connect(): Conn? {
-        val h = try { open() } catch (e: IOException) { return null } catch (e: InterruptedException) { return null }
+        // any failure to open is a failed attempt (OkHttp's own exceptions too): the thread lives on and tries again
+        val h = try { open() } catch (e: InterruptedException) { return null } catch (e: Exception) { return null }
         if (h.code == 200 && h.body != null) return Conn(h)
         h.close()
         if (h.revoked) onRevoked()
