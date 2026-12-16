@@ -70,6 +70,8 @@ class Stand:
         self.hub = Hub(self.state, Host())
         if fresh:
             self.record(scenes.seed(hub, label))
+            self.phone(scenes.PHONE.get(hub))
+            self.catalog(scenes.CATALOG.get(hub))
         self.transport = self.bus_transport() if os.environ.get("SITEDEMO_BUS") else None
         self.web = Web(self.state)
         self.web.bus.config_dir = self.config
@@ -114,6 +116,38 @@ class Stand:
         with self.lock:
             for kind, session, data in events:
                 self.hub.record(kind, session, self.resolved(session, data))
+
+    def phone(self, spec):
+        """A phone paired with this hub through a hub-connect server, as the pairing leaves it: the device in
+        connect.json (the settings folder) and the page's line to the server "online" (connect-status-page.json, what
+        the page process's link writes). The stand runs no link: nothing goes to the server."""
+        if not spec:
+            return
+        now = time.time()
+        dev = spec["device"]
+        with open(os.path.join(self.config, "connect.json"), "w", encoding="utf-8") as f:
+            json.dump({"enabled": True, "server": spec["server"], "devices": {dev["id"]: {
+                "name": dev["name"], "model": dev["model"], "os": dev["os"], "paired": now - 3 * 86400,
+                "last": now - 120}}}, f)
+        os.chmod(os.path.join(self.config, "connect.json"), 0o600)
+        with open(os.path.join(self.state, "connect-status-page.json"), "w", encoding="utf-8") as f:
+            json.dump({"online": True, "since": now - 3600}, f)
+
+    def catalog(self, folder):
+        """A catalog of plugins connected as the owner connects one (`hub marketplace add <folder>`): the invented
+        catalog of tools/sitedemo copied into a git repository of the stand, read from there — no network."""
+        if not folder:
+            return
+        import shutil
+        import subprocess
+        from core import marketplaces
+        repo = os.path.join(os.path.dirname(self.state), "catalog")
+        shutil.copytree(os.path.join(ROOT, "tools", "sitedemo", folder), repo, dirs_exist_ok=True)
+        git = {**os.environ, "GIT_AUTHOR_NAME": "demo", "GIT_AUTHOR_EMAIL": "demo@example.com",
+               "GIT_COMMITTER_NAME": "demo", "GIT_COMMITTER_EMAIL": "demo@example.com"}
+        for cmd in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "catalog"]):
+            subprocess.run(["git", *cmd], cwd=repo, env=git, check=True, capture_output=True)
+        marketplaces.add(self.state, os.environ["HUB_CONFIG"], repo)
 
     def bus_transport(self):
         """The relay transport of this hub (modules/bus_relay), as the hub runs it: what the core seals goes to the relay,

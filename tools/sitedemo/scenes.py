@@ -297,12 +297,29 @@ def scenes():
             ("restart", NORA),
             (NORA, [("turn.tool_result", "docs", {"id": "docs1", "text": "ok", "error": False}),
                     *_turn_end("docs", "The changelog has the new checkout copy, credited to Theo's studio.")])])]},
+        # the settings a visitor may open on their own (no story): what the page asks there is recorded
+        {"id": "settings", "page": NORA, "branches": [("", [
+            *[s for tab in SETTINGS_TABS for s in ({"eval": f"location.hash = '#/settings/{tab}', 1"}, {"sleep": 3000})],
+            {"eval": "location.hash = '#/sessions', 1"}, {"sleep": 1000}], [])]},
     ]
+
+
+# the sections of Settings recorded for the visitor's own look: the phone paired through hub-connect is in General.
+# Not "About": it names the machine the stand runs on (its system, its programs' places)
+SETTINGS_TABS = ("general", "plugins", "accounts")
 
 
 def _turn_end(name, text):
     """The end of a turn that is already going: its words and its result."""
     return [("session.said", name, {"text": text}), ("turn.result", name, {"context": 20000, "text": text})]
+
+
+# Nora's own phone, paired with her hub through a hub-connect server (Settings → General → Phone): what the core's
+# connect.json holds after a pairing; the server's address is a reserved example one, the stand never reaches it
+PHONE = {NORA: {"server": "https://connect.example.com",
+                "device": {"id": "d-nora-iphone", "name": "Nora's iPhone", "model": "iPhone 16", "os": "iOS 19"}}}
+# a catalog of plugins the hub is connected to (Settings → Plugins): an invented one in tools/sitedemo/catalog
+CATALOG = {NORA: "catalog"}
 
 
 # the first page each hub's browser opens (Theo's is his phone: the session the card is in)

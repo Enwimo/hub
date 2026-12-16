@@ -108,13 +108,23 @@
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } });
 
   function recorded(method, path) {
+    const hit = recordedRaw(method, path);
+    return hit ? new Response(hit[5], { status: hit[3], headers: { "Content-Type": hit[4] || "application/json" } }) : null;
+  }
+
+  function recordedRaw(method, path) {
     const bare = path.split("?")[0];
     const scenes = passes[pass].scenes;
     const upto = playing ?? pos;
+    // the scenes played so far first (the newest answer wins); then any scene of the pass: a page the visitor opens
+    // off the story (a section of Settings) was recorded in a scene of its own
+    const order = [...Array(Math.min(upto + (playing == null ? 1 : 0), scenes.length - 1) + 1).keys()].reverse();
+    // only a read: an action (POST) of a scene not played is the story's own, not an answer to the visitor's
+    if (method === "GET") for (let i = scenes.length - 1; i >= 0; i--) if (!order.includes(i)) order.push(i);
     for (const exact of [true, false]) {
-      for (let i = Math.min(upto + (playing == null ? 1 : 0), scenes.length - 1); i >= 0; i--) {
+      for (const i of order) {
         const hit = scenes[i].http.find(([m, p]) => m === method && (exact ? p === path : p.split("?")[0] === bare));
-        if (hit) return new Response(hit[5], { status: hit[3], headers: { "Content-Type": hit[4] || "application/json" } });
+        if (hit) return hit;
       }
     }
     return null;
@@ -250,6 +260,25 @@
     return ours(u) ? new DemoSource(u) : new RealES(url, opts);
   };
   Object.assign(window.EventSource, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
+
+  // ---- pictures the page asks of its hub (a plugin's icon: <img src="/api/…">) never reach the network either: the
+  // recorded answer as a data: address (an SVG), anything else of /api an empty picture
+  const EMPTY = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+  const picture = (v) => {
+    let url;
+    try { url = new URL(String(v), location.href); } catch { return v; }
+    if (!ours(url)) return v;
+    const hit = recordedRaw("GET", url.pathname + url.search);
+    return hit && /svg/.test(hit[4] || "") ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(hit[5])}` : EMPTY;
+  };
+  const srcOf = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+  Object.defineProperty(HTMLImageElement.prototype, "src", {
+    configurable: true, get() { return srcOf.get.call(this); }, set(v) { srcOf.set.call(this, picture(v)); },
+  });
+  const setAttr = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    return setAttr.call(this, name, this instanceof HTMLImageElement && name === "src" ? picture(value) : value);
+  };
 
   // ---- the rest of the ways out: none
   navigator.sendBeacon = () => true;

@@ -194,6 +194,16 @@ class SiteDemo(unittest.TestCase):
                                  f"!{NORA}.document.body.innerText.includes('Checkout, in one breath')"})
         self.assertTrue(got[-1]["eval"], "Nora's web did not get Theo's shorter copy")
 
+    def test_the_phone_and_the_catalog_are_live_off_the_story(self):
+        # Settings opened on the visitor's own: Nora's phone paired through hub-connect, the catalog's plugins
+        self.open("/#/settings/general", expect="Nora's iPhone")
+        self.open("/#/settings/plugins", expect="Available to install")
+        got = self.page({"eval": "fetch('/api/marketplaces').then((r) => r.json()).then((j) => { window.__cat = "
+                                 "JSON.stringify((j.entries || []).map((e) => e.name)); }), 1"},
+                        {"until": "!!window.__cat", "ms": WAIT}, {"eval": "window.__cat"})
+        self.assertEqual(json.loads(got[-1]["eval"]), ["standup", "pr-radar", "warm-paper"])
+        self.quiet()
+
     def test_the_account_pool_is_nowhere(self):
         with open(os.path.join(self.out, "demo", "pack-nora-en.js"), encoding="utf-8") as f:
             pack = f.read()
