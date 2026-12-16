@@ -1279,6 +1279,61 @@ class PageInChrome(test_web.WebTest):
                         {"wait": "Answer of the new conversation", "ms": 15000}, {"eval": self.FEED_ASKED})
         self.assertIn("0", got[-1]["eval"], "a conversation the kept rows are not of: its whole feed")
 
+    # the app with its own store of the page's data (AgentsHubData/1, spec d3626933): its proxy's /__app/kv played here
+    # by a store in this origin's localStorage under test.kv (the real one is the app's disk) — it outlives the page
+    APP_DATA = APP_CACHE.replace("AgentsHubCache/1", "AgentsHubCache/1 AgentsHubData/1") + (
+        "{ const real = window.fetch, all = () => JSON.parse(localStorage.getItem('test.kv') || '{}');"
+        "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href);"
+        "    if (!p.pathname.startsWith('/__app/kv')) return real(url, init);"
+        "    const kv = all();"
+        "    if (p.pathname === '/__app/kv') { const names = (p.searchParams.get('keys') || '').split(','), values = {};"
+        "      for (const [k, v] of Object.entries(kv)) if (names.some((n) => n.endsWith('.*') ? k.startsWith(n.slice(0, -1)) : n === k)) values[k] = v;"
+        "      return new Response(JSON.stringify({ values }), { status: 200 }); }"
+        "    const name = decodeURIComponent(p.pathname.slice('/__app/kv/'.length));"
+        "    if (init.method === 'PUT') kv[name] = init.body; else delete kv[name];"
+        "    localStorage.setItem('test.kv', JSON.stringify(kv)); return new Response(null, { status: 204 }); }; }")
+    # the row at the top of the open feed and its offset (appplace.js rowAt)
+    TOP_ROW = ("(() => { const f = document.querySelector('main .feed'), top = f.getBoundingClientRect().top;"
+               " for (const n of f.querySelectorAll('[data-key]:not(.md *)')) { const r = n.getBoundingClientRect();"
+               " if (r.bottom > top) return [n.dataset.key, Math.round(r.top - top)]; } return null; })()")
+
+    def test_the_app_killed_comes_back_to_the_chat_the_place_and_the_draft_with_no_hub_to_answer(self):
+        # the phone app killed in the background (spec d3626933 §1: a cold start at the hub's root, the chat and the
+        # reading place lost, the draft kept where it was not seen): the app's own store brings back the chat that was
+        # open, the row the reader was at — by its key, from the rows the app kept — and so the draft in its field,
+        # all before the hub answers
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", **self.OWNER)
+        self.ev("session.started", "a", session_id="s-a")
+        for i in range(24):
+            self.ev("session.said", "a", text=f"Paragraph {i}: " + "a line of text " * 30)
+        root, url = f"http://127.0.0.1:{self.port}/", f"http://127.0.0.1:{self.port}/#/s/a"
+        up = ("(() => { const f = document.querySelector('main .feed'); f.scrollTop = Math.round(f.scrollHeight / 3); "
+              "f.dispatchEvent(new Event('scroll')); return 1; })()")
+        kept = "JSON.parse(localStorage.getItem('test.kv') || '{}')"
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA}, {"wait": "Paragraph 23", "ms": 15000},
+                        {"sleep": 600}, {"eval": up}, {"sleep": 900}, {"eval": self.TOP_ROW},
+                        {"eval": self.fn(self.TYPE, "#msg", "half a phrase about the pier")},
+                        {"sleep": 3000}, {"eval": kept})
+        place, store = got[6]["eval"], got[-1]["eval"]
+        self.assertTrue(place and place[0], got)
+        self.assertEqual(store.get("route"), "#/s/a")
+        self.assertEqual(json.loads(store["anchor"])["key"], place[0], store.get("anchor"))
+        self.assertTrue(any(k.startswith("feeds.") for k in store), list(store))
+        # the cold start: the window at the hub's root, no hub on the other end
+        got = self.page({"go": "about:blank"}, {"go": root, "init": self.APP_DATA + self.NO_STREAM},
+                        {"until": "location.hash === '#/s/a' && document.documentElement.classList.contains('from-cache')"
+                                  " && !!document.querySelector('.feed')?.textContent.includes('Paragraph 23')", "ms": 8000},
+                        {"sleep": 1200}, {"eval": self.TOP_ROW}, {"eval": "document.querySelector('#msg')?.value"})
+        self.assertTrue(got[2]["until"], "the chat that was open, drawn from the kept hub")
+        self.assertEqual(got[4]["eval"][0], place[0], (place, got[4]["eval"]))
+        self.assertLessEqual(abs(got[4]["eval"][1] - place[1]), 2, (place, got[4]["eval"]))
+        self.assertEqual(got[5]["eval"], "half a phrase about the pier")
+        # a browser keeps none of it, and opens the root as always
+        got = self.page({"go": "about:blank"}, {"go": root}, {"until": "!!document.getElementById('list')", "ms": 15000},
+                        {"sleep": 1500}, {"eval": "location.hash"})
+        self.assertNotEqual(got[-1]["eval"], "#/s/a")
+        self.assertEqual(self.sent(), [])
+
     # the app's kept entry made two ways from the live page: the whole snapshot (what the store held before) and the first
     # screen's view (appcache.pack); window.__kept — the feeds kept, once both are in the store
     KEEP_BOTH = ("Promise.all([import('/static/js/appcache.js'), import('/static/js/timeline.js'), import('/static/js/state.js')])"

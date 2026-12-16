@@ -112,6 +112,7 @@ class Pairing(private val context: Context) {
         val store = DeviceKeys.androidStore()
         for (s in listOf("", "a", "b")) store.deleteEntry(Slots.alias(route, s))
         File(context.filesDir, "hubs/$route").deleteRecursively()
+        com.icons8.hub.mobile.proxy.HubData.forget(context, route)   // what its page kept: the key, then the folder
     }
 
     companion object {

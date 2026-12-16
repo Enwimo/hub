@@ -24,6 +24,8 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
         /// A hub opened by its own http(s) address, as a browser would (no channel, no proxy): the window follows its
         /// page's sign-in (another origin, Cloudflare Access) instead of handing that to the system browser.
         var direct = false
+        /// The phone keeps what the page asks it to (/__app/kv, DataStore): the page is told by "AgentsHubData/1".
+        var data = false
 
         /// The first address: the page, or one of its sessions or questions (an icons8-hub://open link, a push).
         var start: String {
@@ -110,7 +112,8 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = Self.store(hub.id)
-        config.applicationNameForUserAgent = Self.userAgentMark
+        // "AgentsHubData/1": the window's proxy keeps what the page asks it to keep, /__app/ (spec d3626933 §2.1)
+        config.applicationNameForUserAgent = Self.userAgentMark + (hub.data ? " AgentsHubData/1" : "")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.preferences.javaScriptCanOpenWindowsAutomatically = false

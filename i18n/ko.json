@@ -8037,5 +8037,13 @@
  "mobile.shell.remove_title": "이 휴대폰에서 \"{name}\"을(를) 제거할까요?",
  "mobile.shell.remove_text": "여기서 다시 열려면 허브 페이지에서 새로 페어링하세요",
  "mobile.shell.selected": "{n}개 선택됨",
- "mobile.shell.close": "닫기"
+ "mobile.shell.close": "닫기",
+ "sitedemo.nora": "노라의 허브",
+ "sitedemo.nora_built": "노라의 허브 · Hub {version}",
+ "sitedemo.nora_frame": "노라의 허브, 가상 데이터로 만든 라이브 데모",
+ "sitedemo.theo": "테오의 휴대폰 · Hub 앱",
+ "sitedemo.theo_frame": "테오의 휴대폰 Hub 앱 속 테오의 허브, 가상 데이터로 만든 라이브 데모",
+ "sitedemo.install": "Hub 설치",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "데모에서는 에이전트가 정해진 시나리오대로 움직입니다. 내 에이전트와 대화하려면 Hub를 설치하세요."
 }
