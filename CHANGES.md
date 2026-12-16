@@ -26,6 +26,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build.
+- Tests only: the supervised-browser test no longer depends on the Chrome installed on the machine (a newer one made it
+  red), and the message-menu page test opens its second menu on a fresh page. Nothing changes for a running hub
+  — thanks: @visualpharm (PR #203)
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
