@@ -303,22 +303,21 @@ class Run:
                 threading.Thread(target=serve, args=(c,), daemon=True).start()
 
         threading.Thread(target=accept, daemon=True).start()
+        def unmark():
+            for m in ("up", "down", "release"):
+                if os.path.exists(os.path.join(self.tmp, m)):
+                    os.remove(os.path.join(self.tmp, m))
+
         try:
             for theme in ("light", "dark"):
-                for m in ("up", "down", "release"):
-                    if os.path.exists(os.path.join(self.tmp, m)):
-                        os.remove(os.path.join(self.tmp, m))
+                unmark()
                 self.sh(["xcrun", "simctl", "ui", self.udid, "appearance", theme])
                 self.env_extra = {"TEST_RUNNER_HUB_E2E_THEME": theme}
                 self.ui("test46LoadingScreen")
                 if theme == "light":
-                    for m in ("up", "down", "release"):
-                        if os.path.exists(os.path.join(self.tmp, m)):
-                            os.remove(os.path.join(self.tmp, m))
+                    unmark()
                     self.ui("test46bAStreamOpenSnapshotLate")   # the first snapshot held after the stream opened
-                    for m in ("up", "down", "release"):
-                        if os.path.exists(os.path.join(self.tmp, m)):
-                            os.remove(os.path.join(self.tmp, m))
+                    unmark()
                     self.ui("test46cASilentHub")   # every connection held silent: the way to the list at once
         finally:
             self.env_extra = {}
