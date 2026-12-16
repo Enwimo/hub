@@ -129,6 +129,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             for e in self.live.values {
                 e.proxy?.suspend()
                 e.window.unreachable()   // a page that dies now waits for the listeners (HubWindow.revive)
+                if let r = e.proxy?.resend { Self.deliverInBackground(r) }
             }
             #if DEBUG
             if ProcessInfo.processInfo.environment["HUB_E2E_STEAL_PORTS"] == "1" { self.shown?.proxy?.stealWebPortForTest() }
@@ -323,6 +324,19 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             p.start()
             self?.hello(call, e, beside: beside)
         }
+    }
+
+    /// On the way to the background: the outbox's waiting words go now, in the time iOS gives (about 30 s); what does not
+    /// get there goes when the app is back (spec d3626933 §2.4).
+    private static func deliverInBackground(_ r: OutboxSend) {
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask(withName: "hub-outbox") { end() }
+        r.kick { DispatchQueue.main.async { end() } }
     }
 
     /// The events of a proxy before its window's Live holds them: none come (the proxy is not started yet).

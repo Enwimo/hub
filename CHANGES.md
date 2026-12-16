@@ -71,6 +71,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   installed, and the browser as before when it is not or does not answer within 10 s. The page and "Files" can prove to
   the app that they are this hub, so a program that takes the hub's port while it is down cannot pose as it. Nothing
   changes for a browser. Takes effect after a restart
+- Phone app: a message sent with no connection to the hub no longer comes back to the box. It waits on the phone — its
+  bubble says "waiting for the hub" — and goes once the hub answers, even after the app was closed; it arrives once.
+  Ten minutes with no hub and the words come back to the box, asking to send them again. A card answered with no
+  connection does the same: the card says the answer is kept on the phone, stays answered after the page reloads, and
+  opens again with the reason only if the answer did not go out in ten minutes. Comes with the next app build and the
+  hub's update.
 - With a phone connected through the hub-connect server, the page's process no longer runs out of open files after a
   day or two: every connection the server kept ready and closed with no phone left a waiting thread behind for good,
   and then the page stopped getting the hub's events while still opening. The page also gets through a moment of too

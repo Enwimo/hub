@@ -7,13 +7,15 @@ open hub's (the owner, 06.12): it carries no key and no address of a delivery se
         [--signing FILE] [--version V] [--cache DIR] [--pages URL] [--seed-from DIR] [--repo ACCOUNT/NAME]
         [--no-dmg] [--no-notarize] [--assemble-only] [--only-hub NAMES [--update-api URL]]
   python3 tools/package/desktop.py kit --out DIR --team TEAM --pages URL --seed-from DIR [--arch …] [--version V]
+        [--launcher]
   python3 tools/package/desktop.py finish <kit> --team TEAM --out DIR [--cache DIR]
   python3 tools/package/desktop.py check <Hub.app> [--mode …] [--sign …] [--signing FILE] [--version V]
 
 The release people get is signed with the Developer ID of the Mac that holds the certificate (the owner's own, by his
 word on its card): `kit` makes the apps there is to sign — built for the Developer ID (its fuses, its update), unsigned
-— and puts desktop_sign.py beside them as sign.py; that Mac runs `python3 sign.py <kit> --notary-profile <profile>`
-and gives back <kit>/signed/; `finish` checks every signed app against the receipt of the kit that stayed here
+— and puts desktop_sign.py beside them as sign.py (--launcher: the team's launcher of the hub's service too, built anew
+by deploy/mac/app.py); that Mac runs `python3 sign.py <kit> --team TEAM --notary-profile <profile>` and gives back
+<kit>/signed/; `finish` checks every signed app against the receipt of the kit that stayed here
 (<kit>.receipt.json: kit.json must be those bytes) — every file the same but what a signature adds, the fuses and the
 entitlements of this source, the Developer ID of --team on every program, the hardened runtime, Gatekeeper's
 "Notarized Developer ID", the stapled ticket — and makes of them the .dmg, the zip and its feed. A build people get
@@ -99,7 +101,7 @@ from desktop_sign import (SEED, bundle_main, check_gatekeeper, check_signature, 
                           entitlement_file, entitlements_of, is_bundle, role, sign, sign_order)
 
 NAME = "Hub"
-BUNDLE_ID = "com.icons8.hub.desktop"   # one build (06.12): the id the Mac checks of D8 were made with
+BUNDLE_ID = desktop_sign.BUNDLE_ID   # one build (06.12): the id the Mac checks of D8 were made with; the signer's own
 REPO_DEFAULT = "icons8/hub"            # where the app's releases are: pre-releases desktop-v<version>
 ARCHES = ("arm64", "x64")
 SIGNING = os.path.join("~", ".config", "hub-core", "sign-mac.json")
@@ -470,19 +472,27 @@ def electron_of(staged):
         return got, json.load(f)
 
 
-def electron_zip(staged, arch, cache, opener=urllib.request.urlopen, os_name="darwin"):
+def electron_zip(staged, arch, cache, opener=None, os_name="darwin"):
     """The folder holding electron-v<V>-<os>-<arch>.zip, checked by its sha256 (the locked package's checksums).
     os_name: darwin for the app; linux only for the test that runs the e2e on a packaged app."""
+    version, _ = electron_of(staged)
+    folder = os.path.join(cache, "electron", version, arch if os_name == "darwin" else f"{os_name}-{arch}")
+    release_asset(staged, f"electron-v{version}-{os_name}-{arch}.zip", folder, opener)
+    return folder
+
+
+def release_asset(staged, name, folder, opener=None):
+    """A file of the locked Electron's GitHub release into folder, checked by its sha256 (the locked package's
+    checksums: nothing unchecked goes in); its path."""
+    opener = opener or urllib.request.urlopen
     version, sums = electron_of(staged)
-    name = f"electron-v{version}-{os_name}-{arch}.zip"
     digest = sums.get(name)
     if not digest or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise Refused(f"the electron package names no sum for {name}")
-    folder = os.path.join(cache, "electron", version, arch if os_name == "darwin" else f"{os_name}-{arch}")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name)
     if os.path.exists(path) and fetch.sha256(path) == digest:
-        return folder
+        return path
     url = f"https://github.com/electron/electron/releases/download/v{version}/{name}"
     tmp = path + ".part"
     try:
@@ -501,7 +511,60 @@ def electron_zip(staged, arch, cache, opener=urllib.request.urlopen, os_name="da
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-    return folder
+    return path
+
+
+# Electron's libffmpeg as its release builds it for apps that must not carry patented codecs: the free ones only
+# (VP8/VP9, Opus, Vorbis, Theora, FLAC, WebM/Ogg — no H.264, no AAC), LGPL-2.1, in place of the one inside
+# Electron Framework (built with proprietary_codecs). DMG spec §3, S3
+FFMPEG = os.path.join("Contents", "Frameworks", "Electron Framework.framework", "Versions", "A", "Libraries",
+                      "libffmpeg.dylib")
+FFMPEG_NOTE = "LICENSE.ffmpeg.txt"
+
+
+def free_ffmpeg(staged, arch, cache):
+    """(libffmpeg.dylib of Electron's ffmpeg-v<V>-darwin-<arch>.zip, checked by the locked package's sum; its zip's name)."""
+    import zipfile
+    version, _ = electron_of(staged)
+    name = f"ffmpeg-v{version}-darwin-{arch}.zip"
+    z = release_asset(staged, name, os.path.join(cache, "electron", version, arch))
+    out = os.path.join(os.path.dirname(z), f"libffmpeg-{arch}.dylib")
+    try:
+        with zipfile.ZipFile(z) as f:
+            data = f.read("libffmpeg.dylib")
+    except (zipfile.BadZipFile, KeyError) as e:
+        raise Refused(f"{name}: no libffmpeg.dylib inside ({e})") from None
+    with open(out, "wb") as f:
+        f.write(data)
+    return out, name
+
+
+def swap_ffmpeg(app, staged, arch, cache, chromium=None):
+    """The app's libffmpeg replaced by the free-codec build of its Electron, and its note beside the licenses: where it
+    comes from, its license, where its source is and how a person replaces it. {zip, sha256} for the sheet."""
+    lib, name = free_ffmpeg(staged, arch, cache)
+    target = os.path.join(app, FFMPEG)
+    if not os.path.isfile(target):
+        raise Refused(f"no {FFMPEG} in the app: not Electron's layout")
+    shutil.copy2(lib, target)
+    version, _ = electron_of(staged)
+    with open(os.path.join(app, "Contents", "Resources", FFMPEG_NOTE), "w", encoding="utf-8") as f:
+        f.write(FFMPEG_TEXT.format(name=name, version=version, chromium=chromium or "of this Electron"))
+    return {"zip": name, "sha256": fetch.sha256(target)}
+
+
+FFMPEG_TEXT = """libffmpeg.dylib (Contents/Frameworks/Electron Framework.framework/Libraries)
+
+This app carries FFmpeg as Electron builds it for apps without patented codecs: {name} of the Electron v{version}
+release (https://github.com/electron/electron/releases/tag/v{version}) — the free codecs only (no H.264, no AAC).
+FFmpeg is licensed under the GNU Lesser General Public License version 2.1; its notice is in LICENSES.chromium.html.
+
+Source: the FFmpeg of Chromium {chromium} that Electron v{version} is built on —
+https://chromium.googlesource.com/chromium/third_party/ffmpeg (the revision Chromium's DEPS names for that version).
+
+To use a library of your own: put your libffmpeg.dylib in place of this one and sign the app again ad hoc, without
+the hardened runtime: codesign --force --deep --sign - /Applications/Hub.app
+"""
 
 
 def node_json(staged, *args, timeout=600):
@@ -649,6 +712,8 @@ def check_bundle(app, want, version, bound=False, check=False):
         p = os.path.join(res, name)
         if not os.path.isfile(p) or os.path.getsize(p) < 200:
             bad.append(f"no Contents/Resources/{name}: Electron's and Chromium's licenses go inside the app")
+    if not os.path.isfile(os.path.join(res, FFMPEG_NOTE)):   # the free libffmpeg's origin, license and source
+        bad.append(f"no Contents/Resources/{FFMPEG_NOTE}: the app's libffmpeg is not the free-codec build")
     if os.path.isdir(os.path.join(res, SEED)):
         bad += check_seed(res)
     return bad + check_carried(res, bound)
@@ -755,9 +820,10 @@ def build_one(a, arch, staged, want, s, keychain, work):
         desktop_dmg.make_icon(icon)
     check = bool(a.only_hub)
     app = assemble(staged, out, arch, a.version, a.mode, zip_dir, icon, a.script, check=check, sign=a.sign)
+    ffmpeg = swap_ffmpeg(app, staged, arch, a.cache, getattr(a, "chromium", None))   # before any signature
     got = fuses_of(staged, app)
     bad = check_bundle(app, want, a.version, a.bound, check=check) + check_fuses(got, want["fuses"])
-    part = {"platform": platform_of(arch), "fuses": got}
+    part = {"platform": platform_of(arch), "fuses": got, "ffmpeg": ffmpeg}
     if bad:
         raise Refused(f"{platform_of(arch)}: " + "; ".join(bad))
     seeded = with_seed(a, arch, app, work, part) if a.seed_from else None
@@ -896,9 +962,12 @@ def build(a):
         if s:
             keychain = Keychain(s, work)
         sheet = new_sheet(a, s, want, staged, version)
+        a.chromium = sheet.get("chromium")   # named in the note of the free libffmpeg (its source)
         for arch in a.arch:
             sheet["builds"][platform_of(arch)] = build_one(a, arch, staged, want, s, keychain, work)
         if a.kit:
+            if a.launcher:
+                sheet["launcher"] = launcher_kit(a, work)
             return write_kit(a, sheet, want)
         if not a.assemble_only:
             with open(os.path.join(a.out, sheet_name(a.version, bool(a.only_hub))), "w") as f:
@@ -937,15 +1006,61 @@ def manifest(app):
     return out
 
 
+LAUNCHER_ID = "com.hub-core"
+LAUNCHER = desktop_sign.LAUNCHERS[LAUNCHER_ID]   # "Agents Hub": the team's launcher of the hub's service
+LAUNCHER_KIT = "Agents-Hub-launcher"
+
+
+def launcher_kit(a, work):
+    """The team's launcher of the hub's service (an embed's deploy/mac/Agents Hub.app), built anew here by
+    deploy/mac/app.py — the launcher of launcher.c for both processors, the icon of favicon.svg, ad hoc: the Mac with
+    the certificate signs it with the kit's apps. Its kit entry (with the manifest finish checks it against)."""
+    bundle = os.path.join(work, "launcher", LAUNCHER + ".app")
+    os.makedirs(os.path.dirname(bundle), exist_ok=True)
+    try:
+        desktop_dmg.mac_app().build(bundle, "-", LAUNCHER_ID)
+    except (subprocess.CalledProcessError, OSError, SystemExit) as e:   # clang, sips, iconutil, codesign
+        raise Refused(f"{LAUNCHER}.app: deploy/mac/app.py build failed: {e}") from None
+    if desktop_sign.bundle_id_of(bundle) != LAUNCHER_ID:
+        raise Refused(f"{LAUNCHER}.app: built as {desktop_sign.bundle_id_of(bundle)!r}, not {LAUNCHER_ID}")
+    z = make_zip(bundle, os.path.join(a.out, f"{LAUNCHER_KIT}.unsigned.zip"))
+    return {**file_entry(z), "name": LAUNCHER_KIT, "file": os.path.basename(z), "bundle_id": LAUNCHER_ID,
+            "files": manifest(bundle)}
+
+
+def launcher_back(kit, sheet, signed, team, work):
+    """The kit's launcher back signed: its zip as signed.json names it, every file but what the signature adds the
+    kit's, Developer ID of the team with the runtime and no entitlements, notarized and stapled — what goes into the
+    embed (deploy/mac/Agents Hub.app). Its signed.json entry with "path": the checked zip."""
+    item = sheet["launcher"]
+    back = next((x for x in (signed.get("launchers") or []) if isinstance(x, dict) and x.get("name") == item["name"]),
+                None)
+    path = signed_zip(kit, back)
+    if not path:
+        raise Refused(f"{item['name']}: no signed launcher of the kit in {kit}/signed")
+    folder = os.path.join(work, item["name"])
+    os.makedirs(folder)
+    run(["ditto", "-x", "-k", path, folder])
+    bundle = os.path.join(folder, LAUNCHER + ".app")
+    now, then = (manifest(bundle) if os.path.isdir(bundle) else {}), item.get("files") or {}
+    changed = sorted(p for p in set(now) | set(then) if now.get(p) != then.get(p))
+    bad = [f"not the kit's launcher ({len(changed)} files differ: {', '.join(changed[:3])})"] if changed else \
+        check_signature(bundle, "developer-id", {}, {}, team) + check_gatekeeper(bundle)
+    if bad:
+        raise Refused(f"{item['name']}: " + "; ".join(bad))
+    return {**back, "path": path}
+
+
 def write_kit(a, sheet, want):
     """kit.json beside the unsigned zips, and desktop_sign.py as sign.py: all the Mac with the certificate needs. A
     copy of kit.json stays here, beside the kit (<kit>.receipt.json): what finish checks the returned apps against is
     never a file that travelled with them."""
     apps = [{k: v[k] for k in ("name", "file", "size", "sha256")}
             for part in sheet["builds"].values() for v in part["kit"].values()]
+    launchers = [{k: v for k, v in sheet["launcher"].items() if k != "files"}] if sheet.get("launcher") else []
     doc = {"v": 1, "app": NAME, "version": a.version, "bundle_id": sheet["bundle_id"], "team": a.team, "repo": a.repo,
            "commit": sheet["commit"], "entitlements": want["entitlements"], "reasons": want["reasons"],
-           "fuses": want["fuses"], "apps": apps, "sheet": sheet}
+           "fuses": want["fuses"], "apps": apps, "launchers": launchers, "sheet": sheet}
     text = json.dumps(doc, ensure_ascii=False, indent=1)
     with open(os.path.join(a.out, desktop_sign.KIT), "w") as f:
         f.write(text)
@@ -977,13 +1092,24 @@ def finish(a):
         # what a release must carry is this source's own (build/fuses.mjs), not the kit's word
         staged = stage(work, a.version)
         want = plan(staged, "release", "developer-id")
-        for plat, (arch, lean, seeded) in parts.items():
-            part = sheet["builds"][plat]
-            apps = {label: take_signed(kit, item, got.get(item["name"]), work, staged, want, a, part, label)
-                    for label, item in (("lean", lean), ("seeded", seeded))}
+        # every signed bundle of the kit is taken and checked before any release file is written into a.out
+        taken = {plat: {label: take_signed(kit, item, got.get(item["name"]), work, staged, want, a,
+                                           sheet["builds"][plat], label)
+                        for label, item in (("lean", lean), ("seeded", seeded))}
+                 for plat, (arch, lean, seeded) in parts.items()}
+        # the team's launcher signed with the kit: a file for the embed, not of the release; checked now, put into
+        # a.out only once the release's files are made
+        back = launcher_back(kit, sheet, signed if isinstance(signed, dict) else {}, a.team, work) \
+            if sheet.get("launcher") else None
+        for plat, (arch, _, _) in parts.items():
+            part, apps = sheet["builds"][plat], taken[plat]
             part["notarized"]["app"] = part["notarized"]["app-lean"]
             part.pop("kit")
             pack(a, arch, apps["lean"], apps["seeded"], part)
+        if back:
+            shutil.copy2(back["path"], os.path.join(a.out, back["name"] + ".signed.zip"))
+            sheet["launcher"] = {"name": back["name"] + ".signed.zip", "size": back["size"], "sha256": back["sha256"],
+                                 "notarized": back.get("notarized")}
         sheet.update({"sign": "developer-id", "team": a.team, "signed_at": datetime.datetime.now(
             datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "dmg_signed": False})
         with open(os.path.join(a.out, sheet_name(a.version)), "w") as f:
@@ -1139,6 +1265,9 @@ def parser(cmd):
                                             "environment that carries Claude Code, Chrome, ffmpeg or git is refused)")
         if cmd == "kit":
             ap.add_argument("--team", help="the Team ID of the Developer ID that will sign the kit")
+            ap.add_argument("--launcher", action="store_true", help="the team's launcher of the hub's service (an "
+                                                                     "embed's deploy/mac/Agents Hub.app) built anew "
+                                                                     "and signed with the kit")
         else:
             ap.add_argument("--no-dmg", action="store_true")
             ap.add_argument("--no-notarize", action="store_true")
@@ -1157,14 +1286,15 @@ def parser(cmd):
 
 def print_kit(a, sheet):
     """What `kit` made, with the sums the card of the Mac with the certificate carries, and the next steps."""
-    files = [x for part in sheet["builds"].values() for x in part["kit"].values()]
+    files = [x for part in sheet["builds"].values() for x in part["kit"].values()] + \
+        ([sheet["launcher"]] if sheet.get("launcher") else [])
     print("\n".join(f"{x['file']} {x['size'] / 1e6:.1f} MB" for x in files))
     with open(os.path.join(a.out, desktop_sign.KIT), "rb") as f:
         kit_sum = hashlib.sha256(f.read()).hexdigest()
     with open(os.path.join(a.out, "sign.py"), "rb") as f:
         sign_sum = hashlib.sha256(f.read()).hexdigest()
     print(f"kit: {a.out} (commit {sheet['commit']}; kit.json sha256 {kit_sum}; sign.py sha256 {sign_sum}) — on the "
-          "Mac with the certificate: python3 sign.py <this folder> --notary-profile <profile>; then "
+          f"Mac with the certificate: python3 sign.py <this folder> --team {a.team} --notary-profile <profile>; then "
           f"`desktop.py finish <this folder> --team {a.team} --out DIR` here (the receipt {receipt_of(a.out)} "
           "stays here)")
 
@@ -1184,7 +1314,8 @@ def print_built(a, sheet, cmd):
 def with_defaults(a, cmd):
     """The arguments a command has not, at their defaults (one namespace for build, kit, finish and check)."""
     for k, v in (("kit", cmd == "kit"), ("no_dmg", False), ("no_notarize", False), ("assemble_only", False),
-                 ("only_hub", None), ("update_api", None), ("team", None), ("mode", "release"), ("version", None)):
+                 ("only_hub", None), ("update_api", None), ("team", None), ("mode", "release"), ("version", None),
+                 ("launcher", False)):
         if not hasattr(a, k):
             setattr(a, k, v)
     a.version = a.version or package_version()

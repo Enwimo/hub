@@ -90,6 +90,15 @@ export function sent(cid, seq) {
   setTimeout(renderLive, SEEN_MS + 50);   // a quiet hub redraws nothing by itself: the bubble whose row never came goes on time
 }
 
+// the phone app keeps it with no hub to answer (appsend.js): its bubble says so until the hub takes it (kept false)
+export function keptOnPhone(cid, kept = true) {
+  const h = held.get(cid);
+  if (!h || !!h.kept === kept) return;
+  h.kept = kept;
+  ver++;
+  renderLive();
+}
+
 // nothing will come of it — refused, unknown, stuck, cancelled or no speech: the bubble goes
 export function settled(cid) {
   if (held.delete(cid)) { ver++; renderLive(); }
@@ -134,7 +143,8 @@ export function waiting(session, items) {
   const out = [];
   for (const [h, row] of rows(session, items)) {
     if (row && !onItsWay(row)) { held.delete(h.cid); ver++; continue; }
-    out.push({ kind: "outgoing", seq: 0, id: h.cid, ts: h.ts, left: h.left, text: h.text, quote: h.quote, tasks: h.tasks, files: h.files });
+    out.push({ kind: "outgoing", seq: 0, id: h.cid, ts: h.ts, left: h.left, text: h.text, quote: h.quote, tasks: h.tasks, files: h.files,
+      kept: !!h.kept });
   }
   return out;
 }

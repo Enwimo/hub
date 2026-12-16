@@ -13,7 +13,8 @@ import { boxes } from "./boxes.js";
 import { resolve, run as runCommand, suggest } from "./commands.js";
 import { t } from "./i18n.js";
 import { composerLayout } from "./composer-layout.js";
-import { claim, sent, settled, typed } from "./outgoing.js";
+import { claim, keptOnPhone, sent, settled, typed } from "./outgoing.js";
+import { dropEntry, entryOf, held as heldByApp, keptOutcome } from "./appsend.js";
 import { busLinkIn, pasteIntoHubs } from "./hubs.js";
 
 // a link of the hub bus typed or pasted into a session's field (spec hubbus/ux §3.3 p. 5): it is a secret — a session's
@@ -72,7 +73,10 @@ async function recoverPass(later) {
       continue;
     }
     sending.done(cid);   // taken: another tab loading now does not bring it back a second time
-    const got = await receiptOf(v.session, cid);
+    // the phone app still holds it (no hub yet): it goes by itself — asked again later, its words not given back
+    const box = await entryOf(cid);
+    const got = heldByApp(box) ? {} : await receiptOf(v.session, cid);
+    if (box && got.receipt) dropEntry(box);   // its outcome is the hub's receipt now (stale or refused there: given back below)
     if (!got.receipt) {   // no answer (the hub is busy re-reading the journal): put it back, ask again
       sending.start(cid, v);
       later(ASK_AGAIN);
@@ -506,7 +510,10 @@ export function buildComposer(props) {
     let res;
     try { res = (await (way.send ? way.send({ ...body }) : sendMessage(body))) || {}; }
     catch { res = { receipt: "unknown", error: t("web.api.no_answer") }; }
-    if (track) { sending.done(body.client_id); free(); }   // a page going away writes nothing: the entry stays for its next load
+    // a page going away writes nothing: the entry stays for its next load. Kept by the phone app: it stays until the
+    // outcome comes (follow), so a page started anew after a kill still learns what became of the words
+    const finish = track ? () => { sending.done(body.client_id); free(); } : null;
+    if (res.receipt !== "kept") finish?.();
     if (res.error || res.ok === false) {
       const error = sentence(String(res.error || t("web.api.rejected")));
       // refusal — the same text will go again with a new id; unknown outcome — a repeat of the same with the old id
@@ -518,10 +525,13 @@ export function buildComposer(props) {
         : t(res.receipt === "unknown" ? "web.composer.send_unknown" : "web.composer.send_failed", { error }), false, body, way);
     } else {
       clearUnsent();
-      // the bubble leaves when the core's row with this seq is in the feed; still queued — follow() says when
-      if (!(res.receipt === "queued" && !way.send)) sent(body.client_id, res.data?.seq);
+      // the bubble leaves when the core's row with this seq is in the feed; still queued (or kept by the phone app with
+      // no hub to answer: appsend.js) — follow() says when
+      const later = (res.receipt === "queued" || res.receipt === "kept") && !way.send;
+      if (!later) sent(body.client_id, res.data?.seq);
       // the core did not decide within 3 s (API 1.29) — ask for the outcome later; a plugin's own transport handles it itself
-      if (res.receipt === "queued" && !way.send && body.client_id) follow(body, words, files, way);
+      if (later && body.client_id) follow(body, words, files, way, res.receipt === "kept", finish);
+      else if (res.receipt === "kept") finish?.();
       // while the field waits for a receipt, the caller's "Sent…" does not override the waiting caption
       o.sent?.({ text: body.text, to: o.to }, (text) => { if (!waits) setFlash(text); });
     }
@@ -551,13 +561,24 @@ export function buildComposer(props) {
   // goes back too: a retry yields a single message. 10 minutes without a decision — say so and stop asking: do not
   // return the text, the core will deliver it when it frees up (otherwise a duplicate).
   // The waiting caption is one per field while any send is waiting (waits)
-  async function follow(body, words, files, way) {
-    const wait = t("web.composer.send_queued");
+  async function follow(body, words, files, way, kept = false, finish = null) {
+    const wait = t(kept ? "web.composer.send_kept" : "web.composer.send_queued");
     waits++;
     setFlash(wait);
     let stuck = false;
     try {
-      const got = await awaitDecision(body.session, body.client_id);
+      // kept by the phone app: its outcome comes from the app's outbox first — 10 minutes with no hub, the words go back
+      // with the same client_id (sent again unchanged, they cannot become two messages)
+      if (kept) keptOnPhone(body.client_id);   // its bubble says it is on the phone (a phone hides the caption)
+      const box = kept ? await keptOutcome(body.client_id) : null;
+      if (kept) keptOnPhone(body.client_id, false);
+      if (box?.receipt === "stale" || box?.receipt === "paused") {
+        settled(body.client_id);
+        unsent.set(key, { sig: sendSig(body), client_id: body.client_id });
+        // paused: the hub asked for the page's sign-in again — said so, as on a card
+        return giveBack(words, files, t(box.receipt === "paused" ? "web.pass.err_signin" : "web.composer.send_kept_stale"), true, body, way);
+      }
+      const got = box && ["accepted", "refused"].includes(box.receipt) ? box : await awaitDecision(body.session, body.client_id);
       if (got.receipt === "accepted") sent(body.client_id, got.seq); else settled(body.client_id);
       if (got.receipt === "refused")
         return giveBack(words, files, t("web.composer.send_failed", { error: sentence(String(got.error || t("web.api.rejected"))) }), true, body, way);
@@ -568,6 +589,7 @@ export function buildComposer(props) {
       }
       if (got.receipt === "stuck") stuck = true;   // in the outbox or no connection — 10 minutes
     } finally {
+      finish?.();   // the kept send's record goes with its outcome (composer's send left it for this)
       waits--;
       stuckAny = stuckAny || stuck;
       // the caption — when none is waiting: "still in the outbox" if at least one ended that way (the next send clears it)
