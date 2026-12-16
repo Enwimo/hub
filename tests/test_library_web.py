@@ -218,6 +218,26 @@ class Api(unittest.TestCase):
         (t,) = got["items"]
         self.assertEqual((t["name"], t.get("api")), ("r.md", copy))
 
+    def test_a_repeated_request_of_an_unchanged_library_is_not_built_again(self):
+        """A tab, a search, another order: the tiles of an unchanged library are made once, the disk is not asked again
+        (a hub with 7 thousand files took seconds for each); a new file in the feed makes them again, with it."""
+        self.send(self.file("a.png"), "a picture")
+        self.say(f"The plan: {self.file('plan.md')}")
+        get = self.serve()
+        get("/api/library")
+        from modules.web import library as weblib
+        with mock.patch.object(self.web.library, "all", wraps=self.web.library.all) as read, \
+                mock.patch.object(weblib.Gate, "ways", autospec=True, side_effect=weblib.Gate.ways) as disk:
+            for q in ("", "?type=image", "?q=plan", "?sort=name"):
+                code, got = get("/api/library" + q)
+                self.assertEqual(code, 200)
+            self.assertEqual((read.call_count, disk.call_count), (0, 0))
+            self.assertEqual(self.names(got), ["a.png", "plan.md"])
+            self.web.library.rows([("maps", {"seq": 99, "ts": 99, "kind": "out", "text": f"Notes: {self.file('n.md')}"})])
+            _, got = get("/api/library?sort=name")
+            self.assertEqual(self.names(got), ["a.png", "n.md", "plan.md"])
+            self.assertEqual((read.call_count, disk.call_count), (1, 1))   # only the new file is looked up
+
     def test_an_odd_page_number_is_page_zero(self):
         self.send(self.file("a.png"), "a picture")
         get = self.serve()
@@ -273,7 +293,7 @@ class Gate(unittest.TestCase):
         web = mock.Mock(state_dir=self.dir)
         web.config.return_value = {"projects": {"p": {"path": os.path.join(self.dir, "proj")}}} if projects is None else projects
         web.own_file.side_effect = lambda p: p if p.startswith(os.path.join(self.dir, "attachments") + os.sep) else None
-        web.shown_file.side_effect = lambda p: p if p in shown else None
+        web.shown_file.side_effect = lambda p, fresh=True: p if p in shown else None
         return weblib.Gate(web, local=False)
 
     def test_an_attachment_is_served_by_the_page(self):

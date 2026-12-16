@@ -435,14 +435,14 @@ class Web:
         """An owner attachment: a file uploaded from the page (attachments/)."""
         return attach.inside(self.state_dir, path)
 
-    def shown_file(self, path):
-        """What /api/file serves besides owner attachments: what a session showed to the owner — sent
+    def shown_file(self, path, fresh=True):
+        """(fresh=False: without reading the journal on — a batch read it once.) What /api/file serves besides owner attachments: what a session showed to the owner — sent
         (hub send-file, any type) or, for an image, named by path in a step or text; exactly those paths, not the
         folder around them, across the whole journal history (core/shown.py). "Files" (:8788) serves remote tailnet
         clients only the project folders, while screenshots live in temporary ones. Images by name are raster only:
         svg and html served from the page's address would be a script with its privileges; a sent file that is not
         raster, audio or video is served by /api/file only as a download, in a sandbox."""
-        return self.shown.shown(path)
+        return self.shown.shown(path, fresh)
 
     def put(self, type, entity, data):
         return spool.put(self.spool, type, entity, {**data, "channel": "web", "owner": True}, src="web")
@@ -3551,7 +3551,7 @@ class Web:
                     # uses; without one (no ffmpeg, no frame, the slots busy) — the video itself, as for any file that
                     # cannot be scaled. A poster is never wider than its video: px is the copy's real width
                     w = files_server.thumb_width(parse_qs(urlparse(self.path).query).get("w", [""])[0]) if inline else None
-                    ff = voice.ffmpeg(web.config()) if w and kind.startswith("video/") else None
+                    ff = voice.ffmpeg(web.config()) if w else None   # a picture's too where there is no sips (imgthumb)
                     made = files_server.thumbnail(web.state_dir, real, w, ff) if w else None
                     name = os.path.basename(real)
                     if made:   # the tag is of the stat the copy was made from, not of a later one

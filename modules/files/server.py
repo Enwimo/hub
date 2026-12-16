@@ -32,7 +32,7 @@ from core.coretext import T  # noqa: E402
 from core.reducer import NAME  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
 from hosts import worktree  # noqa: E402
-from modules.files import paths  # noqa: E402
+from modules.files import imgthumb, paths  # noqa: E402
 from modules.tailnet import access  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -372,6 +372,12 @@ def _scale(sips, real, st, w, stem, none, none_w, folder):
     return None
 
 
+def _picture(sips, real, st, w, stem, none, none_w, folder):
+    if isinstance(sips, imgthumb.Scaler):   # the same marks and cache as sips's
+        return sips.scale(real, st, w, stem, none, none_w, THUMB_PIXELS, lambda out: _drop_older(folder, JPEG_DAYS * 86400, keep=out))
+    return _scale(sips, real, st, w, stem, none, none_w, folder)
+
+
 def thumbnail(state_dir, real, w, ff=None):
     """(copy, st): a copy of the picture `real`, w wide — a png (`.png`) when the picture has an alpha channel, else a
     jpeg (`.jpg`) — in the same private cache as the HEIC copies (cache/files-jpeg), and the os.stat of the source the
@@ -388,8 +394,8 @@ def thumbnail(state_dir, real, w, ff=None):
     A video (video/* by its name, mp4/mov or webm/mkv by its content, not a raster picture) gets a poster instead — its
     first frame as a jpeg (_frame), when ff, the hub's ffmpeg (voice's: modules/voice/transcribe.ffmpeg), is given; the
     same cache, slots and waits. A video narrower than w has one copy, of its own width, for every such w.
-    The copy's name ends in its width (thumb_px)."""
-    sips = shutil.which("sips")
+    The copy's name ends in its width (thumb_px). No sips (Linux, Windows): a picture is scaled by ff (imgthumb), if any."""
+    sips = imgthumb.Scaler.pick(ff)
     video = ff and (mime_of(real) or "").startswith("video/") and not raster(real) and container(real)
     demuxer = video and shutil.which(ff) and video   # no such program (voice's ffmpeg is a path even without one): no slot, no run
     if not demuxer and (not sips or not raster(real)):
@@ -450,7 +456,7 @@ def thumbnail(state_dir, real, w, ff=None):
                         return None
                     if demuxer:
                         return found or _frame(ff, demuxer, real, st, w, src, none, none_w, folder)
-                    return found or _scale(sips, real, st, w, stem, none, none_w, folder)
+                    return found or _picture(sips, real, st, w, stem, none, none_w, folder)
                 finally:
                     _thumb_slots.release()
             finally:
@@ -625,10 +631,7 @@ class Files:
         if any(hidden(p) for p in asked.split(os.sep)):   # the name asked: resolve() below sees only where a link leads
             return None
         real = os.path.realpath(asked)
-        best = None
-        for name, base in self.roots(local).items():
-            if inside(real, base) and (best is None or len(base) > len(best[1])):
-                best = (name, base)
+        best = paths.deepest(real, self.roots(local), self.__dict__)
         if not best or not os.path.exists(real):
             return None
         # the inner path uses "/": it goes into the page address (#/root/path); on Windows relpath would give "\\" (%5C)

@@ -50,6 +50,21 @@ class Index(unittest.TestCase):
         journal.rotate(self.state, reducer.replay(journal.read(self.j.path)), keep=1, per_session=1)
         self.j = journal.Journal(os.path.join(self.state, "journal.jsonl"))
 
+    def test_a_file_sent_in_one_archive_stays_sent_whichever_comes_first(self):
+        """One table of every archive: a path sent in one archive and only named in another is a sent file, in either
+        order the archives come in."""
+        doc = self.file("notes.md")
+        folder = os.path.join(self.state, journal.ARCHIVE)
+        os.makedirs(folder, exist_ok=True)
+        for n, how in enumerate(("file", "image", "file")):
+            archive = os.path.join(folder, f"journal-1-{n + 1}.jsonl")
+            with open(archive, "w", encoding="utf-8"):
+                pass
+            shown.write_side(archive, {shown.key(doc): how})
+        idx = shown.Index(self.state, background=False)
+        self.assertEqual(idx.how(doc), "file")
+        self.assertEqual(idx.servable(doc), doc)   # not an image by its name: served only because it was sent
+
     def test_a_path_of_many_archives_is_kept_as_one_string(self):
         """Rotation carries events into the next journal, so every archive's parse repeats the earlier paths: the index
         keeps one string per path and per kind, not one per archive."""
@@ -63,10 +78,10 @@ class Index(unittest.TestCase):
             shown.write_side(archive, {shown.key(p): "image" for p in paths})
         idx = shown.Index(self.state, background=False)
         self.assertEqual(idx.servable(paths[0]), paths[0])
-        parts = [d for k, d in idx.parts.items() if not k.startswith("journal@")]
+        parts = [k for k in idx.parts if not k.startswith("journal@")]
         self.assertEqual(len(parts), 4, list(idx.parts))
-        self.assertEqual(len({id(k) for d in parts for k in d}), 5)   # 20 entries, 5 strings
-        self.assertEqual(len({id(v) for d in parts for v in d.values()}), 1)
+        self.assertEqual(len(idx.merged), 5)   # 20 entries of 4 archives, one table of 5 paths
+        self.assertEqual(len({id(v) for v in idx.merged.values()}), 1)
 
     def test_the_byte_scan_takes_what_the_rule_takes_and_skips_what_the_core_refused(self):
         pdf, png, refused = (self.file(n) for n in ("report «1».pdf", "a b.png", "no.pdf"))

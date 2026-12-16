@@ -260,19 +260,30 @@ class Index:
         self.attachments = os.path.join(state_dir, "attachments")   # as modules/web/attach.root
         self.background = background
         self.lock, self.build_lock = threading.Lock(), threading.RLock()
-        self.parts = {}         # an archive (or a journal read before rotation) -> its shown set; no eviction
-        self.paths = {}         # a path -> its one string, shared by the parts (_merge)
+        self.parts = {}         # an archive (or a journal read before rotation) -> how many paths it showed; no eviction
+        self.merged = {}        # a path -> how it was shown in any part, "file" over "image" (_merge)
         self.listed = None      # mtime of the archive folder at the last full listing
         self.failed = {}        # an archive -> when its parse failed: retry no earlier than RETRY
         self.building = None
         self.live, self.ino, self.offset, self.seen = {}, None, 0, -1   # the current journal: its shown set, offset read
 
     def _merge(self, name, got):
-        """One string per path for all the parts: rotation carries events over, so a path shown once is in the parse of
-        every later archive (a hub with 586 archives: 1.48 million entries of 78 thousand paths, 246 MB of copies)."""
+        """One table for all the parts: rotation carries events over, so a path shown once is in the parse of every later
+        archive (a hub with 586 archives: 1.48 million entries of 78 thousand paths). A question asked each part in
+        turn — a library page of 7 thousand files took seconds; now it is one look. A part is never taken out of it
+        (a journal read before rotation goes, its archive has the same paths)."""
         with self.lock:
-            if name not in self.parts:
-                self.parts[name] = {self.paths.setdefault(k, k): KINDS.get(v, v) for k, v in got.items()}
+            self._take(name, got)
+
+    def _take(self, name, got):
+        """_merge, under the lock."""
+        if name in self.parts:
+            return
+        for k, v in got.items():
+            v = KINDS.get(v, v)
+            if self.merged.get(k) != "file":
+                self.merged[k] = v
+        self.parts[name] = len(got)
 
     def _archives(self):
         """New archives: a ready parse at once, unparsed ones in the background (or here if the background is off)."""
@@ -338,7 +349,7 @@ class Index:
                 # the journal started anew (rotation): what was read stays until its archive is parsed;
                 # truncated (repair) — start over
                 if self.live and st.st_ino != self.ino:
-                    self.parts[f"journal@{self.ino}"] = self.live
+                    self._take(f"journal@{self.ino}", self.live)
                 self.live, self.ino, self.offset, self.seen = {}, st.st_ino, 0, -1
                 self.listed = None
             if st.st_size == self.seen:   # nothing appended — do not read (the page asks once per path in a row)
@@ -383,7 +394,7 @@ class Index:
             self.refresh()
         real = os.path.realpath(platforms.current.page_path(path))
         with self.lock:
-            got = [d.get(p) for d in (self.live, *self.parts.values()) for p in {key(path), key(real)}]
+            got = [d.get(p) for d in (self.live, self.merged) for p in {key(path), key(real)}]
         return "file" if "file" in got else ("image" if any(got) else None)
 
     def shown(self, path, fresh=True):

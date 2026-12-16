@@ -10,6 +10,7 @@ inside a git repository is code of a branch, not listed (its folder is in "Files
 """
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -29,6 +30,10 @@ AGENT_ROLES = ("agent", "worker")
 _lock = threading.Lock()
 _snaps = {}            # id -> {"made", "used", "gen", "keys", "files", "counts", "groups"}
 _WORKTREES = {}        # Files' worktree cache, shared by the requests
+DISK_TTL = 300         # seconds (to twice that, spread) what the disk said of a file holds: one removed opens as gone
+MADE_TTL = 60          # seconds a list of tiles is answered again while its library has not changed
+_DISK = {}             # (library, key, path, copy, written, local) -> (until when, (ways, size) or None)
+_MADE = {}             # (library, session, local) -> (its generation, its people, when, tiles): _tiles of an unchanged library
 
 
 def enabled(web):
@@ -80,14 +85,20 @@ class Gate:
     the request."""
 
     def __init__(self, web, local):
-        from modules.files.server import Files
-        self.web, self.local = web, local
-        cfg = web.config()
-        self.files = Files(config=lambda: cfg, state_dir=web.state_dir)
-        self.files._worktrees = _WORKTREES   # `git worktree list` per project: cached across requests (Files' own TTL)
-        roots = self.files.roots(local)
-        self.files.roots = lambda local=False: roots   # once per request, not three times per file
+        self.web, self.local, self._files, self.read = web, local, None, False
         self.git = {}
+
+    @property
+    def files(self):
+        """"Files" with its roots read once — at the first file not known from before (_DISK): most requests need none."""
+        if self._files is None:
+            from modules.files.server import Files
+            cfg = self.web.config()
+            self._files = Files(config=lambda: cfg, state_dir=self.web.state_dir)
+            self._files._worktrees = _WORKTREES   # `git worktree list` per project: cached across requests (Files' own TTL)
+            roots = self._files.roots(self.local)
+            self._files.roots = lambda local=False: roots   # once per request, not three times per file
+        return self._files
 
     def _isfile(self, p):
         try:
@@ -117,12 +128,18 @@ class Gate:
             self.git[w] = hit
         return hit
 
+    def _shown(self, p):
+        """web.shown_file, with the journal read on once per request, not once per file (a listing of the archives
+        each time while one is being written)."""
+        fresh, self.read = not self.read, True
+        return self.web.shown_file(p, fresh=fresh)
+
     def ways(self, path, copy=None):
         """{"api": the path /api/file serves, "files": whether "Files" opens it} — empty when neither: not listed."""
         path = os.path.expanduser(str(path))
         out = {}
         for p in (path, copy):
-            if p and self._isfile(p) and (self.web.own_file(p) or self.web.shown_file(p)):
+            if p and self._isfile(p) and (self.web.own_file(p) or self._shown(p)):
                 out["api"] = p
                 break
         here = path if self._isfile(path) else copy if copy and self._isfile(copy) else None
@@ -161,23 +178,42 @@ def _short(path):
     return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
 
 
+def _disk(f, gate, copy):
+    """(ways, size) of the file — what the disk and the gate say, None when it is not listed; kept DISK_TTL to twice that
+    (each its own, so they do not all run out at one request) per file as asked (its last path, its copy, written or not, this client's kind): a library of thousands of files is
+    not looked up on the disk again at every page and every look for new files."""
+    last = f["last"]
+    k = (gate.web.library, f["key"], last["path"], copy, f["how"] == "written", gate.local)
+    now = time.monotonic()
+    with _lock:
+        held = _DISK.get(k)
+    if held and now < held[0]:
+        return held[1]
+    got = None
+    if not (f["how"] == "written" and gate.in_git(os.path.expanduser(f["key"]))):
+        ways = gate.ways(last["path"], copy)
+        if ways:
+            try:
+                size = os.path.getsize(ways.get("api") or os.path.expanduser(last["path"]))
+            except OSError:
+                size = None
+            got = (ways, size)
+    with _lock:
+        _DISK[k] = (now + DISK_TTL * (1 + random.random()), got)
+    return got
+
+
 def tile(f, gate, state):
     """A file as the page shows it, or None when this client may not open it (or it is a branch's code)."""
     last = f["last"]
-    if f["how"] == "written" and gate.in_git(os.path.expanduser(f["key"])):
-        return None
     copy = next((a["copy"] for a in reversed(f["apps"]) if a.get("copy")), None)   # a sent copy, also from before
-    ways = gate.ways(last["path"], copy)
-    if not ways:
+    disk = _disk(f, gate, copy)
+    if not disk:
         return None
+    ways, size = disk
     author = last.get("by") if last.get("by") in (state.get("sessions") or {}) else last["session"]
     agent, gone = agent_of(state, author)
     name = last.get("name") or os.path.basename(f["key"].replace("\\", "/"))
-    shown = ways.get("api") or os.path.expanduser(last["path"])
-    try:
-        size = os.path.getsize(shown)
-    except OSError:
-        size = None
     return {"key": f["key"], "name": name, "path": os.path.expanduser(last["path"]), "copy": copy,
             "kind": library.kind_of(name, last.get("mime")), "how": f["how"], "caption": f["caption"],
             "folder": _short(os.path.dirname(os.path.expanduser(f["key"]))), "ts": f["ts"], "session": last["session"],
@@ -237,12 +273,26 @@ def _people(state):
 
 
 def _tiles(web, session, local, reading):
-    """Every tile this client may open (of one chat, or of all)."""
+    """Every tile this client may open (of one chat, or of all) — the same list again while the library and its people
+    did not change (for MADE_TTL at most): a tab, a search, the next page and a look for new files cost no rebuild.
+    The library's generation is read before its appearances: one coming in meanwhile makes the next request build."""
     with reading():   # the reader's lock only for the copies: the files' stats below do not hold the page's reader
         state = _people(web.tail.reader.state)
+    gen, now, mine = web.library.gen, time.monotonic(), (web.library, session, local)   # the library itself: another hub's (a test's) is not this one
+    with _lock:
+        held = _MADE.get(mine)
+    if held and held[0] == gen and held[1] == state and now - held[2] < MADE_TTL:
+        return held[3]
     apps = web.library.all(renamer(state))
     gate = Gate(web, local)
-    return [t for t in (tile(f, gate, state) for f in files_of(apps, session).values()) if t]
+    made = [t for t in (tile(f, gate, state) for f in files_of(apps, session).values()) if t]
+    with _lock:
+        for k in [k for k, v in _DISK.items() if now >= v[0]]:
+            del _DISK[k]
+        for k in [k for k, v in _MADE.items() if now - v[2] >= MADE_TTL]:
+            del _MADE[k]
+        _MADE[mine] = (gen, state, now, made)
+    return made
 
 
 def _pick(made, q):

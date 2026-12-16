@@ -17,6 +17,27 @@ STOP = {"/", os.path.dirname(os.path.expanduser("~"))}
 GIT = ["git", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"]
 
 
+def deepest(real, roots, memo):
+    """(name, base) of the deepest of roots {name: base} holding the path real, or None; of two names of one folder the
+    first. By real's folders up, not by every root: the files library asks it of thousands of files and hundreds of
+    roots. memo (a dict the caller keeps) holds the folders of the last roots asked: the same dict is not read again."""
+    held = memo.get("_deepest")
+    if not held or held[0] is not roots:
+        by = {}
+        for name, base in roots.items():
+            by.setdefault(base.rstrip(os.sep) or base, (name, base))
+        held = memo["_deepest"] = (roots, by)   # the roots themselves are kept: their id is not reused meanwhile
+    d = real
+    while True:
+        got = held[1].get(d.rstrip(os.sep) or d)
+        if got:
+            return got
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
 def _undoubled(path):
     """.../a/b/a/b/x -> .../a/b/x: remove a repeat of consecutive parts (the first one found)."""
     parts = path.split(os.sep)
