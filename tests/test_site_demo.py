@@ -134,7 +134,7 @@ WALK = """((win) => {
 })(__WHERE__)"""
 # the places a visitor reaches by address or from Settings' own list (each hub's walk takes these after its rows)
 PLACES = ["#/settings/about", "#/settings/general", "#/settings/accounts", "#/settings/secrets", "#/settings/hubs",
-          "#/settings/modules", "#/settings/plugins", "#/settings/theme", "#/x/usage", "#/schedule", "#/flow",
+          "#/settings/modules", "#/settings/plugins", "#/settings/theme", "#/x/usage", "#/x/files", "#/schedule", "#/flow",
           "#/updates", "#/sessions"]
 
 

@@ -461,7 +461,7 @@ def scenes():
 # the sections of Settings and the other places recorded for the visitor's own look (the phone paired through
 # hub-connect is in General; "About" with the stand's places made neutral: tools/sitedemo/bundle.py)
 SETTINGS_TABS = ("about", "general", "accounts", "secrets", "hubs", "modules", "plugins", "theme")
-PLACES = ("#/x/usage", "#/schedule", "#/flow", "#/updates")
+PLACES = ("#/x/usage", "#/x/files", "#/schedule", "#/flow", "#/updates")
 
 
 def _look_around(hub):
