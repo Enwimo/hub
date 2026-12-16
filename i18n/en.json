@@ -7491,6 +7491,7 @@
  "web.srv.resume_soon_stopped": "The limit has not reset yet. The session was stopped and does not continue by itself: continue it after the reset",
  "web.srv.tool_granted": "{tool} given to {name}: a free session restarts with it now, a busy one after its turn, a sleeping one when it wakes",
  "web.srv.tool_not_in_catalog": "{tool} is not among the hub's tools",
+ "web.srv.tool_revoked": "{tool} taken from {name}: a free session restarts without it now, a busy one after its turn",
  "web.srv.update_app_only": "only the app updates from here; a hub from git installs through the hub (hub update)",
  "web.srv.update_installing": "the update starts within 15 seconds; the hub restarts on the new version when sessions are free",
  "web.srv.update_rollback_version": "name the version to return, like v1.2.3",

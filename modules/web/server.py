@@ -1324,6 +1324,13 @@ class Web:
             code, out = self.put_decided("tools.granted", name, {"tool": tool})
             return (code, {"ok": True, "text": self.t("web.srv.tool_granted", tool=tool, name=name)}) if out == "ok" \
                 else (code, out)
+        if path == "/api/tools/revoke":   # the owner's word, as hub tools revoke; the core refuses a base one in words
+            tool = body.get("tool")
+            if not isinstance(tool, str) or not tool:
+                return 400, self.t("web.srv.tool_not_in_catalog", tool="")
+            code, out = self.put_decided("tools.revoked", name, {"tool": tool})
+            return (code, {"ok": True, "text": self.t("web.srv.tool_revoked", tool=tool, name=name)}) if out == "ok" \
+                else (code, out)
         if path == "/api/tools":
             tool, action = body.get("tool"), body.get("action")
             waiting = [r for r in sessions[name].get("requests") or [] if r["tool"] == tool and r["state"] == "needs-owner"]
@@ -3835,8 +3842,8 @@ class Web:
                     except (RuntimeError, ValueError, OSError) as err:   # hub.json has the wrong shape, git does not run
                         got = {"catalogs": [], "entries": [], "error": str(err)[:300]}
                     # "Claude and Codex plugins": what the hub installed from the engines' catalogs, with what is inside;
-                    # grant — this server takes "Give to a session…" (/api/tools/grant)
-                    got["grant"] = True
+                    # grant — this server takes "Give to a session…" (/api/tools/grant); revoke — and /api/tools/revoke
+                    got["grant"] = got["revoke"] = True
                     try:
                         from core import engineplugins
                         got["engine"] = engineplugins.installed(catalog.read_settings(catalog.config_path(web.state_dir)))

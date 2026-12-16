@@ -71416,6 +71416,7 @@
   "web.srv.todo_bad": "5df41d7f41bb",
   "web.srv.tool_granted": "af96d9228ae2",
   "web.srv.tool_not_in_catalog": "71f08668175e",
+  "web.srv.tool_revoked": "8dc21f151b58",
   "web.srv.update_app_only": "f718e6233dd5",
   "web.srv.update_checking": "5e82c130e0b4",
   "web.srv.update_installing": "9796863ccd50",
