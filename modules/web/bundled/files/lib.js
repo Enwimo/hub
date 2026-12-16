@@ -58,7 +58,15 @@ export function open(it, list, hub) {
     return openLightbox(imgs, pics.indexOf(it));
   }
   const url = it.files && it.kind !== "media" ? openInFiles(it) : fileOf(it);
-  window.open(url, "_blank", "noopener");
+  // a link pressed, as a path in the feed is: the phone app takes such a link into its sheet of "Files" (its link
+  // policy), where a script's window.open would go nowhere
+  const a = document.createElement("a");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener";
+  document.body.append(a);
+  a.click();
+  a.remove();
 }
 
 function ago(hub, ts) {
@@ -117,15 +125,13 @@ export function tile(hub, it, { list, row = false, agent = true, onMenu, onOpen 
 
 // the tabs with their counts: a tab with nothing is not shown; "all" always
 export function tabs(hub, counts, current, pick) {
-  const box = hub.el("div", "flib-tabs");
-  box.setAttribute("role", "tablist");
+  const box = hub.el("div", "flib-tabs");   // filter buttons (pressed or not), not a tab list: Tab walks them as buttons
   for (const k of ["all", ...TABS]) {
     const n = counts?.[k] || 0;
     if (k !== "all" && !n) continue;
     const b = hub.el("button", "flib-tab");
     b.type = "button";
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", String(k === current));
+    b.setAttribute("aria-pressed", String(k === current));
     b.append(hub.el("span", null, tabName(hub, k)), hub.el("b", null, String(n)));
     b.addEventListener("click", () => pick(k));
     box.append(b);
