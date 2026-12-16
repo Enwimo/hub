@@ -341,6 +341,28 @@ class OpenTheApp(unittest.TestCase):
         self.assertEqual(self.opened(self.runner(nonce=old), wait=0.2), desktop.SILENT)
 
 
+class Release(unittest.TestCase):
+    """The release both hellos name — the desktop app's and the phone's — is read one way (modules/web/apphello.py)."""
+
+    def test_a_hub_of_a_layer_names_its_release_to_the_phone_too(self):
+        from core import appwatch
+        from modules.connect import web as connectweb
+        from modules.web import apphello
+        state = tempfile.mkdtemp(prefix="apphello-release-")
+        self.addCleanup(current.rmtree, state)
+        apphello._release.pop(state, None)
+        # a layer has no git tags: its manifest says the release (the phone's hello said null here before)
+        with mock.patch.object(appwatch, "layer", return_value=True), \
+                mock.patch.object(appwatch, "manifest", return_value={"version": "v1.13.0"}):
+            self.assertEqual(connectweb.release(state), "1.13.0")
+            self.assertEqual(apphello.release_now(state), "1.13.0")
+        other = tempfile.mkdtemp(prefix="apphello-release-")   # kept per state folder, not one for the process
+        self.addCleanup(current.rmtree, other)
+        with mock.patch.object(appwatch, "layer", return_value=True), \
+                mock.patch.object(appwatch, "manifest", return_value={"version": "1.14.0"}):
+            self.assertEqual(apphello.release_now(other), "1.14.0")
+
+
 class HubOpen(unittest.TestCase):
     """`hub open`: the app's window first, the browser when there is no app or it did not answer."""
     def load(self):

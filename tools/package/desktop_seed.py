@@ -111,7 +111,8 @@ def archive_names(env):
 def contract(names):
     """[problem] when the code layer of an environment has no part of the app's contract (CONTRACT): the release is
     older than the app, and the hub it installs would never open in the app's window."""
-    if any(n.replace("\\", "/").endswith(CONTRACT) for n in names):
+    # at the environment's top folder exactly: <agents-hub-…>/code-seed/…, never a file of that name deeper in it
+    if any(n.replace("\\", "/").lstrip("./").split("/", 1)[1:] == [CONTRACT] for n in names):
         return []
     return [f"its code has no {CONTRACT}: a release older than the app's contract (GET /api/app/hello) — build the "
             "seed from a core release that has it"]

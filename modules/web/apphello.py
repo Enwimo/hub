@@ -17,7 +17,7 @@ import time
 from urllib.parse import parse_qs, urlparse
 
 PATH = "/api/app/hello"
-_release = {}   # repo -> (until, version)
+_release = {}   # state dir -> (until, version)
 
 
 def first(web, handler):
@@ -37,9 +37,8 @@ def first(web, handler):
 
 
 def serve(web, handler):
-    from core import desktop, i18n, pagepass
+    from core import desktop, i18n, instance, pagepass
     from modules.tailnet import access
-    from modules.web.server import files_port
     if not access.local(handler.headers.get("Host"), handler.client_address[0], headers=handler.headers):
         return handler.send(403, handler.err(handler.not_local("web.srv.err_localhost")))
     asked = parse_qs(urlparse(handler.path).query, keep_blank_values=True).get("nonce") or []
@@ -60,7 +59,7 @@ def serve(web, handler):
         "v": 1, "hub": mine or "main",
         "name": str(cfg.get("title") or "").strip() or mine or i18n.tr(lang, "web.hub.default_title"),
         "version": release_now(web.state_dir), "lang": lang,
-        "files": f"http://127.0.0.1:{files_port(web.state_dir)}",
+        "files": f"http://127.0.0.1:{instance.port('files', web.state_dir)}",
         # of the app's releases the hub knows nothing — the app asks GitHub itself
         "desktop_min": desktop.APP_MIN,
         "proof": proof}, ensure_ascii=False, separators=(",", ":")))
@@ -68,17 +67,21 @@ def serve(web, handler):
 
 def release_now(state_dir):
     """The release this hub runs ("1.12.0"): the code layer's manifest, else the newest release tag in the code; None —
-    not known. Kept a minute: hello is asked without the password and must stay cheap (not the page's code(): it runs
-    several git commands and reads CHANGES.md)."""
-    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    got = _release.get(repo)
+    not known. Kept a minute per state folder: hello is asked without the password and must stay cheap (not the page's
+    code(): it runs several git commands and reads CHANGES.md). The phone's hello takes it too (modules/connect/web.py):
+    a hub of a layer has no git tags to read."""
+    got = _release.get(state_dir)
     if got and got[0] > time.time():
         return got[1]
     from core import appwatch, version
-    v = str((appwatch.manifest(repo).get("version") if appwatch.layer(repo)
-             else version.release(repo, state_dir)) or "")
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        v = str((appwatch.manifest(repo).get("version") if appwatch.layer(repo)
+                 else version.release(repo, state_dir)) or "")
+    except Exception:  # noqa: BLE001 — an unreadable manifest or git: not known, hello still answers
+        v = ""
     v = (v[1:] if v.startswith("v") else v) or None
-    _release[repo] = (time.time() + 60, v)
+    _release[state_dir] = (time.time() + 60, v)
     return v
 
 

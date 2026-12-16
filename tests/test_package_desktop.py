@@ -386,19 +386,25 @@ class Seed(unittest.TestCase):
     def test_a_seed_older_than_the_apps_contract_is_refused(self):
         """The environment of a release whose code has no hello of the app (modules/web/apphello.py) would install a
         hub the app's window never opens: refused when the seed is made, and named by the check of a made one."""
+        seed = sys.modules["desktop_seed"]   # the module that owns it (desktop.py loaded it)
         old = factory_out(os.path.join(self.root, "old"), contract=False)
         with self.assertRaises(self.m.Refused) as e:
-            self.m.make_seed(os.path.join(self.root, "work-old"), old, "v1.13.0", "arm64")
-        self.assertIn(self.m.CONTRACT, str(e.exception))
-        folder, doc = self.m.make_seed(os.path.join(self.root, "work"), self.src, "v1.13.0", "arm64")
-        self.assertEqual(self.m.check_seed(os.path.dirname(folder)), [])
+            seed.make_seed(os.path.join(self.root, "work-old"), old, "v1.13.0", "arm64")
+        self.assertIn(seed.CONTRACT, str(e.exception))
+        folder, doc = seed.make_seed(os.path.join(self.root, "work"), self.src, "v1.13.0", "arm64")
+        self.assertEqual(seed.check_seed(os.path.dirname(folder)), [])
         env = os.path.join(folder, doc["environment"]["name"])
         shutil.copy2(os.path.join(old, doc["environment"]["name"]), env)   # an older release's archive put in its place
         with open(os.path.join(folder, "seed.json"), "w") as f:
             json.dump({**doc, "environment": {**doc["environment"], "size": os.path.getsize(env),
-                                              "sha256": self.m.fetch.sha256(env)}}, f)
-        bad = self.m.check_seed(os.path.dirname(folder))
-        self.assertTrue(any(self.m.CONTRACT in b for b in bad), bad)
+                                              "sha256": seed.fetch.sha256(env)}}, f)
+        bad = seed.check_seed(os.path.dirname(folder))
+        self.assertTrue(any(seed.CONTRACT in b for b in bad), bad)
+        # a file of that name deeper in the environment is not the hub's code
+        deep = factory_out(os.path.join(self.root, "deep"), contract=False,
+                           extra=("runtime/x/code-seed/modules/web/apphello.py",))
+        with self.assertRaises(self.m.Refused):
+            seed.make_seed(os.path.join(self.root, "work-deep"), deep, "v1.13.0", "arm64")
 
     def test_what_the_app_never_carries_by_name(self):
         flagged = lambda *names: [b.split(":")[0] for b in self.m.not_ours(names)]   # noqa: E731

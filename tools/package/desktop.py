@@ -1079,7 +1079,8 @@ def commit():
 
 
 # what goes into the app: a build people get is made of the commit it names, nothing changed beside it
-BUILT_FROM = ("desktop", os.path.join("deploy", "oneline", "install.sh"), "i18n", os.path.join("tools", "package"))
+BUILT_FROM = ("desktop", os.path.join("deploy", "oneline", "install.sh"), "i18n", os.path.join("tools", "package"),
+              os.path.join("deploy", "mac", "app.py"), os.path.join("modules", "web", "favicon.svg"))   # the icon
 
 
 def dirty():
