@@ -26,6 +26,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build.
+- Claude accounts, conduit: when the gateway refuses to renew the conduit sign-in (another client already used it), you
+  now get a notice "sign in to conduit again: /mcp in Claude Code", and `hub conduit` and the conduit row of
+  `hub accounts` say so instead of showing the old token's figures as an ordinary limit. The notice goes away by itself
+  after you sign in again. Takes effect after the update's restart — thanks: @GreatMedivack
 - A session that needs a key or a password you keep nowhere in the hub yet now asks for it with a card in its feed: you
   type the value right into the card, it goes straight into Settings → Secrets, and the session gets only the secret's
   name. For a new secret you see the sites and whether commands may have it, as the session asked, and can untick them;
