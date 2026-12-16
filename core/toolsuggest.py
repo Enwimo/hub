@@ -187,14 +187,19 @@ def named(st, text, candidates):
     return by_entry
 
 
-def _slashed(path):
-    """A path with forward slashes: Windows writes C:\\Users\\x\\plugins\\shop, a step may write either."""
-    return str(path).replace("\\", "/")
+_DRIVE = re.compile(r"[A-Za-z]:/")
+
+
+def _folded(path):
+    """A path with single forward slashes: Windows writes C:\\Users\\x\\plugins\\shop, a step may write either, or
+    doubled; a drive path in one case, as Windows does not tell C:\\Users from c:\\users."""
+    p = re.sub(r"[\\/]+", "/", str(path))
+    return p.lower() if _DRIVE.match(p) else p
 
 
 def _step_text(data):
-    """The input of a step as text, its paths with forward slashes (in JSON a backslash is written doubled)."""
-    return json.dumps(data.get("input") or {}, ensure_ascii=False).replace("\\\\", "/")
+    """The input of a step as text, its paths with single forward slashes (in JSON a backslash is written doubled)."""
+    return re.sub(r"(?:\\\\|/)+", "/", json.dumps(data.get("input") or {}, ensure_ascii=False))
 
 
 def _reads_skill(data):
@@ -209,15 +214,18 @@ def read_skill(st, data, candidates):
     if not _reads_skill(data):
         return None
     text = _step_text(data)
-    home = _slashed(os.path.expanduser("~"))
+    home = _folded(os.path.expanduser("~"))
     for tid in candidates:
         path = st["catalog"][tid].get("path")
         if not isinstance(path, str) or not path:
             continue
-        path = _slashed(path)
+        path = _folded(path)
         forms = {path, "~" + path[len(home):], "$HOME" + path[len(home):]} if path.startswith(home + "/") else {path}
+        drive = bool(_DRIVE.match(path))
+        if drive:   # Git Bash writes C:\Users as /c/Users
+            forms |= {"/" + p[0] + p[2:] for p in forms if _DRIVE.match(p)}
         for p in forms:
-            for m in re.finditer(re.escape(p.rstrip("/")) + r"/skills(?:/([\w.-]+))?", text):
+            for m in re.finditer(re.escape(p.rstrip("/")) + r"/skills(?:/([\w.-]+))?", text, re.I if drive else 0):
                 if m.group(1) or "SKILL.md" in text:
                     return tid, m.group(1) or "*"
     return None
@@ -237,7 +245,7 @@ def _loaded(sess, tid, info):
     if info.get("kind") == "mcp":
         return any(m.get("name") in (tid, info.get("as")) for m in kit.get("mcp") or [] if isinstance(m, dict))
     path = info.get("path")
-    return bool(path) and any(_slashed(s.get("path") or "").startswith(_slashed(path).rstrip("/") + "/")
+    return bool(path) and any(_folded(s.get("path") or "").startswith(_folded(path).rstrip("/") + "/")
                               for s in kit.get("skills") or [] if isinstance(s, dict))
 
 
