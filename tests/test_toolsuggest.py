@@ -84,6 +84,12 @@ class Suggest(unittest.TestCase):
         self.says("look at https://example.com/conduit/notes-write as a plugin")
         self.assertEqual(self.open_(), [])
 
+    def test_a_plugins_action_or_a_pasted_text_is_not_his_word_about_a_tool(self):
+        # the week's replay: a plugin's digest of a profile (action, 15 000 characters) named three tools in passing
+        self.ev("message.received", None, to="maps", text="connect conduit", channel="web", owner=True, action=True)
+        self.says("Retell these lines: " + "the conduit plugin reads data; " * 100)
+        self.assertEqual(self.open_(), [])
+
     def test_no_advice_of_what_the_session_has_a_base_tool_or_to_the_hub(self):
         self.assertIsNone(self.ev("tools.granted", "maps", tool="conduit", **OWNER))
         self.says("connect conduit, and the hub skill too")

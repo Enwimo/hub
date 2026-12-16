@@ -36,6 +36,7 @@ SKILLS_MAX = 200
 QUOTE = 120
 NEAR = 40   # characters on each side of an entry's name where a word about tools makes it a tool's name
 OFFERS_MAX = 3   # advice from one event
+OWN_WORDS_MAX = 2000   # characters: a longer message is a pasted text, not his word about a tool
 GONE_STATES = ("asleep", "parked", "retired", "removed", "closed", "failed", "absent")
 TASK_OVER = ("done", "archived", "replied")
 OFF_KINDS = ("hub", "critic", "liaison")   # the hub keeps the catalog itself; a critic and the liaison get no tools
@@ -325,13 +326,19 @@ def follow(st, ev, actions, out=None):
     return out
 
 
+def _his_words(data):
+    """The owner's own words to the session: not a plugin's action sent in his name (`action`), not a long pasted text (a
+    week of the journal: a plugin's 15 000-character digests of a profile named three tools in passing)."""
+    return not data.get("action") and len(str(data.get("text") or "")) <= OWN_WORDS_MAX
+
+
 def _advises(st, sess):
     return bool(st.get("tool_suggest")) and sess.get("kind") not in OFF_KINDS and sess["state"] not in GONE_STATES
 
 
 def _look(st, sess, ev, kind, data, owner_msg, actions):
     """The two rules on one event: the owner's message names a tool, a step reads a skill of one."""
-    if owner_msg:
+    if owner_msg and _his_words(data):
         found = named(st, data.get("text"), candidates(st, sess))
         for tid, n in list(found.items())[:OFFERS_MAX]:
             _offer(st, sess, ev, tid, "owner_named", n, actions, quote=data.get("text"), evidence=f"m{ev['seq']}")
