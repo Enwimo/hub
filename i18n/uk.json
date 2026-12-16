@@ -5448,6 +5448,8 @@
  "web.cards.frozen_closed": "Питання закрито — ваш текст збережено",
  "web.cards.frozen_to_input": "У поле введення",
  "web.cards.more_context": "Потрібно більше контексту",
+ "web.cards.kept": "Ваша відповідь: {answer} — немає зв’язку, збережено на телефоні; надішлеться, щойно хаб відповість…",
+ "web.cards.kept_stale": "за 10 хвилин без зв’язку з хабом вона так і не надіслалася",
  "web.cards.not_recorded": "хаб так і не записав відповідь. Чи працює hubd? (hub status)",
  "web.cards.not_sent": "Відповідь не надіслано: {error}",
  "web.cards.other_label": "Своя відповідь: {question}",

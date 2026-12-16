@@ -329,11 +329,14 @@ export function signinGone(status, data) {
 export const refusal = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 // with type, the body is sent as is with this Content-Type (an attachment file); without it, JSON
-export async function post(path, body, type) {
+// keep — the caller follows a request the phone app keeps (cards.js an answer, as composer.js a message): its client_id
+// goes in the header too, and the app's "kept" comes back as {kept: true}
+export async function post(path, body, type, keep = false) {
   try {
-    // (no X-Hub-Client-Id here: a card's answer kept by the app would need cards.js to follow it, as composer.js does)
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": type ?? "application/json", "X-Hub": "1" },
+    const headers = { "Content-Type": type ?? "application/json", "X-Hub": "1" };
+    const r = await fetch(path, { method: "POST", headers: keep ? withClientId(headers, body?.client_id) : headers,
       body: type === undefined ? bare(JSON.stringify(body)) : body });
+    if (keep && r.status === 503 && keptByApp(r)) return { kept: true, status: r.status };
     const data = await r.json().catch(() => ({}));
     signinGone(r.status, data);
     return r.ok ? { data } : { error: data.error || t("web.api.rejected"), status: r.status, data };

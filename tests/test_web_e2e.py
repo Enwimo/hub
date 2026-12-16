@@ -2934,6 +2934,104 @@ class PageInChrome(test_web.WebTest):
         sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
         self.assertEqual([d.get("answers") for d in sent], [{"Only one?": "Yes"}])
 
+    def test_in_the_phone_app_an_answer_with_no_hub_is_kept_and_goes_once_the_hub_answers(self):
+        # spec d3626933 §2.4: a card answered with no way to the hub — before, it was retried for ~5 min and reopened "not
+        # sent"; the phone app keeps it, the card says so and spends no tries meanwhile, and when the hub answers the app's
+        # copy goes, one answer; 10 minutes with no hub — the card opens again with that reason
+        self.one_question()
+        self.core_decides()
+        line = "document.querySelector('.sent-line')?.textContent || ''"
+        # core_decides takes the mailbox into the journal: the answers are read there
+        answers = lambda: [e["data"].get("answers") for e in journal.read(self.j.path) if e["type"] == "permission.answered"]   # noqa: E731
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"wait": "Only one?"}, self.OPT_STEADY, {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000}, {"sleep": 3000}, {"eval": line})
+        self.assertTrue(got[5]["until"], got)
+        self.assertIn("kept on the phone", got[-1]["eval"], "no tries spent meanwhile: the line stays")
+        self.assertEqual(answers(), [])
+        # the card goes with the core's record; the app's copy — at the page's next look at the outbox (every 2 s)
+        got = self.page({"eval": self.HUB_BACK}, {"until": "!document.querySelector('.feed .ask-card')"
+                                                           " && localStorage.getItem('test.box') === '{}'", "ms": 20000},
+                        {"eval": "[document.getElementById('banner').textContent, localStorage.getItem('test.box')]"})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual(got[-1]["eval"], ["", "{}"])
+        self.assertEqual(answers(), [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_an_answer_ten_minutes_with_no_hub_opens_the_card_again(self):
+        self.one_question()
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"wait": "Only one?"}, self.OPT_STEADY, {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "(document.querySelector('.sent-line')?.textContent || '').includes('kept on the phone')", "ms": 8000},
+                        {"eval": stale},
+                        {"until": "!document.querySelector('.feed .ask-card.sent') && document.querySelector('.feed .ask-card')"
+                                  ".textContent.includes('did not go out in 10 minutes')", "ms": 15000})
+        self.assertTrue(got[-1]["until"], got)
+        self.assertEqual([e for e in self.spooled() if e["type"] == "permission.answered"], [])
+
+    # over APP_OUTBOX: __hub5xx — the hub answers 502 while the app keeps the answer waiting (the proxy passes the hub's
+    # status, the entry stays: it sends it itself); __listFails — the app's outbox list does not come (500); __posts —
+    # the answers the page sent
+    HUB_FLAKY = (
+        "{ const prev = window.fetch; window.__posts = 0;"
+        "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href), cid = init.headers?.['X-Hub-Client-Id'];"
+        "    if (p.pathname === '/api/answer' && cid) window.__posts++;"
+        "    if (p.pathname === '/__app/outbox' && window.__listFails) return new Response('{}', { status: 500 });"
+        "    if (p.pathname === '/api/answer' && cid && window.__hub5xx) { const b = JSON.parse(localStorage.getItem('test.box') || '{}');"
+        "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: p.pathname, body: init.body, answer: '' };"
+        "      localStorage.setItem('test.box', JSON.stringify(b)); return new Response('{\"error\":\"bad gateway\"}', { status: 502 }); }"
+        "    return prev(url, init); }; }")
+    SHORT_TRIES = ({"eval": "import('/static/js/cards.js').then((m) => { Object.assign(m.RETRY, {ms: [100], tries: 2}); window.__retry = 1; }); 1"},
+                   {"until": "window.__retry === 1"})
+
+    def test_in_the_phone_app_an_answer_kept_before_a_reload_is_followed_by_the_card(self):
+        # review of the cards slice: the page reloaded (the app brought back) while the app held the answer — the card was
+        # open as unanswered, the owner could answer again; now it shows the kept answer and follows it: one answer
+        self.one_question()
+        self.core_decides()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, app, {"wait": "Only one?"},
+                        {"until": f"{line}.includes('kept on the phone') && {line}.includes('Yes')", "ms": 8000},
+                        {"eval": "Object.keys(JSON.parse(localStorage.getItem('test.box'))).length"})
+        self.assertTrue(got[5]["until"] and got[9]["until"], got)
+        self.assertEqual(got[-1]["eval"], 1)
+        got = self.page({"eval": self.HUB_BACK}, {"until": "!document.querySelector('.feed .ask-card')"
+                                                           " && localStorage.getItem('test.box') === '{}'", "ms": 20000})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual([e["data"].get("answers") for e in journal.read(self.j.path) if e["type"] == "permission.answered"],
+                         [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_an_answer_the_hub_fails_while_the_app_holds_it_does_not_open_not_sent(self):
+        # review: the hub answered 502 to every try (the proxy passed it on, the entry stayed waiting): the card opened "not
+        # sent" after its tries while the app still sent the answer — a later pick of another option lost to the first one
+        self.one_question()
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a",
+                                                 "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__hubDown = false; window.__hub5xx = true;"},
+                        {"wait": "Only one?"}, *self.SHORT_TRIES, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "(document.querySelector('.sent-line')?.textContent || '').includes('kept on the phone')", "ms": 8000},
+                        {"sleep": 1500}, {"eval": self.FOLD})
+        self.assertTrue(got[7]["until"], got)
+        self.assertEqual((got[-1]["eval"]["sent"], got[-1]["eval"]["err"]), (True, ""))
+
+    def test_in_the_phone_app_an_answer_whose_outbox_list_fails_is_not_sent_in_a_loop(self):
+        # review: the app's outbox list failing read as "gone", and "gone" sent the answer again at once — kept again, gone
+        # again: requests with no pause or end. Now it is a try like any: spent, paused, and the card opens at the end
+        self.one_question()
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a",
+                                                 "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__listFails = true;"},
+                        {"wait": "Only one?"}, *self.SHORT_TRIES, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "document.querySelector('.ask-card .error-text').textContent", "ms": 8000},
+                        {"sleep": 1000}, {"eval": "window.__posts"})
+        self.assertTrue(got[7]["until"], got)
+        self.assertLessEqual(got[-1]["eval"], 4)
+
     def test_an_answer_the_server_failed_to_take_is_sent_again_once(self):
         # the server did not answer or failed (5xx): the answer stays queued and goes again with the same client_id; once it
         # arrives, there is one, and once the core recorded it the question is removed and the card left with no refusal. The
@@ -4342,8 +4440,8 @@ class PageInChrome(test_web.WebTest):
         "{ const real = window.fetch, all = () => JSON.parse(localStorage.getItem('test.box') || '{}'),"
         "  save = (b) => localStorage.setItem('test.box', JSON.stringify(b)); window.__hubDown = true;"
         "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href), cid = init.headers?.['X-Hub-Client-Id'];"
-        "    if (p.pathname === '/api/send' && cid && window.__hubDown) { const b = all();"
-        "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: '/api/send', body: init.body, answer: '' }; save(b);"
+        "    if (['/api/send', '/api/answer'].includes(p.pathname) && cid && window.__hubDown) { const b = all();"
+        "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: p.pathname, body: init.body, answer: '' }; save(b);"
         "      return new Response('{\"error\":\"kept\"}', { status: 503, headers: { 'X-Hub-Outbox': 'kept' } }); }"
         "    if (p.pathname === '/__app/outbox') return new Response(JSON.stringify({ entries: Object.values(all()) }), { status: 200 });"
         "    if (p.pathname.startsWith('/__app/outbox/')) { const b = all(); delete b[decodeURIComponent(p.pathname.slice(14))]; save(b);"
@@ -4351,7 +4449,7 @@ class PageInChrome(test_web.WebTest):
         "    return real(url, init); }; }")
     HUB_BACK = ("(async () => { window.__hubDown = false; const b = JSON.parse(localStorage.getItem('test.box') || '{}');"
                 " for (const e of Object.values(b)) { if (e.state !== 'waiting') continue;"
-                "  const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub': '1' }, body: e.body });"
+                "  const r = await fetch(e.target, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub': '1' }, body: e.body });"
                 "  e.answer = await r.text(); e.state = r.ok ? 'answered' : 'refused'; }"
                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
 

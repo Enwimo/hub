@@ -5295,6 +5295,8 @@
  "web.cards.frozen_closed": "質問は閉じられました — 入力したテキストは残っています",
  "web.cards.frozen_to_input": "入力欄へ",
  "web.cards.more_context": "詳しい状況が必要です",
+ "web.cards.kept": "回答: {answer} — 接続がないため端末に保存しました。ハブが応答したら送信します…",
+ "web.cards.kept_stale": "ハブに接続できないまま10分経っても送信されませんでした",
  "web.cards.not_recorded": "ハブが回答を記録しませんでした。hubd は動作していますか？（hub status）",
  "web.cards.not_sent": "回答を送信できませんでした：{error}",
  "web.cards.other_label": "ご自身の回答: {question}",

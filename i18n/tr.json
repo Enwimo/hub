@@ -5346,6 +5346,8 @@
  "web.cards.frozen_closed": "Soru kapandı — metniniz korundu",
  "web.cards.frozen_to_input": "Giriş alanına",
  "web.cards.more_context": "Daha fazla bağlam gerekli",
+ "web.cards.kept": "Yanıtınız: {answer} — bağlantı yok, telefonda saklandı; hub yanıt verince gönderilecek…",
+ "web.cards.kept_stale": "hub ile bağlantı olmadan 10 dakikada gönderilemedi",
  "web.cards.not_recorded": "hub yanıtı hiç kaydetmedi. hubd çalışıyor mu? (hub status)",
  "web.cards.not_sent": "Yanıt gönderilmedi: {error}",
  "web.cards.other_label": "Kendi yanıtınız: {question}",

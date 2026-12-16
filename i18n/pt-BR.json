@@ -5357,6 +5357,8 @@
  "web.cards.frozen_closed": "Pergunta encerrada — seu texto foi mantido",
  "web.cards.frozen_to_input": "Para o campo de entrada",
  "web.cards.more_context": "Preciso de mais contexto",
+ "web.cards.kept": "Sua resposta: {answer} — sem conexão, guardada no celular; será enviada quando o hub responder…",
+ "web.cards.kept_stale": "não foi enviada em 10 minutos sem conexão com o hub",
  "web.cards.not_recorded": "o hub não registrou a resposta. O hubd está rodando? (hub status)",
  "web.cards.not_sent": "Resposta não enviada: {error}",
  "web.cards.other_label": "Sua própria resposta: {question}",

@@ -5479,6 +5479,8 @@
  "web.cards.frozen_to_input": "Move to the input",
  "web.cards.more_context": "Need more context",
  "web.cards.not_sent": "Answer not sent: {error}",
+ "web.cards.kept": "Your answer: {answer} — no connection, kept on the phone; it goes once the hub answers…",
+ "web.cards.kept_stale": "it did not go out in 10 minutes with no connection to the hub",
  "web.cards.not_recorded": "the hub never recorded the answer. Is hubd running? (hub status)",
  "web.cards.other_label": "Your own answer: {question}",
  "web.cards.other_ph": "Or your own answer",

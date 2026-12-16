@@ -5550,6 +5550,8 @@
  "web.cards.frozen_closed": "أُغلق السؤال — نصك محفوظ",
  "web.cards.frozen_to_input": "إلى حقل الإدخال",
  "web.cards.more_context": "أحتاج إلى مزيد من السياق",
+ "web.cards.kept": "إجابتك: {answer} — لا يوجد اتصال، لذا حُفظت على الهاتف؛ وستُرسل حين يستجيب المركز…",
+ "web.cards.kept_stale": "لم تُرسل خلال 10 دقائق لعدم وجود اتصال بالمركز",
  "web.cards.not_recorded": "لم يسجّل المركز الإجابة. هل hubd يعمل؟ (hub status)",
  "web.cards.not_sent": "لم تُرسل الإجابة: {error}",
  "web.cards.other_label": "إجابتك الخاصة: {question}",

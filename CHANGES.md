@@ -28,8 +28,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   next app build.
 - Phone app: a message sent with no connection to the hub no longer comes back to the box. It waits on the phone — its
   bubble says "waiting for the hub" — and goes once the hub answers, even after the app was closed; it arrives once.
-  Ten minutes with no hub and the words come back to the box, asking to send them again. Comes with the next app build
-  and the hub's update.
+  Ten minutes with no hub and the words come back to the box, asking to send them again. A card answered with no
+  connection does the same: the card says the answer is kept on the phone, stays answered after the page reloads, and
+  opens again with the reason only if the answer did not go out in ten minutes. Comes with the next app build and the
+  hub's update.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.

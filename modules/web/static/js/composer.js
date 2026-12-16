@@ -572,7 +572,7 @@ export function buildComposer(props) {
       if (kept) keptOnPhone(body.client_id);   // its bubble says it is on the phone (a phone hides the caption)
       const box = kept ? await keptOutcome(body.client_id) : null;
       if (kept) keptOnPhone(body.client_id, false);
-      if (box?.receipt === "stale") {
+      if (box?.receipt === "stale" || box?.receipt === "paused") {
         settled(body.client_id);
         unsent.set(key, { sig: sendSig(body), client_id: body.client_id });
         return giveBack(words, files, t("web.composer.send_kept_stale"), true, body, way);

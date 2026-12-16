@@ -50,9 +50,10 @@ entry('r', 'refused', '{"error":"no such session"}');
 assert.deepEqual(await m.keptOutcome('r'), {receipt: 'refused', error: 'no such session'});
 entry('s', 'stale');
 assert.deepEqual(await m.keptOutcome('s'), {receipt: 'stale'});
-// the hub asked for the sign-in again: nothing goes by itself until then — given back as stale, not followed forever
+// the hub asked for the sign-in again: nothing goes by itself until then — said so (a card names the sign-in), not
+// followed forever
 entry('p', 'paused');
-assert.deepEqual(await m.keptOutcome('p'), {receipt: 'stale'});
+assert.deepEqual(await m.keptOutcome('p'), {receipt: 'paused'});
 assert.deepEqual(await m.keptOutcome('nothing'), {receipt: 'gone'});
 assert.deepEqual(dropped, ['outbox.q', 'outbox.r', 'outbox.s', 'outbox.p']);
 assert.equal(m.held({state: 'waiting'}) && !m.held({state: 'paused'}) && !m.held({state: 'answered'}) && !m.held(null), true);
