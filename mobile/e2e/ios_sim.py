@@ -741,6 +741,8 @@ class Run:
         self.ui("test4jAReloadWithNoStateSaysSo")
         # and a page brought back whose document the hub does not answer (fakehub's hold-page mark)
         self.ui("test4kAPageBroughtBackWithNoDocumentSaysSo")
+        # killed in the background (spec d3626933 §1): the chat, the place in it and the draft come back
+        self.ui("test4lKilledInTheBackgroundComesBack")
 
     def close(self):
         for n in list(self.procs):

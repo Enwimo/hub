@@ -118,7 +118,7 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
         const val REFUSED = "refused"
         const val PAUSED = "paused"
         const val STALE = "stale"
-        private const val PREFIX = "outbox"
+        const val PREFIX = "outbox"
         private val CLIENT_ID = Regex("[a-z0-9_-]{8,64}")
         val NAME = Regex("$PREFIX\\.[a-z0-9_-]{8,64}")
         // the entry's name is its client_id: a repeat of the same send finds the one kept; the order is by its time

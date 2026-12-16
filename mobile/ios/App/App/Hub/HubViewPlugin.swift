@@ -303,16 +303,18 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         // so with "Try again"; an app below mobile_min opens the hub and is told to update. A hub whose page the phone
         // keeps (PageStore) starts its page at once, its hello beside: its refusals close the window all the same
         let store = HubWindow.keeps ? PageStore.of(route: route) : nil
+        let data = HubWindow.keeps ? DataStore.of(route: route) : nil
         let p: LoopbackProxy
         do {
             // its events go to its window's Live, set right below (the proxy does not call before its first request)
             p = try LoopbackProxy(client: client, events: Self.placeholder, wantWeb: ports?["web"] as? Int ?? 0,
-                                  wantFiles: ports?["files"] as? Int ?? 0, store: store)
+                                  wantFiles: ports?["files"] as? Int ?? 0, store: store, data: data)
         } catch {
             return call.reject("proxy: \(error)", "channel")
         }
-        let hub = HubWindow.Hub(id: route, name: name, web: p.rules.localWeb, files: p.rules.localFiles,
+        var hub = HubWindow.Hub(id: route, name: name, web: p.rules.localWeb, files: p.rules.localFiles,
                                 launchSecret: p.secret, to: call.getString("to"))
+        hub.data = data != nil
         let beside = store.map { $0.has("doc") && $0.has("i18n") } ?? false
         show(call, hub, proxy: p, client: client, sig: sig) { [weak self] e in
             p.events = e
@@ -573,6 +575,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let self else { return }
             if let e = self.live[id] { self.end(e, "forgotten", notify: self.shown === e) }
             PageStore.forget(route: id)
+            DataStore.forget(route: id)   // what its page kept: the key, then the folder
             self.wipe(id) { call.resolve() }
         }
     }
@@ -599,6 +602,14 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func wipeLeft() {
+        // what the page of a hub no longer here kept (its key first) — only on a whole list of the hubs here: before the
+        // first unlock, or on any failed read of the Keychain, it would find no hub, and every hub's store would go
+        if UIApplication.shared.isProtectedDataAvailable {
+            DispatchQueue.global(qos: .utility).async {
+                guard let paired = Vault.pairedRoutes() else { return }
+                DataStore.wipeLeft { paired.contains($0) }
+            }
+        }
         for id in UserDefaults.standard.stringArray(forKey: Self.wipeKey) ?? [] where live[id] == nil { wipe(id) }
     }
 

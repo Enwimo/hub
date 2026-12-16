@@ -34,20 +34,32 @@ class DataStore(private val dir: File, private val key: SecretKey) {
         out
     }
 
-    /** Kept, on the disk, before it returns; the earlier value of the name goes. */
-    fun put(name: String, value: ByteArray) = synchronized(lock) {
+    // the order of the latest change of each name (the page numbers its writes): two writes of a name on their way at
+    // once — on the page's way out the newer one does not wait for the older — may come in either order; the older one
+    // coming last changes nothing. In memory: a new window is a new page, its numbers (by its clock) are higher
+    private val orders = HashMap<String, Long>()
+
+    private fun late(name: String, order: Long) = order > 0 && order < (orders[name] ?: 0L)
+
+    /** Kept, on the disk, before it returns; the earlier value of the name goes. `order` — the change's number from the
+     *  page (0: none): one older than the name's latest change is let go, as done. */
+    fun put(name: String, value: ByteArray, order: Long = 0) = synchronized(lock) {
         if (!NAME.matches(name)) throw BadName()
         if (value.size > VALUE_MAX) throw TooBig()
+        if (late(name, order)) return@synchronized
         val others = kept().filter { it != name }.sumOf { maxOf(0L, file(it).length() - OVERHEAD) }
         if (others + value.size > TOTAL_MAX) throw Full()
         dir.mkdirs()
         write(file(name), seal(name, value))
+        if (order > 0) orders[name] = order
     }
 
-    fun delete(name: String) = synchronized(lock) {
+    fun delete(name: String, order: Long = 0) = synchronized(lock) {
         if (!NAME.matches(name)) throw BadName()
+        if (late(name, order)) return@synchronized
         val f = file(name)
         if (f.delete()) syncDir() else if (f.exists()) throw java.io.IOException("not deleted")   // still there: say so
+        if (order > 0) orders[name] = order
     }
 
     /** Every value of the hub (its key is the caller's to drop first). */

@@ -78,13 +78,17 @@ final class LoopbackProxy {
 
     /// The page's document and strings kept on the phone (PageStore); nil — none kept.
     let store: PageStore?
+    /// What the page asks the phone to keep for it, /__app/kv (DataStore, spec d3626933 §2.3); nil — nothing.
+    let data: DataStore?
     /// The kept files this window has asked for already: only the first ask is answered from the phone.
     private var firstAsk = Set<String>()
 
-    init(client: HubClient, events: Events, wantWeb: Int = 0, wantFiles: Int = 0, store: PageStore? = nil) throws {
+    init(client: HubClient, events: Events, wantWeb: Int = 0, wantFiles: Int = 0, store: PageStore? = nil,
+         data: DataStore? = nil) throws {
         self.client = client
         self.events = events
         self.store = store
+        self.data = data
         var b = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, 32, &b) == errSecSuccess else { throw POSIXError(.EIO) }
         secret = b.map { String(format: "%02x", $0) }.joined()
@@ -391,6 +395,8 @@ final class LoopbackProxy {
             NSLog("HubProxy csp report: %@", ProxyRules.cspCategory(req.body ?? Data()))
             try s.write(Http.simple(204, "No Content", keepAlive: req.keepAlive))
             return req.keepAlive
+        case let .app(web):
+            return try app(web: web, req, to: s)
         case let .copy(name, entry):
             return try fromPhone(name, entry, req, port: port, to: s)
         case let .hub(name, whole, stream):
@@ -405,6 +411,26 @@ final class LoopbackProxy {
             headers.append(("User-Agent", HubWindow.userAgentMark))
         }
         return headers
+    }
+
+    /// The proxy's own answer under /__app/ (AppRoutes), from this phone's disk; never the hub. A body over what a value
+    /// may hold is not read: 413, and the connection closes (serve: its body was not all read).
+    private func app(web: Bool, _ req: HttpRequest, to s: SocketStream) throws -> Bool {
+        let a: AppRoutes.Answer
+        if !web {
+            a = AppRoutes.Answer(status: 404, body: Data(#"{"error":"not_found"}"#.utf8))   // Files' origin keeps nothing
+        } else if req.stream != nil {
+            a = AppRoutes.Answer(status: 413, body: Data(#"{"error":"too_big"}"#.utf8))
+        } else {
+            a = AppRoutes.answer(data, nil, method: req.method, target: req.target, body: req.body,
+                                 marked: req.header("X-Hub") != nil, order: AppRoutes.order(req.header(AppRoutes.orderHeader)))
+        }
+        var h: [Header] = [("Content-Length", String(a.body.count)), ("Cache-Control", "no-store")]
+        if let t = a.type { h.append(("Content-Type", t)) }
+        for (k, v) in a.headers { h.append((k, v)) }
+        h.append(("Connection", req.keepAlive ? "keep-alive" : "close"))
+        try s.write(Http.head(a.status, AppRoutes.reason(a.status), h) + a.body)
+        return req.keepAlive
     }
 
     /// A kept copy to the WebView at once; the hub asked beside (revalidate).

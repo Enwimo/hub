@@ -69,7 +69,9 @@ class HubWindow(
                    val to: String? = null, val hubs: List<Entry> = emptyList(),
                    /** A hub opened by its own http(s) address, as a browser would (no channel, no proxy): the window follows its
                     *  page's sign-in (another origin, Cloudflare Access) instead of handing that to the system browser. */
-                   val direct: Boolean = false) {
+                   val direct: Boolean = false,
+                   /** The phone keeps what the page asks it to (/__app/kv, DataStore): the page is told by "AgentsHubData/1". */
+                   val data: Boolean = false) {
         /** The first address: the page, or one of its sessions or questions (an icons8-hub://open link, a push). */
         val start get() = if (to != null && TO.matches(to)) "$web/#/$to" else web
     }
@@ -368,7 +370,9 @@ class HubWindow(
         // "Hubs" in its ☰ menu and the window may drop its own strip (a phone with one hub); "AgentsHubCache/1": the window
         // lives on hidden and the hub's store is deleted at unpairing, so the page may keep its first screen (appcache.js)
         s.userAgentString = s.userAgentString + " AgentsHub/" + appVersion() + " (Android) AgentsHubSwitch/1" +
-            (if (keeps) " AgentsHubCache/1" else "")
+            (if (keeps) " AgentsHubCache/1" else "") +
+            // "AgentsHubData/1": the window's proxy keeps what the page asks it to keep, /__app/ (spec d3626933 §2.1)
+            (if (hub.data) " AgentsHubData/1" else "")
         // the one script before the page: where its Files live (window.__hubFilesOrigin), written, never read back
         val filesOrigin = hub.files?.let { origin(it) }
         if (filesOrigin != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
