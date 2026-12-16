@@ -36,6 +36,7 @@ class Tail:
         # on a big one) - from the core state file, so the page is in the hub language from the first request
         self.lang_state = i18n.saved_state(os.path.dirname(path) or ".") if lang else None
         self.on_rotate = on_rotate   # called (no arguments) when the journal is started anew: the archive is already there
+        self.rows = None   # called with [(session, feed row)] the reader made since the last read (Tail._feed)
         self.offset = 0
         self.hold = Hold()   # the journal's last line waits one read for its verdict
         self.changed = threading.Condition()
@@ -175,12 +176,29 @@ class Tail:
         if took:   # a whole line taken - not its only line held back: the reader has a journal
             self.fresh, self.had = False, True
         first = self.offset == 0
-        self.reader.feed_all(events, last="accepted")
+        self._feed(events, last="accepted")
         fed = bool(events)
         self.offset += took
         if (first and fed) or restored:
             self.adopt_core_state()
         return self._publish(fed or went_on)
+
+    def _feed(self, events, last=None):
+        """Fold events into the reader; the feed rows they made go to rows (the files library, core/library.py): the
+        reader keeps only a chat's last rows, a row it drops later has been handed over. New rows are those numbered past
+        the reader's count before (views.Reader.keys); a chat whose last row is older made none."""
+        before = self.reader.keys
+        self.reader.feed_all(events, last=last)
+        if self.rows is None or self.reader.keys == before:
+            return
+        made = []
+        for who, line in self.reader.timelines.items():
+            for row in reversed(line):
+                if row.get("k", 0) <= before:
+                    break
+                made.append((who, row))
+        if made:
+            self.rows(made)
 
     def _go_on(self, ino, now):
         """Rotation of the very file we were reading: read the archive on from our position and stand after what was carried
@@ -191,7 +209,7 @@ class Tail:
         if got is None:
             return False
         events, self.offset = got   # next comes the "rotate" snapshot: state as the core's, the feeds stay
-        self.reader.feed_all(events)
+        self._feed(events)
         self.reader.drop_removed()   # the reader outlives the journal: do not accumulate the feeds of removed sessions
         return True
 
