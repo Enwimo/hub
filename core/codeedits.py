@@ -34,7 +34,7 @@ ZONES = (
                 "core/secretcard.py", "core/secretfold.py", "modules/web/secretcardweb.py")),
     # ^ what a session may run or reach, who may answer for the owner, which plugins and programs are trusted, which
     # settings a session changed behind the owner's back, the vault of secrets and what hands its values out
-    ("access", ("modules/tailnet/", "modules/cloudflare/", "modules/files/server.py", "core/remote.py", "core/jwt.py",
+    ("access", ("modules/tailnet/", "modules/cloudflare/", "modules/files/server.py", "modules/files/imgthumb.py", "core/remote.py", "core/jwt.py",
                 "core/pagekey.py", "core/pagepass.py", "modules/web/pagekeyweb.py", "modules/web/signin.py",
                 "bin/hub-tailnet", "bin/hub-cloudflare", "bin/hub-files")),   # who reaches the page and the files
     ("data_out", ("modules/stats/", "modules/gateway/", "modules/conduit/", "modules/accounts/", "modules/bus_relay/",
