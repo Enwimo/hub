@@ -465,16 +465,21 @@ def dmg_problems(dmg, team, work):
         run(["hdiutil", "detach", mount], check=False)
 
 
-# what a release image holds beside Hub.app (dmgbuild's look and what macOS keeps of a volume): nothing else, hidden or not
-DMG_HIDDEN = (".background", ".DS_Store", ".VolumeIcon.icns", ".fseventsd", ".Trashes")
+# what a release image holds beside Hub.app: dmgbuild's look (.background as a folder, or .background.tiff/.png of the
+# picture and its @2x) and what macOS keeps of a mounted volume; nothing else, hidden or not (the first real image's top
+# is listed by the Mac check of a release, DMG spec §11)
+DMG_HIDDEN = (".background", ".background.tiff", ".background.png", ".DS_Store", ".VolumeIcon.icns", ".fseventsd",
+              ".Trashes", ".Spotlight-V100", ".TemporaryItems", ".DocumentRevisions-V100", ".apdisk")
 
 
 def dmg_layout(mount):
-    """[problem] of a mounted image's top: one Hub.app, the link to /Applications, the hidden files of DMG_HIDDEN."""
+    """[problem] of a mounted image's top: one Hub.app (a folder, never a link out of the image), the link to
+    /Applications, the hidden files of DMG_HIDDEN."""
     names = sorted(os.listdir(mount))
     stray = [n for n in names if n not in (NAME + ".app", "Applications") + DMG_HIDDEN]
-    if NAME + ".app" not in names or stray:
-        return [f"holds {names}, not one {NAME}.app"]
+    app = os.path.join(mount, NAME + ".app")
+    if NAME + ".app" not in names or stray or os.path.islink(app) or not os.path.isdir(app):
+        return [f"holds {names}, not one {NAME}.app folder"]
     link = os.path.join(mount, "Applications")
     if os.path.lexists(link) and (not os.path.islink(link) or os.readlink(link) != "/Applications"):
         return ["Applications is not the link to /Applications"]
@@ -484,9 +489,10 @@ def dmg_layout(mount):
 def app_version(app):
     try:
         with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
-            return plistlib.load(f).get("CFBundleShortVersionString")
+            info = plistlib.load(f)
     except (OSError, ValueError, plistlib.InvalidFileException):
         return None
+    return info.get("CFBundleShortVersionString") if isinstance(info, dict) else None
 
 
 def sign_dmgs(folder, profile, team, identity_name=None, keep=False):
@@ -511,6 +517,7 @@ def sign_dmgs(folder, profile, team, identity_name=None, keep=False):
             run(["codesign", "--force", "--sign", identity, "--timestamp", dmg], timeout=600)
             got = codesign_info(dmg)   # an --identity of another team would sign it so: never notarized then
             if got["signature"] != "developer-id" or got["team"] != team:
+                shutil.rmtree(out, ignore_errors=True)   # no copy signed by another team is left to hand back
                 raise Refused(f"{name}: signed {got['signature']} of team {got['team']}, not the Developer ID of {team}")
             sid = notarize(dmg, auth_of(profile), out, name)
             run(["xcrun", "stapler", "staple", dmg])

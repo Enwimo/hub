@@ -1188,7 +1188,9 @@ class DeveloperID(unittest.TestCase):
                 signer.sign_dmgs(folder, "hub-notary", TEAM)
             self.assertIn("ZZZZZ99999", str(e.exception))
             self.assertFalse([c for c in self.signing_calls() if c[:3] == ["xcrun", "notarytool", "submit"]])
-        with mock.patch.dict(os.environ, {"FAKE_DMG_APP": os.path.join(app, "Hub.app")}):
+        # dmgbuild's picture at the top (.background.tiff of a picture with its @2x) is the image's look
+        with mock.patch.dict(os.environ, {"FAKE_DMG_APP": os.path.join(app, "Hub.app"),
+                                          "FAKE_DMG_EXTRA": ".background.tiff"}):
             done = signer.sign_dmgs(folder, "hub-notary", TEAM)
         self.assertEqual([x["name"] for x in done["dmgs"]], ["Hub-1.0.0-mac-arm64.dmg"])
         signed = os.path.join(folder, "signed", "Hub-1.0.0-mac-arm64.dmg")

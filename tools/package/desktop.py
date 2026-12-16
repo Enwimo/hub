@@ -963,10 +963,10 @@ def launcher_kit(a, work):
             "files": manifest(bundle)}
 
 
-def launcher_back(kit, sheet, signed, team, work, out):
+def launcher_back(kit, sheet, signed, team, work):
     """The kit's launcher back signed: its zip as signed.json names it, every file but what the signature adds the
-    kit's, Developer ID of the team with the runtime and no entitlements, notarized and stapled; copied into out as
-    <name>.signed.zip — what goes into the embed (deploy/mac/Agents Hub.app). Its signed.json entry."""
+    kit's, Developer ID of the team with the runtime and no entitlements, notarized and stapled — what goes into the
+    embed (deploy/mac/Agents Hub.app). Its signed.json entry with "path": the checked zip."""
     item = sheet["launcher"]
     back = next((x for x in (signed.get("launchers") or []) if isinstance(x, dict) and x.get("name") == item["name"]),
                 None)
@@ -983,8 +983,7 @@ def launcher_back(kit, sheet, signed, team, work, out):
         check_signature(bundle, "developer-id", {}, {}, team) + check_gatekeeper(bundle)
     if bad:
         raise Refused(f"{item['name']}: " + "; ".join(bad))
-    shutil.copy2(path, os.path.join(out, item["name"] + ".signed.zip"))
-    return back
+    return {**back, "path": path}
 
 
 def write_kit(a, sheet, want):
@@ -1033,15 +1032,19 @@ def finish(a):
                                            sheet["builds"][plat], label)
                         for label, item in (("lean", lean), ("seeded", seeded))}
                  for plat, (arch, lean, seeded) in parts.items()}
-        if sheet.get("launcher"):   # the team's launcher signed with the kit: a file for the embed, not of the release
-            back = launcher_back(kit, sheet, signed if isinstance(signed, dict) else {}, a.team, work, a.out)
-            sheet["launcher"] = {"name": back["name"] + ".signed.zip", "size": back["size"], "sha256": back["sha256"],
-                                 "notarized": back.get("notarized")}
+        # the team's launcher signed with the kit: a file for the embed, not of the release; checked now, put into
+        # a.out only once the release's files are made
+        back = launcher_back(kit, sheet, signed if isinstance(signed, dict) else {}, a.team, work) \
+            if sheet.get("launcher") else None
         for plat, (arch, _, _) in parts.items():
             part, apps = sheet["builds"][plat], taken[plat]
             part["notarized"]["app"] = part["notarized"]["app-lean"]
             part.pop("kit")
             pack(a, arch, apps["lean"], apps["seeded"], part)
+        if back:
+            shutil.copy2(back["path"], os.path.join(a.out, back["name"] + ".signed.zip"))
+            sheet["launcher"] = {"name": back["name"] + ".signed.zip", "size": back["size"], "sha256": back["sha256"],
+                                 "notarized": back.get("notarized")}
         sheet.update({"sign": "developer-id", "team": a.team, "signed_at": datetime.datetime.now(
             datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "dmg_signed": False})
         with open(os.path.join(a.out, sheet_name(a.version)), "w") as f:
