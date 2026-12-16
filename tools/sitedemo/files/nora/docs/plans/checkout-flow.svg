@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="160" viewBox="0 0 640 160" font-family="system-ui, sans-serif" font-size="15">
+  <rect width="640" height="160" rx="14" fill="#f6f5f2"/>
+  <g fill="#fff" stroke="#d8d4cc" stroke-width="1.5">
+    <rect x="24" y="40" width="168" height="80" rx="10"/>
+    <rect x="236" y="40" width="168" height="80" rx="10"/>
+    <rect x="448" y="40" width="168" height="80" rx="10"/>
+  </g>
+  <g fill="none" stroke="#8a857c" stroke-width="2">
+    <path d="M196 80h32m-8-6 8 6-8 6"/>
+    <path d="M408 80h32m-8-6 8 6-8 6"/>
+  </g>
+  <g fill="#2b2a27" text-anchor="middle">
+    <text x="108" y="76" font-weight="600">Address</text>
+    <text x="108" y="98" fill="#6f6a62" font-size="13">autocomplete</text>
+    <text x="320" y="76" font-weight="600">Delivery</text>
+    <text x="320" y="98" fill="#6f6a62" font-size="13">by Friday</text>
+    <text x="532" y="76" font-weight="600">Pay</text>
+    <text x="532" y="98" fill="#6f6a62" font-size="13">now or later</text>
+  </g>
+</svg>

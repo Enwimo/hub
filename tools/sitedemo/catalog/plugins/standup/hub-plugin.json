@@ -1,0 +1,8 @@
+{
+  "name": "standup",
+  "description": "A morning digest of what every agent did overnight and what waits for you, in one panel",
+  "why": "One look in the morning instead of opening every session",
+  "version": "0.3.0",
+  "hub": "^1.1",
+  "web": "main.js"
+}

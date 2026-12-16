@@ -31,6 +31,16 @@ class AnswerTest {
     }
 
     @Test
+    fun theProxysOwnPathsAreAnsweredHereNeverByTheHubOnEitherPort() {
+        val f = Files()
+        assertEquals(Answer.Route.App(true), Answer.route(true, "GET", "/__app/kv?keys=route", "", f))
+        assertEquals(Answer.Route.App(true), Answer.route(true, "PUT", "/__app/kv/drafts", "", null))
+        assertEquals(Answer.Route.App(false), Answer.route(false, "GET", "/__app/kv?keys=route", "", f))   // Files: 404
+        assertEquals(hub(null), Answer.route(true, "GET", "/api/__app/kv", "", null))   // only at the start of the path
+        assertEquals(listOf<String>(), f.asked)
+    }
+
+    @Test
     fun theFirstAskOfAKeptFileWithACopyInItsLanguageIsAnsweredFromThePhone() {
         val f = Files(copies = mapOf("doc" to "el"), any = true)
         val r = Answer.route(true, "GET", "/", "el", f)

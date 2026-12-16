@@ -7,8 +7,9 @@ import { failedOnce } from "./backoff.js";
 import { feedSkeletonDone } from "./skeleton.js";
 
 const LIMIT = 400;   // feed rows kept in page memory per session; older ones load on scroll (/api/history)
-// the feeds of this many sessions stay in the page's memory (never on disk: a conversation is not kept in the browser's storage;
-// only the phone app keeps a few last rows for its first screen, in the hub's own store it deletes at unpairing — appcache.js):
+// the feeds of this many sessions stay in the page's memory (a conversation is not kept in a browser's storage; only the phone
+// app keeps feeds on the phone: a few last rows for its first screen in the hub's own WebView store — appcache.js — and, with
+// its own store of the page's data, these feeds whole, sealed with the hub's key — appplace.js; both deleted at unpairing):
 // the chat opened a moment ago, or gone back to, is drawn at once and asks the core only for what is new; the one that has not
 // been looked at for the longest goes when an eleventh is opened
 const KEEP = 10;

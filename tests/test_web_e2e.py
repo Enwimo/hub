@@ -27,7 +27,8 @@ from tests.fakes import cut
 CHROME = testchrome.find()   # HUB_TEST_CHROME, else headless-shell / Chrome for Testing, else the system Chrome (with its
 # own profile; never on macOS); none: tests skipped
 CDP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "e2e", "cdp.mjs")
-READY = bool(CHROME) and shutil.which("node")
+NODE, NODE_WHY = testchrome.node()   # Node 22+ (global WebSocket, navigator); an older one: skipped with the reason
+READY = bool(CHROME) and bool(NODE)
 # the Plugins page keeps its long lists (the catalog, the Claude and Codex plugins, the marketplaces, the rest of the installed)
 # behind rows that open in place: a page step that reads the text opens them first
 OPEN_JS = "document.querySelectorAll('main details.plugin-fold').forEach((d) => { d.open = true; })"
@@ -59,7 +60,7 @@ def free_port():
         return s.getsockname()[1]
 
 
-@unittest.skipUnless(READY, f"node is needed; {testchrome.INSTALL}")
+@unittest.skipUnless(READY, testchrome.missing(CHROME, NODE_WHY))
 def inherited_test(test):
     """The test is written in a base class, not in the class that runs it: one of test_web.WebTest (it runs there, on the
     bare server) or of PageInChrome run under a subclass of it (it runs in PageInChrome; load_tests never ran it in a subclass,
@@ -134,7 +135,7 @@ class PageInChrome(test_web.WebTest):
     def page(self, *steps):
         if self.zone:   # its step goes first and is not among the results: the steps keep their numbers
             steps = ({"tz": self.zone}, *steps)
-        r = subprocess.run(["node", CDP, str(self.cdp), json.dumps(list(steps))], capture_output=True, text=True,
+        r = subprocess.run([NODE, CDP, str(self.cdp), json.dumps(list(steps))], capture_output=True, text=True,
                            encoding="utf-8", **waiting.steps_helper())   # node writes UTF-8; Windows' default code page garbles the page's text
         self.assertEqual(r.returncode, 0, f"step failed: {r.stdout}\nscreen:\n{r.stderr[:1500]}")
         got = json.loads(r.stdout)
@@ -1278,6 +1279,61 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_CACHE},
                         {"wait": "Answer of the new conversation", "ms": 15000}, {"eval": self.FEED_ASKED})
         self.assertIn("0", got[-1]["eval"], "a conversation the kept rows are not of: its whole feed")
+
+    # the app with its own store of the page's data (AgentsHubData/1, spec d3626933): its proxy's /__app/kv played here
+    # by a store in this origin's localStorage under test.kv (the real one is the app's disk) — it outlives the page
+    APP_DATA = APP_CACHE.replace("AgentsHubCache/1", "AgentsHubCache/1 AgentsHubData/1") + (
+        "{ const real = window.fetch, all = () => JSON.parse(localStorage.getItem('test.kv') || '{}');"
+        "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href);"
+        "    if (!p.pathname.startsWith('/__app/kv')) return real(url, init);"
+        "    const kv = all();"
+        "    if (p.pathname === '/__app/kv') { const names = (p.searchParams.get('keys') || '').split(','), values = {};"
+        "      for (const [k, v] of Object.entries(kv)) if (names.some((n) => n.endsWith('.*') ? k.startsWith(n.slice(0, -1)) : n === k)) values[k] = v;"
+        "      return new Response(JSON.stringify({ values }), { status: 200 }); }"
+        "    const name = decodeURIComponent(p.pathname.slice('/__app/kv/'.length));"
+        "    if (init.method === 'PUT') kv[name] = init.body; else delete kv[name];"
+        "    localStorage.setItem('test.kv', JSON.stringify(kv)); return new Response(null, { status: 204 }); }; }")
+    # the row at the top of the open feed and its offset (appplace.js rowAt)
+    TOP_ROW = ("(() => { const f = document.querySelector('main .feed'), top = f.getBoundingClientRect().top;"
+               " for (const n of f.querySelectorAll('[data-key]:not(.md *)')) { const r = n.getBoundingClientRect();"
+               " if (r.bottom > top) return [n.dataset.key, Math.round(r.top - top)]; } return null; })()")
+
+    def test_the_app_killed_comes_back_to_the_chat_the_place_and_the_draft_with_no_hub_to_answer(self):
+        # the phone app killed in the background (spec d3626933 §1: a cold start at the hub's root, the chat and the
+        # reading place lost, the draft kept where it was not seen): the app's own store brings back the chat that was
+        # open, the row the reader was at — by its key, from the rows the app kept — and so the draft in its field,
+        # all before the hub answers
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", **self.OWNER)
+        self.ev("session.started", "a", session_id="s-a")
+        for i in range(24):
+            self.ev("session.said", "a", text=f"Paragraph {i}: " + "a line of text " * 30)
+        root, url = f"http://127.0.0.1:{self.port}/", f"http://127.0.0.1:{self.port}/#/s/a"
+        up = ("(() => { const f = document.querySelector('main .feed'); f.scrollTop = Math.round(f.scrollHeight / 3); "
+              "f.dispatchEvent(new Event('scroll')); return 1; })()")
+        kept = "JSON.parse(localStorage.getItem('test.kv') || '{}')"
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA}, {"wait": "Paragraph 23", "ms": 15000},
+                        {"sleep": 600}, {"eval": up}, {"sleep": 900}, {"eval": self.TOP_ROW},
+                        {"eval": self.fn(self.TYPE, "#msg", "half a phrase about the pier")},
+                        {"sleep": 3000}, {"eval": kept})
+        place, store = got[6]["eval"], got[-1]["eval"]
+        self.assertTrue(place and place[0], got)
+        self.assertEqual(store.get("route"), "#/s/a")
+        self.assertEqual(json.loads(store["anchor"])["key"], place[0], store.get("anchor"))
+        self.assertTrue(any(k.startswith("feeds.") for k in store), list(store))
+        # the cold start: the window at the hub's root, no hub on the other end
+        got = self.page({"go": "about:blank"}, {"go": root, "init": self.APP_DATA + self.NO_STREAM},
+                        {"until": "location.hash === '#/s/a' && document.documentElement.classList.contains('from-cache')"
+                                  " && !!document.querySelector('.feed')?.textContent.includes('Paragraph 23')", "ms": 8000},
+                        {"sleep": 1200}, {"eval": self.TOP_ROW}, {"eval": "document.querySelector('#msg')?.value"})
+        self.assertTrue(got[2]["until"], "the chat that was open, drawn from the kept hub")
+        self.assertEqual(got[4]["eval"][0], place[0], (place, got[4]["eval"]))
+        self.assertLessEqual(abs(got[4]["eval"][1] - place[1]), 2, (place, got[4]["eval"]))
+        self.assertEqual(got[5]["eval"], "half a phrase about the pier")
+        # a browser keeps none of it, and opens the root as always
+        got = self.page({"go": "about:blank"}, {"go": root}, {"until": "!!document.getElementById('list')", "ms": 15000},
+                        {"sleep": 1500}, {"eval": "location.hash"})
+        self.assertNotEqual(got[-1]["eval"], "#/s/a")
+        self.assertEqual(self.sent(), [])
 
     # the app's kept entry made two ways from the live page: the whole snapshot (what the store held before) and the first
     # screen's view (appcache.pack); window.__kept — the feeds kept, once both are in the store
@@ -12578,7 +12634,11 @@ class PageInChrome(test_web.WebTest):
         self.assertFalse(still, got)
         self.assertEqual(where, "#/s/a", got)
         # a run() that opens another chat: the page stays there, the menu's step is not given back over it
-        got = self.page(*self.PHONE, {"eval": "window.__ran = null; window.__nav = true; 1"},
+        # (the row above was cloned by hand: a clone has no entry the feed keeps for its rows (feed.js messageOf), the feed
+        # itself builds a row anew with it; a fresh page gives the feed's own rows)
+        got = self.page(*self.PHONE, {"go": "about:blank"}, {"go": url, "init": self.APP}, {"wait": "Report ready"},
+                        {"until": "window.__ready === true", "ms": 8000},
+                        {"eval": "window.__ran = null; window.__nav = true; 1"},
                         {"press": ".feed .row.out .md", "ms": 650}, {"until": "!!document.querySelector('.msg-menu.on')", "ms": 3000},
                         {"eval": tap}, {"until": "!!window.__ran && location.hash === '#/s/b'", "ms": 3000}, {"sleep": 500},
                         {"eval": "[!!document.querySelector('.msg-menu.on'), location.hash, (history.state || {}).hubMsgMenu || null]"})
@@ -33179,6 +33239,45 @@ class CleanTheme(PageInChrome):
             self.assertEqual(steps[-1]["errors"], [], loud)
         self.assertGreaterEqual(got[True][6]["eval"]["tall"], 20, got[True][6])   # speech: the bars rise
         self.assertLessEqual(got[False][6]["eval"]["tall"], 5, got[False][6])     # silence: the floor
+
+    def test_the_record_button_of_a_recording_stays_inside_the_card_on_a_narrow_phone(self):
+        # A 320 phone: the recording row «+ ✕ Done wave 0:02» pushed the record button (the one that sends) past the card's edge —
+        # off the screen with the larger text size, to x = 1 right to left; a tap there missed it. Now «Done» keeps its mark, then
+        # the wave goes (fit.js, REC_STEPS): the button ends inside the card and takes a tap at its centre; ✕, «Done» and, at these sizes, the time stay
+        from unittest import mock
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        mic = "form.composer .btn.round.mic"
+        stub = ("(() => { navigator.permissions.query = () => Promise.resolve({state: 'granted'});"
+                " navigator.mediaDevices.getUserMedia = () => { const c = new AudioContext({sinkId: {type: 'none'}}),"
+                " o = c.createOscillator(), d = c.createMediaStreamDestination(); o.connect(d); o.start(); c.resume();"
+                " return Promise.resolve(d.stream); }; return 1; })()")
+        look = ("(() => { const card = document.querySelector('form.composer.rec'), stop = card?.querySelector('.bar > .btn.round.stop');"
+                " if (!stop) return null; const c = card.getBoundingClientRect(), s = stop.getBoundingClientRect(),"
+                " hit = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2),"
+                " seen = (q) => !!card.querySelector(q)?.getClientRects().length;"
+                " return {inside: s.left >= c.left - 0.5 && s.right <= c.right + 0.5 && s.left >= 0 && s.right <= innerWidth,"
+                " hit: !!hit && stop.contains(hit), cancel: seen('.recstrip > .rec-cancel'), clock: seen('[data-rec-clock]'),"
+                " name: card.querySelector('.recstrip > .rec-done')?.textContent.trim() || null, dir: getComputedStyle(card).direction,"
+                " scale: getComputedStyle(document.documentElement).getPropertyValue('--ui-scale').trim()}; })()")
+        seen = {}
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            for rtl in (False, True):   # right to left as the class's other mirrored checks do it: the page's dir, set before the recording
+                mirror = "document.documentElement.dir = 'rtl'" if rtl else "0"
+                for scale in ("1.0667", "1.3333"):   # the text size is read on a document's load: each pass loads the page anew
+                    got = self.page({"local": {"hub.textScale": scale}}, {"size": [320, 700]}, {"touch": True},
+                                    {"go": "about:blank", "look": None}, self.go("#/s/a"),
+                                    {"until": f"!!document.querySelector('{mic}')", "ms": 8000}, {"eval": f"({mirror}, {stub})"}, {"mclick": mic},
+                                    {"until": "!!document.querySelector('form.composer.rec .recstrip [data-rec-clock]')", "ms": 5000},
+                                    {"sleep": 600}, {"eval": look}, {"errors": 300})
+                    self.assertTrue(got[8]["until"], (rtl, scale, got))
+                    seen[rtl, scale] = got[10]["eval"]
+                    self.assertEqual(got[-1]["errors"], [], (rtl, scale))
+        for key, g in seen.items():
+            self.assertEqual({k: g[k] for k in ("inside", "hit", "cancel", "clock")}, {"inside": True, "hit": True, "cancel": True, "clock": True}, key)
+            self.assertTrue(g["name"], key)   # «Done» as a mark keeps its words as its name
+            self.assertEqual(g["dir"], "rtl" if key[0] else "ltr", key)
+            self.assertAlmostEqual(float(g["scale"] or 0), float(key[1]), 3, (key, g))   # the pass measures the text size it set
 
     # The bottom row of the field (fit.js): buttons a plugin puts in the row itself, after the spacer, with a class of its own
     # (PR #170). PLUG(n, ghost) puts n of them there and keeps them there on every redraw (the core's composer brings the row

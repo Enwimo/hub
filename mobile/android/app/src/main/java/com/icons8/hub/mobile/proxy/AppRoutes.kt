@@ -24,6 +24,11 @@ object AppRoutes {
     const val PREFIX = "/__app/"
     /** The names one GET may ask for. */
     const val MOST_NAMES = 200
+    /** The page's number of a change (appdata.js): the older of two writes of a name never lands over the newer. */
+    const val ORDER = "X-Hub-Order"
+
+    /** A request's order (its X-Hub-Order), 0 when it has none or it is not a number. */
+    fun order(header: String?): Long = header?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
 
     class Answer(val status: Int, val body: ByteArray = ByteArray(0), val headers: List<Pair<String, String>> = emptyList()) {
         val type get() = if (body.isEmpty()) null else "application/json"
@@ -37,31 +42,34 @@ object AppRoutes {
         listOf(Outbox.KEPT_HEADER to "kept"))
 
     /** `marked`: the request carries X-Hub, as the hub wants of every change (a form or a link of another origin cannot
-     *  set it): a change without it is refused, 403. */
-    fun answer(store: DataStore?, outbox: Outbox?, method: String, target: String, body: ByteArray?, marked: Boolean): Answer {
+     *  set it): a change without it is refused, 403. `order` — X-Hub-Order of a change of /__app/kv (DataStore.put),
+     *  0 when there is none. */
+    fun answer(store: DataStore?, outbox: Outbox?, method: String, target: String, body: ByteArray?, marked: Boolean,
+               order: Long = 0): Answer {
         val path = target.substringBefore('?')
         if (method != "GET" && !marked) return error(403, "x_hub")
-        if (path == "/__app/kv" || path.startsWith("/__app/kv/")) return store?.let { kv(it, method, path, target, body) } ?: error(404, "not_found")
+        if (path == "/__app/kv" || path.startsWith("/__app/kv/")) return store?.let { kv(it, method, path, target, body, order) } ?: error(404, "not_found")
         if (path == "/__app/outbox" || path.startsWith("/__app/outbox/")) return outbox?.let { outbox(it, method, path) } ?: error(404, "not_found")
         return error(404, "not_found")
     }
 
-    private fun kv(store: DataStore, method: String, path: String, target: String, body: ByteArray?): Answer {
+    private fun kv(store: DataStore, method: String, path: String, target: String, body: ByteArray?, order: Long): Answer {
         if (path == "/__app/kv") {
             if (method != "GET") return error(405, "method")
             val q = target.substringAfter('?', "").split('&').map { it.split('=', limit = 2) }
                 .firstOrNull { it[0] == "keys" }?.getOrNull(1) ?: ""
             val names = decode(q).split(',').filter { it.isNotEmpty() }
-            if (names.size > MOST_NAMES || names.any { !DataStore.NAME.matches(it.removeSuffix(".*")) }) return error(400, "bad_name")
+            if (names.size > MOST_NAMES || names.any { !pageName(it.removeSuffix(".*")) }) return error(400, "bad_name")
             val values = JSONObject()
             for ((k, v) in store.get(names)) values.put(k, String(v, Charsets.UTF_8))
             return Answer(200, JSONObject().put("values", values).toString().toByteArray())
         }
         val name = decode(path.removePrefix("/__app/kv/"))
+        if (method in setOf("PUT", "DELETE") && !pageName(name)) return error(400, "bad_name")
         return try {
             when (method) {
-                "PUT" -> { store.put(name, body ?: ByteArray(0)); Answer(204) }
-                "DELETE" -> { store.delete(name); Answer(204) }
+                "PUT" -> { store.put(name, body ?: ByteArray(0), order); Answer(204) }
+                "DELETE" -> { store.delete(name, order); Answer(204) }
                 else -> error(405, "method")
             }
         } catch (e: DataStore.BadName) {
@@ -95,6 +103,25 @@ object AppRoutes {
     private fun json(e: Outbox.Entry) = JSONObject().put("id", e.id).put("at", e.at).put("target", e.target)
         .put("state", e.state).put("status", e.status).put("body", String(e.body, Charsets.UTF_8))
         .put("answer", String(e.answer, Charsets.UTF_8))
+
+    /** A name the page may keep under: the store's, but none of the outbox's (outbox.<id>: the app's own, written only
+     *  by the outbox — a page's value there would be sent to the hub as the owner's words). */
+    private fun pageName(name: String) = DataStore.NAME.matches(name) && name != Outbox.PREFIX &&
+        !name.startsWith(Outbox.PREFIX + ".")
+
+    /** The words of a status the proxy answers itself. */
+    fun reason(status: Int) = when (status) {
+        200 -> "OK"
+        204 -> "No Content"
+        400 -> "Bad Request"
+        403 -> "Forbidden"
+        404 -> "Not Found"
+        405 -> "Method Not Allowed"
+        413 -> "Payload Too Large"
+        503 -> "Service Unavailable"
+        507 -> "Insufficient Storage"
+        else -> "Error"
+    }
 
     private fun decode(s: String) = try { URLDecoder.decode(s, "UTF-8") } catch (e: Exception) { "\u0000" }
 
