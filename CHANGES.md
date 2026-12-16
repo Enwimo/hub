@@ -33,6 +33,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Tests only: the supervised-browser test no longer depends on the Chrome installed on the machine (a newer one made it
   red), and the message-menu page test opens its second menu on a fresh page. Nothing changes for a running hub
   — thanks: @visualpharm (PR #203)
+- Clean on a narrow phone: while you record a voice message, the send button stays inside the input card, with a
+  larger text size and in right-to-left languages too. When the row runs out of room, "Done" becomes a tick, then the
+  sound wave hides, then the clock. Wider screens and Classic look as before. Reload the page, no restart needed
+  — thanks: @visualpharm (PR #202)
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
