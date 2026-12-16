@@ -17,7 +17,7 @@ import { settingsView, settingsListScreen, settingsBackTo, narrowScreen, setting
 import { hubView, busNews } from "./hubs.js";
 import { jumpDown } from "./jumpdown.js";
 import { boardChoices, boardFrame, boardOpen, boardSwitch, markOpen } from "./boards.js";
-import { extView, extToolbar, extHide, extHold, extLoading, focusSearch, loadExtensions, registerBuiltIn, routeOf, slotNodes, viewBack } from "./ext.js";
+import { extView, extToolbar, extHide, extHold, extLoading, focusSearch, loadExtensions, registerBuiltIn, routeOf, sessionActions, slotNodes, viewBack } from "./ext.js";
 import { applySavedTheme, reconcileSavedTheme, themeFromLink } from "./themes.js";
 import { applySavedTextScale } from "./textscale.js";
 import { updatesView } from "./updates.js";
@@ -279,7 +279,7 @@ function head(s) {
     if (asked) h.lastChild.disabled = true;
   } else stoppedExecutor(s);   // asleep: a woken one gets a working button at once
   // dangerous actions go into the "More" menu, not next to "Stop" with the same weight; chips that did not fit go there too
-  const menu = [...more.map((x) => x.item)];
+  const menu = [...sessionActions(s), ...more.map((x) => x.item)];   // plugins' items first (1.48: the panel "Files")
   // its turn was cut by a limit (core limit_cut): "Resume" continues it now, before the planned time; while the window is
   // still closed the core says so (409) and the session keeps waiting. A server without "session.resume" in its features
   // (older than API 1.36) has no such endpoint: no item. A second press while the first one is on its way posts nothing

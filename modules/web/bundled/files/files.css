@@ -73,6 +73,24 @@
 .flib-row .flib-head { padding: 6px 8px; }
 .flib-row .flib-img, .flib-row .flib-badge { width: 48px; height: 48px; flex: none; border-radius: 10px; object-fit: cover; }
 
+/* a chat's panel (session.aside): the list of the chat's files, or a document in the embedded "Files" window */
+.flib-panel { min-height: 0; display: flex; flex-direction: column; background: var(--background); }
+.flib-plist, .flib-pfile { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.flib-plist { overflow: auto; padding-bottom: 12px; }
+.flib-ptop { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border); flex: none; }
+.flib-pname { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flib-ptop .flib-n { flex: none; }
+.flib-ptools { display: flex; gap: 8px; padding: 10px 16px 0; }
+.flib-psearch { flex: 1; min-width: 0; height: 34px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--muted); color: var(--foreground); font: inherit; padding: 0 10px; }
+.flib-panel .flib-tabs { padding: 8px 16px 4px; }
+.flib-panel .flib-list { padding: 0 8px; }
+.flib-day { margin: 10px 8px 2px; font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+.flib-pall { margin: 8px 16px 0; align-self: flex-start; border: 0; background: none; color: var(--primary); font: inherit;
+  cursor: pointer; padding: 6px 0; }
+.flib-frame { flex: 1; width: 100%; border: 0; min-height: 0; background: var(--background); }
+
 /* a phone (and a book fold): the groups are a choice above the tiles, the search field is the view's own */
 @media (max-width: 760px) {
   .flib { grid-template-columns: minmax(0, 1fr); }

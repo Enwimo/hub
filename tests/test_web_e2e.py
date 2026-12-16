@@ -4518,8 +4518,9 @@ class PageInChrome(test_web.WebTest):
         opened = json.loads(got[4]["eval"])
         self.assertEqual(opened[:3], ["menu", "true", "menu"])
         self.assertGreater(opened[3], 0)
-        self.assertEqual(opened[4], "menuitem")                       # focus is on the item
-        self.assertEqual(got[7]["eval"], "menuitem")                  # the arrow does not move focus out of the menu
+        items = ("menuitem", "menuitemcheckbox")   # the first item may be one with a check ("Files" of a chat, Plugin API 1.48)
+        self.assertIn(opened[4], items)                               # focus is on the item
+        self.assertIn(got[7]["eval"], items)                          # the arrow does not move focus out of the menu
         closed = json.loads(got[-1]["eval"])
         self.assertEqual((closed[1], closed[3], closed[5]), ("false", 0, True))   # Esc closed the menu and returned focus to the button
 
@@ -19664,7 +19665,8 @@ class PageInChrome(test_web.WebTest):
         self.ev("session.said", "maps", text="The map is ready")
         look = ("[document.querySelector('.side').hidden, document.querySelector('#app').classList.contains('with-side'),"
                 " !!document.querySelector('.side-toggle'), document.querySelector('.grip.right').hidden,"
-                " document.querySelector('.side').childElementCount]")
+                # the preinstalled "Files" keeps an empty, hidden root there until its panel is opened (Plugin API 1.48)
+                " [...document.querySelector('.side').children].filter((c) => !c.hidden).length]")
         url = f"http://127.0.0.1:{self.port}/#/s/maps"
         for width in (1400, 600):
             got = self.page({"shot": os.path.join(self.profile, f"s{width}.png"), "width": width, "height": 800}, {"go": url},
@@ -23191,7 +23193,7 @@ class PageInChrome(test_web.WebTest):
         picture an agent sent, a document it named — with the counts of the tabs, the image tab filters; on a phone the
         groups are a choice above the tiles and the column is gone."""
         d = tempfile.mkdtemp(prefix="library-")
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)   # portable: a temp folder of two plain files
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
         with open(os.path.join(d, "cmp.png"), "wb") as f:
             f.write(png)
@@ -23221,6 +23223,41 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[8]["eval"], ["cmp.png"], got)
         self.assertEqual(got[9]["eval"], "Before and after", got)
         self.assertEqual(got[-2]["eval"], ["none", "flex", True], got)
+        self.assertEqual(got[-1]["errors"], [])
+
+    def test_the_files_of_a_chat_open_from_its_more_menu(self):
+        """A chat's "Files" panel: the first item of the chat's "More" menu opens it (no button of its own in the header);
+        it lists this chat's files only, the item shows it checked, × closes it and the panel is gone."""
+        d = tempfile.mkdtemp(prefix="library-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)   # portable: a temp folder of two plain files
+        for name in ("a.md", "b.md"):
+            with open(os.path.join(d, name), "w") as f:
+                f.write("x\n")
+        for s in ("a", "b"):
+            self.ev("session.requested", s, session_id="s-" + s, cwd=d)
+            self.ev("session.started", s, session_id="s-" + s)
+        self.ev("session.said", "a", text=f"Notes: {os.path.join(d, 'a.md')}")
+        self.ev("session.said", "b", text=f"Other notes: {os.path.join(d, 'b.md')}")
+        self.settle()
+        items = ("[...document.querySelectorAll('.head .menu [role^=menuitem]')].filter((b) => b.offsetParent)"   # what is seen
+                 ".map((b) => [b.textContent.trim(), b.getAttribute('aria-checked')])")
+        pick = "([...document.querySelectorAll('.head .menu [role^=menuitem]')].find((b) => b.textContent.trim() === 'Files').click(), 1)"
+        rows = "[...document.querySelectorAll('.side:not([hidden]) .flib-panel .flib-row .flib-name')].map((n) => n.textContent)"
+        got = self.page({"local": {"hub.files.panel": "0"}}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                        {"until": "!!document.querySelector('.head .menu-btn')"},
+                        {"eval": "[!!document.querySelector('.side:not([hidden])'), (document.querySelector('.head .menu-btn').click(), 1)]"},
+                        {"until": "document.querySelectorAll('.head .menu [role^=menuitem]').length > 0"}, {"eval": items},
+                        {"eval": pick}, {"until": f"{rows}.length === 1", "ms": 15000}, {"eval": rows},
+                        {"eval": "(document.querySelector('.head .menu-btn').click(), 1)"},
+                        {"until": "document.querySelectorAll('.head .menu [role^=menuitem]').length > 0"}, {"eval": items},
+                        {"eval": "(document.querySelector('.flib-panel .flib-ptop .flib-ib').click(), 1)"},
+                        {"until": "!document.querySelector('.side:not([hidden]) .flib-panel')"},
+                        {"eval": "!!document.querySelector('.side:not([hidden])')"}, {"errors": 300})
+        self.assertEqual(got[3]["eval"][0], False, got)                                  # no panel before the item
+        self.assertEqual(got[5]["eval"][0][0], "Files", got)                             # the first item of the menu
+        self.assertEqual(got[8]["eval"], ["a.md"], got)                                  # this chat's files only
+        self.assertEqual(next(x for x in got[11]["eval"] if x[0] == "Files")[1], "true", got)   # checked while open
+        self.assertEqual(got[-2]["eval"], False, got)                                    # × closes it
         self.assertEqual(got[-1]["errors"], [])
 
     def test_the_days_of_usage_keep_inside_their_columns_on_a_phone(self):

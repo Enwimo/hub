@@ -91,7 +91,7 @@ function preview(hub, it, w) {
 }
 
 // a tile: the preview (a picture, a video's frame) or a badge, the name, the caption, "who, when, how"
-export function tile(hub, it, { list, row = false, agent = true, onMenu } = {}) {
+export function tile(hub, it, { list, row = false, agent = true, onMenu, onOpen } = {}) {
   const b = hub.el("button", row ? "flib-row" : "flib-tile");
   b.type = "button";
   b.dataset.kind = it.kind;
@@ -110,7 +110,7 @@ export function tile(hub, it, { list, row = false, agent = true, onMenu } = {}) 
   if (row || !pic) head.append(txt); else b.append(txt);
   if (row || !pic) b.prepend(head);
   b.title = it.path;
-  b.addEventListener("click", () => open(it, list(), hub));
+  b.addEventListener("click", () => (onOpen ? onOpen(it) : open(it, list(), hub)));
   if (onMenu) b.addEventListener("contextmenu", (e) => { e.preventDefault(); onMenu(it, b); });
   return b;
 }

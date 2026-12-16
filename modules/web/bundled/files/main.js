@@ -3,6 +3,7 @@
 // plugin: a view of the ☰ menu (#/x/files), on the place of the feed; the groups by agent on the left (on a phone — a
 // choice above the tiles), the tabs by type with their counts, the page's search field, tiles or a list.
 import * as lib from "./lib.js";
+import registerPanel from "./panel.js";   // a chat's "Files" panel, from the chat's "More" menu
 
 let hub = null;
 const el = (...a) => hub.el(...a);
@@ -248,5 +249,9 @@ export default function register(h) {
     },
     show() { reload(); tick(); },
     hide() { clearTimeout(timer); },
+    open(r, params) {   // "All the agent's files" of a chat's panel: hub.go("files", { group: "agent:<name>" })
+      if (typeof params?.group === "string" && params.group && params.group !== q.group) { q.group = params.group; q.type = "all"; reload(); }
+    },
   });
+  if (hub.capabilities?.sessionActions) registerPanel(hub);   // an older page has no item in the chat's menu for it
 }
