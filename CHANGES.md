@@ -97,6 +97,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   the field as a wall of text. What you type or dictate is never folded, a shorter paste stays as it is. In a linked
   hub's chat a paste stays text up to the bus chat's text limit (8 KB) and only a longer one becomes a file. Reload the
   page, no restart needed — thanks: @Eugenius-S (PR #193)
+- Settings, Plugins: the "Hide" button on the green notice after a plugin update and the "Update all" button no longer
+  blink under a still mouse while the hub works. The tab was put into a new container about once a second, and the "Update
+  all" button was built again with it, so the button under the mouse lost its hover colour and faded it in again. The
+  tab now stays in its own container, and the bands above the list change only when their text changes. Other tabs of
+  Settings that keep their state (Main, Accounts, Secrets, External hubs, Look) stay in their container too. Reload the
+  page after the update, no restart needed — thanks: @eniwito (PR #209)
 - A session that needs a key or a password you keep nowhere in the hub yet now asks for it with a card in its feed: you
   type the value right into the card, it goes straight into Settings → Secrets, and the session gets only the secret's
   name. For a new secret you see the sites and whether commands may have it, as the session asked, and can untick them;
