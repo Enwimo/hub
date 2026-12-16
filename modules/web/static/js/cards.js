@@ -109,12 +109,63 @@ export function toolCard(s, r) {
   const why = reasonInput(), err = errorLine(), btns = el("div", "btns");
   const yes = button("primary", "allow", t("web.cards.connect")), no = button("", "deny", t("web.cards.decline"));
   // the question was withdrawn — the card is frozen (dock.js freeze), deliver sends nothing from it
+  // what the owner was shown goes with the press: the core grants only while it holds (spec d3716993: core/tools.shown_now)
   const act = (action, b) => deliver(f, `${s.name}:tool:${r.tool}`, "/api/tools",
-    { session: s.name, tool: r.tool, action, reason: why.value }, b.textContent, (e) => { err.textContent = e; }, false);
+    { session: s.name, tool: r.tool, action, reason: why.value, ...shownOf(r, info) }, b.textContent,
+    (e) => { err.textContent = e; }, false);
   yes.addEventListener("click", () => act("approve", yes));
   no.addEventListener("click", () => act("deny", no));
   btns.append(yes, no);
   f.append(why, err, btns);
+  return f;
+}
+
+// the request's id and the fingerprint of what the card showed (an older server gives neither: the press is as before)
+const shownOf = (r, info) => ({ ...(Number.isInteger(r.rid) ? { rid: r.rid } : {}), ...(info.fp ? { fp: info.fp } : {}) });
+
+// several tools one session waits on (spec d3716993 §3.4): one card, a row each with its own "Connect" and "Refuse", and
+// "Connect all shown" — exactly the rows on the screen: the core approves only what it still holds as shown, the answer
+// says how each one went
+export function toolsCard(s, reqs) {
+  const f = el("form", "card tools-card");
+  const head = el("div", "card-head");
+  head.append(el("h3", null, t("web.cards.tools_title", { name: sessionName(s.name), count: reqs.length })));
+  f.append(head);
+  const err = errorLine();
+  const rows = reqs.map((r) => {
+    const info = S.snap.catalog[r.tool] || {};
+    const row = el("div", "tools-card-row");
+    const what = el("div", "tools-card-what");
+    const risk = (info.risk || []).map((x) => RISKS[x] || x).join(", ");
+    what.append(el("b", null, r.tool), ...(risk ? [el("span", "tools-card-risk", risk)] : []),
+      el("p", "hint", [info.description, r.why ? t("web.cards.why", { why: r.why }) : "",
+        (info.runs || []).length ? t("web.cards.runs", { list: info.runs.join("; ") }) : ""].filter(Boolean).join(", ")));
+    const yes = button("primary", "allow", t("web.cards.connect")), no = button("", "deny", t("web.cards.decline"));
+    const done = (text) => { row.classList.add("sent"); yes.disabled = no.disabled = true; row.append(el("p", "sent-line", text)); };
+    yes.addEventListener("click", async () => {
+      const got = await post("/api/tools", { session: s.name, tool: r.tool, action: "approve", ...shownOf(r, info) });
+      if (got.error) err.textContent = got.error; else done(t("web.cards.tools_connected", { tool: r.tool }));
+    });
+    no.addEventListener("click", async () => {
+      const got = await post("/api/tools", { session: s.name, tool: r.tool, action: "deny" });
+      if (got.error) err.textContent = got.error; else done(t("web.cards.tools_refused", { tool: r.tool }));
+    });
+    const btns = el("div", "btns");
+    btns.append(yes, no);
+    row.append(what, btns);
+    row.__done = done;
+    return row;
+  });
+  const all = button("primary", "allow", t("web.cards.tools_all")), btns = el("div", "btns tools-card-all");
+  all.addEventListener("click", async () => {
+    const items = reqs.map((r) => ({ tool: r.tool, ...shownOf(r, S.snap.catalog[r.tool] || {}) }));
+    const got = await post("/api/tools", { session: s.name, action: "approve", items });
+    if (got.error && !got.data?.items) { err.textContent = got.error; return; }
+    const by = got.data?.items || {};
+    reqs.forEach((r, i) => { if (r.tool in by) rows[i].__done(by[r.tool] === "ok" ? t("web.cards.tools_connected", { tool: r.tool }) : String(by[r.tool]?.error ?? by[r.tool])); });
+  });
+  btns.append(all, el("span", "hint", t("web.cards.tools_all_hint", { count: reqs.length })));
+  f.append(...rows, err, btns);
   return f;
 }
 

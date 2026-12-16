@@ -49,7 +49,8 @@ class Web(unittest.TestCase):
         h = self.helper
         h.seed()
         snap = json.loads(h.req("GET", "/api/snapshot")[1])
-        self.assertEqual(snap["extensions"], [{"name": "flow", "main": "main.js", "css": ["flow.css"]},   # bundled Flow and Usage
+        self.assertEqual(snap["extensions"], [{"name": "flow", "main": "main.js", "css": ["flow.css"]},   # bundled Flow, Tools, Usage
+                                              {"name": "tools", "main": "main.js", "css": ["tools.css"]},
                                               {"name": "usage", "main": "main.js"},
                                               {"name": "hello", "main": "web/main.js"},
                                               {"name": "alice:hello", "main": "web/main.js"}])
