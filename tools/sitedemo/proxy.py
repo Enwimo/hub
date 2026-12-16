@@ -14,15 +14,17 @@ import time
 KEPT = ("/api/", "/i18n.json")
 
 
-def kept(path):
+def kept(path, more=()):
     bare = path.split("?")[0]
-    return bare in ("/", "/index.html", "/manifest.webmanifest") or bare.startswith(KEPT)
+    return bare in ("/", "/index.html", "/manifest.webmanifest") or bare.startswith(KEPT + tuple(more))
 
 
 class Recording:
-    """What the page got, by scene; shared by the proxy's threads."""
+    """What the page got, by scene; shared by the proxy's threads. `more`: other addresses of the server it keeps (the
+    pictures and the links of "Files")."""
 
-    def __init__(self):
+    def __init__(self, more=()):
+        self.more = tuple(more)
         self.lock = threading.Lock()
         self.entries = []
         self.scene, self.branch, self.t0 = "load", "", time.time()
@@ -72,9 +74,10 @@ def handler(upstream, rec):
             data = r.read()
             c.close()
             self.wfile.write(data)
-            if kept(self.path):
+            if kept(self.path, rec.more):
                 rec.add(method=self.command, path=self.path, body=(body or b"").decode("utf-8", "replace"),
-                        status=r.status, type=r.getheader("Content-Type") or "", resp=data.decode("utf-8", "replace"))
+                        status=r.status, type=r.getheader("Content-Type") or "", resp=data.decode("utf-8", "replace"),
+                        **({"location": r.getheader("Location")} if r.getheader("Location") else {}))
 
         def relay_stream(self, r, c):
             conn = id(self)

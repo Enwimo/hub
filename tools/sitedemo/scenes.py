@@ -96,13 +96,15 @@ def seed_nora():
             {"label": ANSWERS[2]}]}]}}))
     ev.append(_hub_says("web", "Build the new checkout behind a flag, mobile first"))
     ev += _turn("web", "Build the new checkout behind a flag…", [
-        ("edit", "src/checkout/Summary.tsx"), ("edit", "src/checkout/Address.tsx"),
+        ("edit", "/work/shop-web/src/checkout/Summary.tsx"), ("edit", "/work/shop-web/src/checkout/Address.tsx"),
         ("say", "Checkout is ready behind the `new_checkout` flag. Waiting for the final copy from Theo's studio.")])
     ev.append(_owner_says("infra", "Rotate the staging certificates"))
     ev += _turn("infra", "Rotate the staging certificates", [("bash", "terraform plan -target=module.staging_certs")])
     ev.append(_owner_says("docs", "Draft the changelog for the new checkout"))
     ev += _turn("docs", "Draft the changelog for the new checkout", [
-        ("result", "Changelog drafted: 6 entries, the new checkout at the top. I'll add the final copy when it lands.")])
+        ("edit", "/work/docs/CHANGELOG.md"),
+        ("result", "Changelog drafted in `CHANGELOG.md`: 6 entries, the new checkout at the top. The launch plan is in "
+                   "`plans/checkout-launch.md`. I'll add the final copy when it lands.")])
     ev += [_gist("web", "Checkout ready, waiting for the copy"), _gist("infra", "Rotating staging certificates"),
            _gist("api", "Waiting for you: index migration")]
     return ev
@@ -266,7 +268,7 @@ def _theo_reply(words, note):
                 _to_liaison("copy", CONTACT[THEO], words, thread="@thread"), *_liaison_sends(CONTACT[THEO], "@thread")]),
         ("inbox", NORA),
         (NORA, _turn("web", "Theo's studio sent the copy", [
-            ("edit", "src/checkout/copy.ts"),
+            ("edit", "/work/shop-web/src/checkout/copy.ts"),
             ("result", "Theo's studio sent the final copy: it is on the new checkout behind the `new_checkout` flag.")])),
     ]
 
@@ -320,6 +322,25 @@ PHONE = {NORA: {"server": "https://connect.example.com",
                 "device": {"id": "d-nora-iphone", "name": "Nora's iPhone", "model": "iPhone 16", "os": "iOS 19"}}}
 # a catalog of plugins the hub is connected to (Settings → Plugins): an invented one in tools/sitedemo/catalog
 CATALOG = {NORA: "catalog"}
+
+
+# "Files" of a hub (modules/files): its agents' folders with the invented files of tools/sitedemo/files/<hub>, and a
+# thread there — the owner's comment on a line of a file, the session's answer (the same exchange is in its feed)
+FILES = {NORA: {"comment": {"root": "docs", "path": "plans/checkout-launch.md", "session": "docs",
+                            "quote": "the error rate stays under 0.5%",
+                            "text": "Watch the share of pay-later orders too: if it jumps, hold the next step."},
+                "reply": "Added to the rule: a jump of more than 5 points in pay-later orders holds the next step."}}
+
+
+def comment_thread(hub):
+    """Before the visitor comes: the owner's comment in "Files" and the session's turn on it. Items as prelude()."""
+    got = FILES.get(hub)
+    if not got:
+        return []
+    c = got["comment"]
+    return [("comment", hub, c),
+            (hub, _turn(c["session"], f"A comment on {c['path']}", [
+                ("edit", f"/work/{c['root']}/{c['path']}"), ("result", got["reply"])]))]
 
 
 # the first page each hub's browser opens (Theo's is his phone: the session the card is in)

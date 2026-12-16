@@ -64,12 +64,13 @@ def scene_of(entries, scene, state, work):
             data = json.dumps(msg, ensure_ascii=False)
             state = fold(state, e["event"], data)
             out["stream"].append([e["t"], e["event"], data])
-        elif "localized" in e:
-            continue   # the page in other languages (first(), lang)
+        elif "localized" in e or "files" in e:
+            continue   # the page in other languages (first(), lang); "Files" (tools/sitedemo/files.py)
         elif "timelines" in e:
             out["timelines"] = clean.deep(json.loads(clean.text(json.dumps(e["timelines"], ensure_ascii=False), work)))
         elif e["path"].split("?")[0] not in ("/", "/index.html", "/i18n.json", "/api/stream", "/manifest.webmanifest"):
-            out["http"].append([e["method"], e["path"], e["body"], e["status"], e["type"], answer(e["resp"], work)])
+            out["http"].append([e["method"], clean.text(e["path"], work), clean.text(e["body"], work), e["status"],
+                                e["type"], answer(e["resp"], work)])
     out["state"] = state
     return out, state
 

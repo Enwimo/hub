@@ -22,6 +22,23 @@
     window.hubSwitch = { postMessage() {} };
   }
 
+  // ---- "Files": the folder files/ of the demo on an address of its own, as the hub's "Files" is a process on its own
+  // port — the next port of this page's (a local show), or the address the build was given (a site: the page takes
+  // it by window.__hubFilesOrigin, static/js/origin.js). A link there carries the language of this page (hl)
+  const ownPort = Number(location.port || (location.protocol === "https:" ? 443 : 80));
+  const FILES_ORIGIN = P.origins?.files || `${location.protocol}//${location.hostname}:${ownPort + 1}`;
+  const FILES_PORT = Number(new URL(FILES_ORIGIN).port || (FILES_ORIGIN.startsWith("https:") ? 443 : 80));
+  if (P.origins?.files) window.__hubFilesOrigin = P.origins.files;
+  const toFiles = (e) => {
+    const a = e.target.closest?.("a[href]");
+    if (!a || !a.href.startsWith(`${FILES_ORIGIN}/`)) return;
+    const url = new URL(a.href);
+    if (!url.searchParams.has("hl")) url.searchParams.set("hl", P.lang || "en");
+    a.href = url.href;
+  };
+  addEventListener("click", toFiles, true);
+  addEventListener("auxclick", toFiles, true);
+
   // ---- storage: in memory, one per window load — nothing of the demo outlives the page or leaks between windows
   class Memory {
     constructor() { this.m = new Map(); }
@@ -61,9 +78,15 @@
   const listeners = new Set();
   // a hub whose story has a voice message has the microphone on (the stand has no recognizer: its words come from
   // the pack, below)
+  // ... and its "Files" where the demo's "Files" are (files/ of the folder: the next port, or the build's address)
   const shaped = (type, data) => {
-    if (!P.voice_text || (type !== "snapshot" && !data.includes('"voice"'))) return data;
-    return JSON.stringify({ ...JSON.parse(data), voice: true });
+    const voice = P.voice_text && (type === "snapshot" || data.includes('"voice"'));
+    const files = type === "snapshot" || data.includes('"files_port"');
+    if (!voice && !files) return data;
+    const msg = JSON.parse(data);
+    if (voice) msg.voice = true;
+    if (files) msg.files_port = FILES_PORT;
+    return JSON.stringify(msg);
   };
   const emit = (type, data) => { const d = shaped(type, data); for (const l of listeners) l(type, d); };
   let down = false;   // the hub is away (a restart): a new stream fails until it is back
@@ -106,6 +129,25 @@
 
   // ---- answers
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } });
+
+  // where the paths of the agents' words lead (static/js/markdown.js asks a batch of them): each path by what any
+  // recording answered for it — the batches of a play differ from the recorded ones
+  let pathsKnown = null;
+  function paths(body) {
+    if (!pathsKnown) {
+      pathsKnown = new Map();
+      for (const p of passes) for (const s of p.scenes) for (const [m, path, sent, status, , got] of s.http) {
+        if (m !== "POST" || path !== "/api/paths" || status !== 200) continue;
+        try {
+          const asked = JSON.parse(sent).items || [], answers = JSON.parse(got).items || [];
+          asked.forEach((item, i) => pathsKnown.set(JSON.stringify(item), answers[i] || {}));
+        } catch { /* not that answer */ }
+      }
+    }
+    let items = [];
+    try { items = JSON.parse(body).items || []; } catch { /* none */ }
+    return json({ items: items.map((item) => pathsKnown.get(JSON.stringify(item)) || {}) });
+  }
 
   function recorded(method, path) {
     const hit = recordedRaw(method, path);
@@ -197,6 +239,7 @@
     // the recognizer of a voice message: the words of the story (the microphone gave silence: nothing was listened to)
     if (url.pathname === "/api/voice" && method === "POST" && P.voice_text) return json({ text: P.voice_text });
     if (url.pathname === "/api/timeline" && method === "GET") return timeline(url.searchParams);
+    if (url.pathname === "/api/paths" && method === "POST") return paths(body);
     const started = trigger(method, path, body);
     if (started) return started;
     const got = recorded(method, path);

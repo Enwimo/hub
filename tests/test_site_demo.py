@@ -5,13 +5,13 @@ from a folder of plain files. Built once from this tree, served as a static host
   the CSP of index.html is never violated, no JS error;
 - every answer to the card plays its own recorded branch (what the agent did after that answer);
 - the visitor's own text is refused in the demo's words, not swallowed;
+- a file's link opens Nora's "Files" on an address of its own: the invented folders, a comment thread, a picture — all
+  from the recording, nothing on the network;
 - the account pool is nowhere: not in the pack, not on the page (the owner keeps it out of the demo).
 
 A change to the page that the demo does not survive (a request the recording has no answer for, a selector of the
 story) turns this red before it reaches the site."""
 import tests  # noqa: F401 — keeps the machine's settings out
-import functools
-import http.server
 import json
 import os
 import shutil
@@ -36,6 +36,11 @@ WAIT = int(30000 * max(1.0, float(os.environ.get("HUB_TEST_SLOW") or 1)))
 OUTSIDE = ("JSON.stringify({outside: performance.getEntriesByType('resource').map((e) => e.name)"
            ".filter((u) => !u.startsWith(location.origin)), api: performance.getEntriesByType('resource')"
            ".map((e) => e.name).filter((u) => u.includes('/api/')), csp: window.__csp || []})")
+# the same for "Files": its server's own addresses (/api, /raw, /open) never on the network, and what its player answered
+FILES_OUTSIDE = ("JSON.stringify({outside: performance.getEntriesByType('resource').map((e) => e.name)"
+                 ".filter((u) => !u.startsWith(location.origin)), server: performance.getEntriesByType('resource')"
+                 ".map((e) => new URL(e.name).pathname).filter((p) => /^\\/(api\\/|raw|open)/.test(p)), "
+                 "csp: window.__csp || [], log: window.__demoFilesLog || []})")
 # the windows of the stage: Nora's hub, Theo's phone
 NORA = "document.getElementById('nora').contentWindow"
 THEO = "document.getElementById('theo').contentWindow"
@@ -57,9 +62,12 @@ class SiteDemo(unittest.TestCase):
     def setUpClass(cls):
         cls.out = tempfile.mkdtemp(prefix="site-demo-test-")
         site_demo.build(cls.out)
-        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(site_demo.Files, directory=cls.out))
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        # the folder and its "Files" on the next port, as `site_demo.py serve` shows them
+        cls.srv, cls.side = site_demo.servers(cls.out, 0)
+        for s in (cls.srv, cls.side):
+            threading.Thread(target=s.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}/"
+        cls.files = f"http://127.0.0.1:{cls.side.server_address[1]}"
         cls.work = tempfile.mkdtemp(prefix="site-demo-chrome-")
         cls.browser = record.Browser(cls.work)
 
@@ -67,6 +75,7 @@ class SiteDemo(unittest.TestCase):
     def tearDownClass(cls):
         cls.browser.stop()
         cls.srv.shutdown()
+        cls.side.shutdown()
         platforms.current.rmtree(cls.out)
         platforms.current.rmtree(cls.work)
 
@@ -203,6 +212,54 @@ class SiteDemo(unittest.TestCase):
                         {"until": "!!window.__cat", "ms": WAIT}, {"eval": "window.__cat"})
         self.assertEqual(json.loads(got[-1]["eval"]), ["standup", "pr-radar", "warm-paper"])
         self.quiet()
+
+    def files_page(self, url, expect):
+        """A load of a page of the demo's "Files" (its own address) until it shows `expect`."""
+        SiteDemo.loads += 1
+        got = self.browser.steps("", [{"eval": "window.__before = 1"}, {"go": url, "look": None, "init": INIT},
+                                      {"until": "!window.__before", "ms": WAIT}, self.shows(expect, WAIT),
+                                      {"sleep": 1500}])
+        self.assertTrue(got[-2]["until"], f"Files did not draw {expect!r} at {url}")
+
+    def quiet_files(self):
+        """Nothing of "Files" left the folder: no resource of another origin, none of its server's addresses on the
+        network (/api, /raw: the player answers them, pictures included), no CSP violation, every request answered from
+        the recording (a 404 the server itself gave — /api/list of a file — is recorded too)."""
+        got = json.loads(self.browser.steps("", [{"eval": FILES_OUTSIDE}])[0]["eval"])
+        self.assertEqual({k: got[k] for k in ("outside", "server", "csp")}, {"outside": [], "server": [], "csp": []})
+        self.assertEqual([r for r in got["log"] if not r[3]], [], got["log"])
+        return got
+
+    def test_files_open_from_the_feed_with_the_comment_and_ask_nothing_outside(self):
+        # a path in docs's message is a link into Nora's "Files", on the folder's next port; there: the invented
+        # folders, the launch plan with the owner's comment and docs's answer, a picture from the recording
+        self.open("/#/s/docs", expect="plans/checkout-launch.md")
+        link = self.page({"until": "!![...document.querySelectorAll('main a[href]')].find((a) => "
+                                   "a.textContent.includes('plans/checkout-launch.md'))", "ms": WAIT},
+                         {"eval": "[...document.querySelectorAll('main a[href]')].find((a) => "
+                                  "a.textContent.includes('plans/checkout-launch.md')).href"})[-1]["eval"]
+        self.assertTrue(link.startswith(self.files + "/"), link)
+        comment = scenes.FILES[scenes.NORA]
+        self.files_page(link, comment["reply"])
+        text = self.browser.steps("", [{"eval": "document.body.innerText"}])[0]["eval"]
+        for words in ("Launch plan", comment["comment"]["text"], "docs"):
+            self.assertIn(words, text)
+        self.quiet_files()
+        # a step's file by its absolute path (/open), the roots, a picture
+        self.files_page(f"{self.files}/open?path=%2Fwork%2Fshop-web%2Fsrc%2Fcheckout%2FSummary.tsx&session=web&hl=en",
+                        "useCart")
+        self.files_page(f"{self.files}/#/", "shop-api")
+        self.files_page(f"{self.files}/#/docs/plans/checkout-flow.svg", "checkout-flow.svg")
+        got = self.browser.steps("", [{"until": "[...document.images].some((i) => i.src.startsWith('data:image/svg') "
+                                                "&& i.naturalWidth > 0)", "ms": WAIT}])
+        self.assertTrue(got[0]["until"], "the picture of the recording is not shown")
+        self.quiet_files()
+        # the Russian hub page's link (its player adds hl before the hash) opens "Files" in Russian
+        self.files_page(f"{self.files}/?hl=ru#/docs/CHANGELOG.md", "New checkout")
+        self.assertEqual(self.browser.steps("", [{"eval": "location.pathname + document.documentElement.lang"}])[0]
+                         ["eval"], "/ru/ru")
+        with open(os.path.join(self.out, "files", "demo", "files-en.js"), encoding="utf-8") as f:
+            self.assertIsNone(clean.POOL.search(f.read()))
 
     def test_the_account_pool_is_nowhere(self):
         with open(os.path.join(self.out, "demo", "pack-nora-en.js"), encoding="utf-8") as f:

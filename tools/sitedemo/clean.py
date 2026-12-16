@@ -17,6 +17,7 @@ POOL = re.compile(r"(?<![a-z])pool|free account|spare account", re.I)
 SECTIONS = ("accounts", "account", "codex_pool")   # the pool's own sections of the snapshot (null in a build without it)
 LOCAL = re.compile(r"https?://(?:127\.0\.0\.1|localhost)(?::\d+)?")
 HOME = "/home/x/hub"
+STORY = "/work"
 PRODUCT = {"hub-core"}
 
 
@@ -72,7 +73,10 @@ def text(s, work):
     """A recorded text with the stand's places replaced: its folders by a neutral path, its addresses by none, and the
     machine's own home (the programs a stand names: its Python, a package tool) by a neutral one."""
     if work:
-        s = s.replace(work, HOME)
+        # the story's folders (/work/<name>: tools/sitedemo/stand.py projects) first, then the rest of the stand's
+        for w in {work, os.path.realpath(work)}:
+            s = re.sub(re.escape(w) + r"/[^/\"]+/stand-[^/\"]+/work(?![\w.-])", STORY, s)
+        s = s.replace(work, HOME).replace(os.path.realpath(work), HOME)
     # the longest first: the tree inside the home, the interpreter's folder, then the home itself
     for real, neutral in ((ROOT, "/opt/hub"), (os.path.dirname(os.path.dirname(sys.executable)), "/usr"),
                           (real_home(), "/home/x"), (os.path.expanduser("~"), "/home/x")):

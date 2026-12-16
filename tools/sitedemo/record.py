@@ -36,6 +36,7 @@ class Stand:
             with open(os.path.join(self.root, "log"), encoding="utf-8") as f:
                 raise SystemExit(f"the stand {hub} did not start: {first!r}\n{f.read()[-2000:]}")
         self.port = int(first)
+        self.files_port = int(self.p.stdout.readline())   # its "Files"
 
     def tell(self, **cmd):
         self.p.stdin.write(json.dumps(cmd) + "\n")
@@ -151,6 +152,8 @@ class Pass:
             link.link(self.stands[scenes.NORA].port, self.stands[scenes.THEO].port, self.relay)
             self.after(scenes.prelude())
             for hub in self.hubs:
+                self.after(scenes.comment_thread(hub))
+            for hub in self.hubs:
                 self.recs[hub] = proxy.Recording()
                 self.servers[hub] = proxy.start(self.stands[hub].port, self.recs[hub])
                 self.bases[hub] = f"http://127.0.0.1:{self.servers[hub].server_address[1]}/"
@@ -167,6 +170,8 @@ class Pass:
         for item in items:
             if item[0] == "restart":
                 self.restart(item[1])
+            elif item[0] == "comment":
+                self.stands[item[1]].tell(comment=item[2])
             elif item[0] == "inbox":
                 self.got[item[1]] = self.got.get(item[1], 0) + 1
                 done = self.stands[item[1]].tell(until_inbox=self.got[item[1]])
@@ -205,12 +210,34 @@ class Pass:
         for hub in self.hubs:
             self.recs[hub].add(timelines=timelines(self.stands[hub].port, scenes.sessions(hub)))
 
-    def run(self, plan):
+    def run(self, plan, files=False):
+        """The scenes of the plan; `files` — and "Files" of the hubs that show them (one pass records them: they do not
+        depend on the story's branches)."""
+        from tools.sitedemo import scenes
         for scene, page, key, steps, items in plan:
             self.scene(scene, page, key, steps, items)
         for hub in self.hubs:
             self.recs[hub].add(localized=localized(self.stands[hub].port))
+            if files and hub in scenes.FILES:
+                self.recs[hub].add(files=self.files(hub))
         return {hub: rec.entries for hub, rec in self.recs.items()}
+
+    def files(self, hub):
+        """A hub's "Files" as the visitor sees them: its page opened from a link of the hub page and walked in the
+        browser through a recording proxy of its own, then every folder and file of its roots asked as the page asks
+        them (the visitor may open any), the page in other languages."""
+        from tools.sitedemo import files as walk, proxy
+        stand = self.stands[hub]
+        rec = proxy.Recording(walk.KEPT)
+        srv = proxy.start(stand.files_port, rec)
+        try:
+            base = f"http://127.0.0.1:{srv.server_address[1]}/"
+            self.browsers[hub].steps(base, walk.steps(hub, os.path.join(stand.root, "work")))
+            walk.everything(base, rec)
+        finally:
+            srv.shutdown()
+        return {"entries": rec.entries, "localized": localized(stand.files_port, ("en", "ru")),
+                "at": round(time.time(), 3)}
 
     def stop(self):
         for b in self.browsers.values():
@@ -248,7 +275,7 @@ def one_pass(work, out, n, plan, tries=2):
                 raise
             continue
         try:
-            entries = run.run(plan)
+            entries = run.run(plan, files=n == 0)
             break
         except (SystemExit, OSError):
             if attempt + 1 == tries:
