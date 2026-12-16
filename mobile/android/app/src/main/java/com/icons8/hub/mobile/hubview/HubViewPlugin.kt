@@ -330,9 +330,12 @@ class HubViewPlugin : Plugin() {
                     return@thread tell(e, "failed", reason)
                 }
                 return@thread activity.runOnUiThread {
-                    if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@runOnUiThread
-                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened
+                    if (live[e.id] !== e || e.asking.get() !== ask) return@runOnUiThread
+                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened.
+                    // The hello's limit stays: a page the screen still covers by then is said out of reach (a request that
+                    // gives up before it would otherwise leave the skeleton to the state's longer limit — the owner, 16.12)
                     if (beside) return@runOnUiThread begin(call, e, false, started = true)
+                    if (!e.asking.compareAndSet(ask, null)) return@runOnUiThread
                     helloFailed(call, e, hubPaths, webBase, reason)
                 }
             }

@@ -379,14 +379,17 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
                 let reason = (error as? ChannelFailure)?.reason ?? "channel"
                 return DispatchQueue.main.async {
                     guard let self, e.asking == ask else { return }   // too late: the window said the hub is out of reach
-                    e.asking = nil
                     if reason == "key_changed" {   // the list says it (the call answered first: its closing says "closed")
+                        e.asking = nil
                         self.answer(call, e) { $0.reject(reason, reason) }
                         return self.tell(e, "failed", reason)
                     }
                     guard self.isLive(e) else { return }
-                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened
+                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened.
+                    // The hello's limit stays: a page the screen still covers by then is said out of reach (the hello's
+                    // own request gives up before it, and the state's limit is longer — the owner, 16.12)
                     if beside { return self.begin(call, e, updateApp: false, started: true) }
+                    e.asking = nil
                     self.helloFailed(call, e, reason)
                 }
             }
