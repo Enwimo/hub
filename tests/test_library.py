@@ -190,6 +190,23 @@ class Journal(unittest.TestCase):
         lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "a /home/x/a.md"})])
         self.assertEqual(lib.hooked, [])
 
+    def test_a_write_running_at_the_first_question_counts_when_it_ends(self):
+        """The live read made at the first question saw it running; no new row comes when it ends."""
+        lib = library.Library(self.dir)
+        row = {"seq": 4, "ts": 4, "kind": "tool", "id": "t1", "name": "Write", "status": "running",
+               "input": {"file_path": "/home/x/big.csv"}}
+        lib.rows([("maps", row)])
+        lib.wanted = True
+        row["status"] = "done"
+        self.assertEqual(self.keys(lib.all()), ["/home/x/big.csv"])
+
+    def test_rows_handed_over_again_are_kept_once(self):
+        lib = self.lib()
+        row = ("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "a /home/x/a.md"})
+        lib.rows([row])
+        lib.rows([row])   # the reader read the journal from its start again (a language change)
+        self.assertEqual(len(lib.hooked), 1)
+
     def test_an_archive_side_is_its_parses_files(self):
         self.send(1)
         self.say(20)

@@ -182,6 +182,41 @@ class Api(unittest.TestCase):
             get(f"/api/library?snap={snaps[3]}&q=x")
         self.assertLessEqual(set(snaps), set(weblib._snaps))   # the count's own snapshot is not kept
 
+    def test_a_page_of_a_gone_snapshot_says_expired(self):
+        self.send(self.file("a.png"), "a picture")
+        get = self.serve()
+        _, got = get("/api/library?snap=nosuch&page=2")
+        self.assertTrue(got["expired"])
+        self.assertEqual((got["page"], self.names(got)), (0, ["a.png"]))
+
+    def test_home_and_full_path_are_one_file(self):
+        plan = self.file("plan.md")
+        home = os.path.expanduser("~")
+        with mock.patch.dict(os.environ, {"HOME": self.work}):
+            self.say("The plan: ~/plan.md")
+            get = self.serve()
+            get("/api/library")
+            self.web.library.rows([("maps", {"seq": 99, "ts": 99, "kind": "tool", "id": "w", "name": "Write",
+                                             "status": "done", "input": {"file_path": plan}})])
+            _, got = get("/api/library")
+        self.assertNotEqual(home, self.work)
+        self.assertEqual(self.names(got), ["plan.md"])
+
+    def test_a_sent_copy_outlives_its_source_named_later(self):
+        src = self.file("r.md")
+        copy = os.path.join(self.dir, "attachments", "cd", "r.md")
+        os.makedirs(os.path.dirname(copy))
+        with open(copy, "w", encoding="utf-8") as f:
+            f.write("x")
+        self.hub.record("owner.file", None, {"path": copy, "source": src, "caption": "the report", "channel": "session",
+                                             "sender": "maps", "owner": False})
+        self.say(f"Still at {src}")
+        os.remove(src)
+        get = self.serve()
+        _, got = get("/api/library")
+        (t,) = got["items"]
+        self.assertEqual((t["name"], t.get("api")), ("r.md", copy))
+
     def test_an_odd_page_number_is_page_zero(self):
         self.send(self.file("a.png"), "a picture")
         get = self.serve()

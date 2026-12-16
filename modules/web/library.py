@@ -20,7 +20,7 @@ from core import langdata, library
 
 PAGE = 60
 RECENT = 7 * 86400
-SNAPSHOTS = 4          # sorted snapshots kept for paging, per page process
+SNAPSHOTS = 8          # sorted snapshots kept for paging, per page process (a page of a gone one says `expired`)
 SNAPSHOT_TTL = 600     # seconds a snapshot lives after its last page
 CHANGED_EVERY = 10     # seconds between two counts of what came since a snapshot
 SORTS = ("new", "old", "name")
@@ -98,7 +98,10 @@ class Gate:
     def in_git(self, path):
         """Inside a git working tree (a .git above it, up to the home folder): a branch's code."""
         stop = {os.path.dirname(os.path.expanduser("~")), os.path.expanduser("~"), os.sep}
-        d, walked, hit = os.path.dirname(os.path.realpath(path)), [], False
+        try:
+            d, walked, hit = os.path.dirname(os.path.realpath(path)), [], False
+        except (OSError, ValueError):   # a path no disk takes (a NUL in it): not a file to list
+            return True
         while d and d not in stop:
             if d in self.git:
                 hit = self.git[d]
@@ -140,7 +143,8 @@ def files_of(apps, session=None):
     for a in apps:
         if session and a["session"] != session:
             continue
-        f = out.setdefault(a["key"], {"key": a["key"], "apps": []})
+        key = os.path.normpath(os.path.expanduser(a["key"]))   # "~/x.md" in words and /home/u/x.md of a Write: one file
+        f = out.setdefault(key, {"key": key, "apps": []})
         f["apps"].append(a)
     for f in out.values():
         f["apps"].sort(key=lambda a: (a.get("ts") or 0, a.get("seq") or 0))
@@ -162,7 +166,8 @@ def tile(f, gate, state):
     last = f["last"]
     if f["how"] == "written" and gate.in_git(os.path.expanduser(f["key"])):
         return None
-    ways = gate.ways(last["path"], last.get("copy"))
+    copy = next((a["copy"] for a in reversed(f["apps"]) if a.get("copy")), None)   # a sent copy, also from before
+    ways = gate.ways(last["path"], copy)
     if not ways:
         return None
     author = last.get("by") if last.get("by") in (state.get("sessions") or {}) else last["session"]
@@ -173,7 +178,7 @@ def tile(f, gate, state):
         size = os.path.getsize(shown)
     except OSError:
         size = None
-    return {"key": f["key"], "name": name, "path": os.path.expanduser(last["path"]), "copy": last.get("copy"),
+    return {"key": f["key"], "name": name, "path": os.path.expanduser(last["path"]), "copy": copy,
             "kind": library.kind_of(name, last.get("mime")), "how": f["how"], "caption": f["caption"],
             "folder": _short(os.path.dirname(os.path.expanduser(f["key"]))), "ts": f["ts"], "session": last["session"],
             "seq": last.get("seq"), "by": last.get("by"), "agent": agent, "gone": gone, "size": size, **ways}
@@ -307,11 +312,14 @@ def get(web, req):
             snap = _snaps.get(q["snap"])
         if snap and (snap["local"] != local or snap["query"] != {**q, "snap": None, "page": 0}):
             snap = None   # another client's kind, or the filters changed: a new snapshot from the first page
+    # a later page of a snapshot that is gone (pushed out, or the filters changed): the first page of a new one, said so
+    # — the page starts its list again instead of appending the first tiles twice
+    expired = bool(q["snap"]) and snap is None and q["page"] > 0
     snap = snap or _snapshot(web, q, local, req.reading)
     snap["used"] = time.time()
     start = q["page"] * PAGE if snap["id"] == q["snap"] else 0
     done, total, live = web.library.progress()
-    body = {"snap": snap["id"], "page": start // PAGE, "items": snap["files"][start:start + PAGE],
+    body = {"snap": snap["id"], "page": start // PAGE, "expired": expired, "items": snap["files"][start:start + PAGE],
             "more": start + PAGE < len(snap["files"]), "counts": snap["counts"], "groups": snap["groups"],
             "changed": _changed(web, snap, req.reading) if q["snap"] else 0,
             "progress": {"done": done, "total": total, "live": live}}

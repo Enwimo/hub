@@ -324,6 +324,7 @@ class Library:
         self.sides = {}       # archive name -> (its parse's identity, its appearances)
         self.live = None      # the live read's appearances (None — not made in this process yet)
         self.hooked = []      # appearances from the page's reader, in order
+        self.seen = set()     # their idents: a reader reading the journal from its start again hands rows over again
         self.writes = {}      # a Write step still running: call id -> (session, its row)
         self.gen = 0          # grows when what the library holds changes (a side, the live read, a new row)
         self.wanted = False
@@ -333,20 +334,23 @@ class Library:
 
     def rows(self, produced):
         """The page's reader made these feed rows (core/tail.Tail.rows): their appearances are kept at once, a Write
-        still running waits for its end. Nothing is kept before the library is first asked (and never with it off):
-        its read of the whole live journal, made then, has these rows."""
-        if not self.wanted:
-            return
+        still running waits for its end. Before the library is first asked (and with it off) only a running Write is
+        held: its read of the whole live journal, made then, has the other rows, but not a step that ends after it."""
         apps = []
         with self.lock:
             for who, row in produced:
                 if row.get("kind") == "tool" and row.get("name") == "Write" and row.get("status") == "running":
                     self.writes[row.get("id")] = (who, row)
-                else:
+                elif self.wanted:
                     apps += appearances(who, row)
+            if not self.wanted:
+                self._finished()   # ended ones go (the live read has them); the running stay, bounded
+                return
             apps += self._finished()
-            if apps:
-                self.hooked += apps
+            fresh = [a for a in apps if ident(a) not in self.seen]   # a reader reading the journal again repeats rows
+            if fresh:
+                self.seen.update(ident(a) for a in fresh)
+                self.hooked += fresh
                 self.gen += 1
 
     __call__ = rows   # the library is the page reader's rows hook itself: web.tail.rows = Library(...)
@@ -383,7 +387,7 @@ class Library:
             return
         with self.lock:
             self.scrub = mark
-            self.sides, self.live, self.hooked, self.writes = {}, None, [], {}
+            self.sides, self.live, self.hooked, self.writes, self.seen = {}, None, [], {}, set()
             self.token = uuid.uuid4().hex
             self.gen += 1
 
@@ -393,6 +397,7 @@ class Library:
         last = max((journal.archive_last(name) for name in self.sides), default=0)
         if last and self.hooked and self.hooked[0]["seq"] <= last:
             self.hooked = [a for a in self.hooked if a["seq"] > last]
+            self.seen = {ident(a) for a in self.hooked}
 
     def refresh(self):
         """Read the sides that are ready (again, when their parse was made again); start the background making of the
@@ -441,7 +446,8 @@ class Library:
             live = list(self.live or [])
             ended = self._finished()   # a Write's row ends in place: no new row tells the library
             if ended:
-                self.hooked = self.hooked + ended
+                self.hooked = self.hooked + [a for a in ended if ident(a) not in self.seen]
+                self.seen.update(ident(a) for a in ended)
                 self.gen += 1
             hooked = list(self.hooked)
         seen, out = set(), []
