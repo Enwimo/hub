@@ -4,7 +4,6 @@ apart); what the page itself sent is known from its picks, so a comment after th
 that start with a label ("Yes — later") stay "Answer: …"; a card with several questions stays "Answer: …" too. The
 page's own pick counts only for the answer it really sent: a tap the core refused, or one that lost to the tap in
 flight, does not color an answer recorded from elsewhere."""
-import os
 import tests  # noqa: F401
 import unittest
 from unittest import mock
@@ -35,14 +34,13 @@ class FeedCardAnswer(PageInChrome):
                 channel="web", owner=True)
         self.ev("turn.stopped", "a")
 
-    def sent(self):
-        # what the page sent waits in the spool: into the journal, as the core would do
-        from core import spool
-        out = []
-        for path, item in spool.take(os.path.join(self.state, "spool")):
+    def sent(self, settle=0.0):
+        # what the page sent waits in the spool: into the journal, as the core would do. Called after a card's answer:
+        # the card folds at the tap, before its request goes — the spool is read until the answer is there
+        # (spooled_until); settle — once more after that long, for a test that counts a second send
+        out = self.spooled_until(lambda ev: any(e["type"] == "permission.answered" for e in ev), settle=settle)
+        for item in out:
             self.j.append(item["type"], item["entity"], item["data"], src="web")
-            os.unlink(path)
-            out.append(item)
         return out
 
     def test_an_answer_says_what_was_chosen_and_what_was_not(self):
@@ -195,7 +193,8 @@ class FeedCardAnswer(PageInChrome):
                                  " o[0].click(); o[0].click(); o[1].click(); return 1; })()"},
                         {"until": "!!document.querySelector('.ask-card .sent-line')", "ms": 5000})
         self.assertTrue(got[-1]["until"], got)
-        sent = [e["data"]["answers"] for e in self.sent() if e["type"] == "permission.answered"]
+        # and no second answer (a "queued" one is asked about again with the same client_id: the same answer)
+        sent = list({e["data"]["client_id"]: e["data"]["answers"] for e in self.sent(settle=0.5) if e["type"] == "permission.answered"}.values())
         self.assertEqual(sent, [{"Which?": "Northern road"}])
         got = self.page(self.ROW, {"eval": self.LINE})
         self.assertTrue((got[-1]["eval"] or "").startswith("Chose Northern road; not chosen: Southern road, Coast road ("), got)

@@ -118,10 +118,18 @@ def main(argv, cfg, session, send, state=None, put=None, run=None):
         return 0 if code == 200 else 2
     if cmd == "exec":
         return run_with(argv[1:], state, session, put or (lambda *a, **k: None), run)
-    if cmd == "add":
-        return add(argv[1:], session, send)
+    if cmd in OTHERS:   # add a value from a file; ask the owner for one by a card (modules/secrets/askcli.py)
+        return OTHERS[cmd](argv[1:], cfg=cfg, session=session, send=send, state=state)
     print(usage())
     return 2
+
+
+def _ask(argv, cfg, session, send, state):
+    from modules.secrets import askcli
+    return askcli.main(argv, cfg, session, state)
+
+
+OTHERS = {"add": lambda argv, cfg, session, send, state: add(argv, session, send), "ask": _ask}
 
 
 def usage():

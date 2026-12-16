@@ -155,4 +155,21 @@ final class ProxyAnswerTests: XCTestCase {
         XCTAssertEqual(ProxyAnswer.recheck(status: 403, body: Data(String(repeating: " ", count: 4096).utf8) + revoked),
                        .init(copy: .drop, revoked: false))
     }
+
+    func testThePagesStreamThroughTheKeeperIsThePhonesOnlyWithAKeeper() {
+        // spec d3626933 §2.2: kept=1 (fresh: what was kept goes) is answered by the keeper; with none, the hub's
+        XCTAssertEqual(ProxyAnswer.route(web: true, method: "GET", target: "/api/stream?delta=2&kept=1", lang: "", kept: nil, keeping: true),
+                       .keeper(fresh: false))
+        XCTAssertEqual(ProxyAnswer.route(web: true, method: "GET", target: "/api/stream?kept=fresh&delta=2", lang: "", kept: nil, keeping: true),
+                       .keeper(fresh: true))
+        XCTAssertEqual(ProxyAnswer.route(web: true, method: "GET", target: "/api/stream?delta=2&kept=1", lang: "", kept: nil, keeping: false),
+                       .hub(kept: nil, whole: false, stream: true))
+        XCTAssertEqual(ProxyAnswer.route(web: true, method: "GET", target: "/api/stream?delta=2", lang: "", kept: nil, keeping: true),
+                       .hub(kept: nil, whole: false, stream: true))
+        XCTAssertEqual(ProxyAnswer.route(web: false, method: "GET", target: "/api/stream?kept=1", lang: "", kept: nil, keeping: true),
+                       .hub(kept: nil, whole: false, stream: false))
+        XCTAssertNil(ProxyAnswer.keptAsk("/api/streams?kept=1"))
+        XCTAssertNil(ProxyAnswer.keptAsk("/api/stream?kept=2"))
+        XCTAssertNil(ProxyAnswer.keptAsk("/api/stream?nokept=1"))
+    }
 }

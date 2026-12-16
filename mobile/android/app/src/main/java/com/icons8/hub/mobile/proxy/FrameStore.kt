@@ -35,8 +35,8 @@ class FrameStore(private val dir: File, private val key: SecretKey) {
     /** A new connection's first frame: a generation of its own, the one kept from now on (throws when its snapshot
      *  could not reach the disk: nothing is kept then, the earlier generation stays). Its number is never used again,
      *  a drop() and a restart between: the highest one used stays in `last` — a frame of before never opens under a
-     *  later snapshot. */
-    fun begin(snapshot: Frame) = synchronized(lock) {
+     *  later snapshot. -> the generation's number. */
+    fun begin(snapshot: Frame): Long = synchronized(lock) {
         close()
         val next = maxOf(gen, pointer() ?: 0L, number("last") ?: 0L) + 1
         dir.mkdirs()
@@ -53,6 +53,7 @@ class FrameStore(private val dir: File, private val key: SecretKey) {
         patchBytes = 0
         out = FileOutputStream(File(g, "patches"), true)
         dir.listFiles()?.filter { it.name.startsWith("gen-") && it.name != "gen-$next" }?.forEach { it.deleteRecursively() }
+        next
     }
 
     /** One more frame of the connection begun last; false when there is none to add to (begin first), when it is bigger

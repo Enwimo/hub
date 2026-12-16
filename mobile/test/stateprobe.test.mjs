@@ -94,6 +94,7 @@ for (const [os, src] of Object.entries(SOURCES)) {
 for (const [os, src] of Object.entries(KEPT)) {
   test(`${os}: the kept screen — the page's state, or html.from-cache on an earlier hub's page`, () => {
     assert.equal(ask(src, { state: "cached" }), true);
+    assert.equal(ask(src, { state: "kept" }), true);   // from the app's keeper of the stream (appkept.js)
     for (const state of ["", "off", "ok", "signin"]) assert.equal(ask(src, { state, cache: true }), false, state);
     assert.equal(ask(src, { cache: true }), true);
     assert.equal(ask(src, {}), false);

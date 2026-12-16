@@ -446,9 +446,10 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
         + " const s = d.dataset.s || 'wait', r = document.documentElement;"
         + " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
         + " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
-    /// The page drew the hub as last seen (appcache.js): its state "cached"; an earlier hub's page — html.from-cache.
+    /// The page drew the hub as last seen: its state "cached" (appcache.js) or "kept" (the keeper of the stream,
+    /// appkept.js); an earlier hub's page — html.from-cache.
     static let keptProbe = "(() => { const r = document.documentElement, h = r.getAttribute('data-hub-state');"
-        + " return h !== null ? h === 'cached' : r.classList.contains('from-cache'); })()"
+        + " return h !== null ? h === 'cached' || h === 'kept' : r.classList.contains('from-cache'); })()"
 
     /// The page has drawn its first screen: its scripts run (html[data-snap] is on, empty until the first snapshot) and its
     /// list shows something: the list's skeleton on the screen (#sk-list laid out, its ancestors shown too — not a chat

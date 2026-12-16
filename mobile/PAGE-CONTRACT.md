@@ -25,6 +25,8 @@ redesign of the page does not move the moment the app's loading screen goes.
 - `off` — the same, and the stream failed: the page tries again. The app waits.
 - `cached` — the hub as last seen on this phone, drawn from the page's store while the stream is on its way. The app
   lifts its screen.
+- `kept` — the same, drawn from the app's keeper of the stream (its last frame, `AgentsHubData/1`; spec d3626933 §2.2)
+  while the hub is reached. The app lifts its screen, as on `cached`.
 - `ok` — the list is drawn from the hub's first snapshot; it stays `ok` through a reconnect. The hub's message pages that
   have nothing to wait for (its sign-in page with no form) say `ok` as well. The app lifts its screen.
 - `signin` — the hub's sign-in form. The app lifts its screen; the form is what the person sees.

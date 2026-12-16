@@ -9,7 +9,8 @@ import { failedOnce, showWait } from "./backoff.js";
 import { applyPatch } from "./stream-delta.js";
 import { shareTextScale } from "./textscale.js";
 import { lead, leads, setLive } from "./tabs.js";
-import { on as appCache, live as cacheGone, saveSoon } from "./appcache.js";
+import { on as appCache, live as cacheGone, saveSoon, fromKeeper } from "./appcache.js";
+import { keeping, streamUrl, followKept } from "./appkept.js";
 import { markState } from "./appstate.js";
 import { on as appData, kept as keptByApp } from "./appdata.js";
 
@@ -213,7 +214,8 @@ function applyAll() {
   }
 }
 
-export function connect() {
+// fresh — the app's keeper is asked to drop what it kept (a kept frame did not apply, appkept.js)
+export function connect(fresh = false) {
   clearTimeout(wait.timer);
   wait.timer = null;
   wait.nextAt = 0;   // an attempt is under way: the status says so until it fails
@@ -223,7 +225,7 @@ export function connect() {
   if (S.connOk === false) setConn(false);
   dropNext();
   es?.close();
-  es = stream();
+  es = stream(fresh);
 }
 
 // The phone app's way to the hub changed (spec d3212826 §6: at home it went direct, or the network changed): the
@@ -242,6 +244,9 @@ function dropNext() {
 }
 export function reroute() {
   if (idle) return;   // a background tab without its stream gets one when it is shown, on the new way already
+  // the app's keeper of the stream moves its own connection; the page's stream is the phone's — unless it turned out to
+  // be the hub's (its first snapshot came with no `kept` before it: a window whose keeper is off sends it to the hub)
+  if (keeping && es && es.__keeper !== false) return;
   if (!es || es.readyState === EventSource.CLOSED || S.connOk === false) return connect();
   if (next) return;
   next = stream();
@@ -251,10 +256,10 @@ if (/\bAgentsHub\/[0-9.]+ \((iOS|Android)\)/.test(navigator.userAgent)) window._
 
 // one stream with its handlers: the one in use (`es`) applies what comes; the one opened beside it (`next`) becomes the
 // one in use with its first snapshot; any other — an old one already replaced — is silent
-function stream() {
+function stream(fresh = false) {
   // delta=2: a patch carries the changed items of a big section, not the section (stream-delta.js); a server without
-  // it ignores the parameter and sends whole sections
-  const me = new EventSource("/api/stream?delta=2");
+  // it ignores the parameter and sends whole sections. In the app with a keeper of the stream: kept=1 (appkept.js)
+  const me = new EventSource(streamUrl(fresh));
   // a request that neither answers nor fails (a phone that was locked and came back, a proxy that holds the connection)
   // raised no error, so nothing retried it and the status stayed grey for good (kick() repeats only after a failure).
   // No answer within OPEN_MS — the first byte, `onopen`, not the whole snapshot, so a big first snapshot on a slow link
@@ -264,6 +269,8 @@ function stream() {
   const quiet = setTimeout(() => me.onerror(), window.__hubStreamFirstMs || OPEN_MS * Math.min(3, 1 + (wait.fails || 0)));
   const take = () => {
     behind = false;
+    // the keeper's stream opens on the phone, with or without the hub: the hub is reached at its first live frame
+    if (keeping && S.connOk !== true) { wait.fails = 0; retryFailed(true); }
     cacheGone();   // the first screen kept on the phone (appcache.js) is replaced by the live one
     setConn(true);
     shareTextScale();   // "Files" learns the text size once the snapshot names its port
@@ -288,6 +295,7 @@ function stream() {
       wait.fails = 0;
     }
     if (me !== es) return;
+    if (keeping && me.__keeper === undefined) me.__keeper = false;   // no `kept` before it: the hub's own stream
     S.snap = JSON.parse(e.data);
     take();
   });
@@ -300,7 +308,23 @@ function stream() {
     S.snap = patched;
     take();
   });
-  me.onopen = () => { clearTimeout(quiet); if (me !== es) return; wait.fails = 0; setConn(true); retryFailed(true); };
+  // what the app's keeper kept (appkept.js): live — the connection still open, taken as any snapshot; else the hub as
+  // last seen, "connecting" until the next live snapshot (no feed asked meanwhile: S.fromCache)
+  if (keeping) followKept(me, {
+    kept: (snap, live, gen) => {
+      if (me !== es) return;
+      fromKeeper(snap, gen, live);
+      if (!snap) return;
+      if (live) return take();
+      setConn(undefined);
+      applyUnread();
+      adopt(S.snap);
+      renderLive();
+    },
+    fresh: () => { if (me === es) connect(true); },   // a kept frame did not apply: the keeper drops what it kept
+  });
+  // the keeper's stream opens on the phone: that is no sign of the hub (take() says it at the first live frame)
+  me.onopen = () => { clearTimeout(quiet); if (me !== es || keeping) return; wait.fails = 0; setConn(true); retryFailed(true); };
   me.onerror = () => {
     clearTimeout(quiet);
     if (me === next) return dropNext();   // the way beside did not work: the stream in use goes on

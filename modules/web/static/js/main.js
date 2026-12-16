@@ -16,6 +16,7 @@ import { scheduleView, inTime, jobOf } from "./schedule.js";
 import { settingsView, settingsListScreen, settingsBackTo, narrowScreen, settingsEsc, settingsWidthChanged, rememberBeforeSettings } from "./settings.js";
 import { hubView, busNews } from "./hubs.js";
 import { jumpDown } from "./jumpdown.js";
+import { endHold, newest, stillHeld } from "./newhold.js";
 import { boardChoices, boardFrame, boardOpen, boardSwitch, markOpen } from "./boards.js";
 import { extView, extToolbar, extHide, extHold, extLoading, focusSearch, loadExtensions, registerBuiltIn, routeOf, slotNodes, viewBack } from "./ext.js";
 import { applySavedTheme, reconcileSavedTheme, themeFromLink } from "./themes.js";
@@ -785,8 +786,7 @@ const stale = (m, s) => !!m.saw && s.last_out > m.upto;
 function sawNew(name) {
   const m = newMark[name];
   if (!m || m.saw || S.cur?.name !== name || document.visibilityState !== "visible") return;
-  m.saw = true;
-  m.upto = S.cur.last_out;
+  m.saw = true; m.upto = S.cur.last_out; m.top = newest(document.querySelector("main .feed"));   // a row newer than the seen ones ends the hold (newhold.js)
   markSeen(S.cur);
 }
 function watchFirst(f, name) {
@@ -1450,7 +1450,7 @@ function follow(f, pinned, name) {
   followRO?.disconnect();
   followRO = new ResizeObserver(() => {
     f.__roAt = performance.now();
-    const dv = newMark[name]?.hold && f.querySelector(".row.newdiv");   // the feed grew after opening — the line stays in the window
+    const dv = stillHeld(f, newMark[name]) && f.querySelector(".row.newdiv");   // the feed grew after opening — the line stays in the window
     if (dv) setScroll(f, lineTop(f, dv));
     else if (f.__pinned) setScroll(f, f.scrollHeight);
     else if (performance.now() - inputAt > 120) backToRow(f);   // while the reader scrolls, the page does not pull the view back
@@ -1648,13 +1648,13 @@ function renderMain0() {
   if (!board) {
     const room = back ? f.scrollHeight - f.clientHeight - back.gap : -1;   // there is enough height — the place exists
     if (back && room >= 0) { f.dataset.restoring = "1"; restore = null; }
-    const mk = newMark[s.name], dv = mk?.reveal || mk?.hold ? f.querySelector(".row.newdiv") : null;   // the "Last read" line appeared in the feed
+    const mk = newMark[s.name], go = endHold(f, mk, !!same), fol = go ? go > 0 : stick, dv = mk?.reveal || mk?.hold ? f.querySelector(".row.newdiv") : null;   // the "Last read" line appeared in the feed
     // "Open a session at the end of the feed" (Appearance): the line is not gone to — the feed opens as without news (the place after a reload,
     // otherwise the end); an open question card goes first, but not before the place after a reload
     const ask = dv && mk.reveal && !(S.feedAtEnd && back) ? askTop(f) : null;
     const plain = !ask && !!dv && mk.reveal && S.feedAtEnd;
     if (plain) mk.reveal = false;
-    const top = ask ? ask.top : dv && !plain ? lineTop(f, dv) : S.anchor != null ? f.scrollHeight - S.anchor : resume != null ? f.scrollHeight - f.clientHeight - resume : back ? (room >= 0 ? room : f.scrollHeight) : stick && !card ? f.scrollHeight : same ? null : prevTop;
+    const top = ask ? ask.top : dv && !plain ? lineTop(f, dv) : S.anchor != null ? f.scrollHeight - S.anchor : resume != null ? f.scrollHeight - f.clientHeight - resume : back ? (room >= 0 ? room : f.scrollHeight) : fol && !card ? f.scrollHeight : same ? null : prevTop;
     if (top != null) {
       setScroll(f, top);
       if (ask) { mk.reveal = false; away[s.name] = !ask.end; }
@@ -1664,7 +1664,7 @@ function renderMain0() {
       const dy = n ? n.getBoundingClientRect().top - f.getBoundingClientRect().top - (card || pin).y : 0;
       if (Math.abs(dy) >= 1) setScroll(f, f.scrollTop + dy);
     }
-    follow(f, ask ? ask.end : S.anchor == null && stick && !back && !card && (!dv || plain), s.name);
+    follow(f, ask ? ask.end : S.anchor == null && fol && !back && !card && (!dv || plain), s.name);
     shownFeed = s.name;
     syncNew(f, s.name);   // after the scroll: until the feed settles, the end is "not shown" and the button would blink on every new answer
     if (f.dataset.restoring) setTimeout(() => { delete f.dataset.restoring; rememberScroll(f, s.name); }, 300);

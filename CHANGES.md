@@ -83,6 +83,37 @@ attaches to each session's next message only what it has not seen yet; the page 
   many open files: it reads the journal again instead of freezing, and while it can't read it the ☰ light turns yellow
   with "the page is not getting the hub's events, retrying" in the Settings row. `GET /api/health` says the same (and
   how many files the process holds, on Linux) for a watchdog. Takes effect after `hub restart` — thanks: @GreatMedivack
+- For those who publish the open build: its pages can carry a front page that downloads the Mac app first (two
+  buttons, Apple silicon and Intel, then the one-line install), and the fixed addresses `download/mac-arm64/` and
+  `download/mac-x64/` that open the .dmg of the app's newest release. `tools/package/pages.py` now needs
+  `--desktop desktop-vX.Y.Z` (it checks both .dmg files are out) or `--desktop none` for no front page, as before;
+  `factory.py --desktop` writes it into the release plan. Nothing changes for a hub
+- A session opened with an unread answer no longer leaves the end of the feed when a later row comes (an effort change,
+  a new message) after you have seen the answer: the feed follows the new row. If what you had not reached yet no
+  longer fits the window, the "New" line stays in view instead. Reload the page after updating — thanks: @eniwito
+  (PR #197)
+- A long paste in the message field now becomes a text attachment (a small tile with the start of the text) from more
+  than 3000 characters or 60 lines, not from 20000 characters or 400 lines: an ordinary article or log no longer lands in
+  the field as a wall of text. What you type or dictate is never folded, a shorter paste stays as it is. In a linked
+  hub's chat a paste stays text up to the bus chat's text limit (8 KB) and only a longer one becomes a file. Reload the
+  page, no restart needed — thanks: @Eugenius-S (PR #193)
+- Settings, Plugins: the "Hide" button on the green notice after a plugin update and the "Update all" button no longer
+  blink under a still mouse while the hub works. The tab was put into a new container about once a second, and the "Update
+  all" button was built again with it, so the button under the mouse lost its hover colour and faded it in again. The
+  tab now stays in its own container, and the bands above the list change only when their text changes. Other tabs of
+  Settings that keep their state (Main, Accounts, Secrets, External hubs, Look) stay in their container too. Reload the
+  page after the update, no restart needed — thanks: @eniwito (PR #209)
+- A session that needs a key or a password you keep nowhere in the hub yet now asks for it with a card in its feed: you
+  type the value right into the card, it goes straight into Settings → Secrets, and the session gets only the secret's
+  name. For a new secret you see the sites and whether commands may have it, as the session asked, and can untick them;
+  for an existing one the card replaces only its value (the tab's PIN asks once, for this save). The field is there on
+  this computer, through the tailnet and in the Hub app; through Cloudflare and in Telegram the card says where to type
+  it and keeps «Won't give it». The value is never in the journal, the card's answer or the session's conversation.
+  Takes effect after the update's restart.
+- Phone app: opened again after the system closed it, or with no connection to the hub, the app shows the hub as of
+  the last moment the phone was connected — the whole session list and the open chat — saying it is connecting, not
+  "no connection", until the hub answers. The phone now keeps one connection to the hub for the page, so a page that
+  reloads picks up where it was. Comes with the next app build and the hub's update.
 - Tools of a session on the page. The hub now tells you when a session works without a tool it has: you named a skill or
   a tool to the session ("do it by the design skill"), or the session reads a plugin's skill files from the disk instead
   of having the plugin. A band over the session's input says what it suggests and why; "Connect" gives it (a risky one
@@ -105,6 +136,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   with `zgrep`, `zcat` or `rg -z`; in Python list them with `journal.archives(state_dir)` (the same names as before)
   and open them with `core.archivefile.open_archive(path)`. A plain `glob("journal-*.jsonl")` and `grep` see only the
   plain ones.
+- `hub secret ask <name> --why "<what for>" [--site S] [--commands]`: a password or an API key you lack — the owner
+  types it into a card, you get only the name in the core's message, then `hub secret fill`/`exec` as usual. Never ask
+  for a value in chat or in a question form.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.

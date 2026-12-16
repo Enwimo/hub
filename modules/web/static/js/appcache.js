@@ -77,16 +77,22 @@ export function pack(snap, feeds, max = MAX) {
 }
 
 let timer = 0;
+// the app's keeper of the stream holds a generation (appkept.js): the first screen comes from it, this page's own copy
+// is gone and no longer written (spec d3626933 §4, §5: no snapshot in the WebView's store). The keeper having none
+// (a first start, its disk refused) — the copy stays the first screen, as before
+let keeperHolds = false;
 export function save() {
   clearTimeout(timer);
   timer = 0;
   if (!on || !S.snap || S.fromCache) return;   // nothing live yet: what is kept stays as it was
-  const text = pack(S.snap, keptFeeds(FEEDS, ROWS));
-  try {
-    for (const k of OLD) localStorage.removeItem(k);
-    if (text) localStorage.setItem(KEY, text);
-    else localStorage.removeItem(KEY);
-  } catch { /* the store is full or refused: the next start simply waits for the hub */ }
+  if (!keeperHolds) {
+    const text = pack(S.snap, keptFeeds(FEEDS, ROWS));
+    try {
+      for (const k of OLD) localStorage.removeItem(k);
+      if (text) localStorage.setItem(KEY, text);
+      else localStorage.removeItem(KEY);
+    } catch { /* the store is full or refused: the next start simply waits for the hub */ }
+  }
   if (appData) saveFeeds(keptFeeds(APP_FEEDS, APP_ROWS));   // the app's store: more feeds, more rows, each when it changed
 }
 export function saveSoon() {
@@ -106,6 +112,7 @@ export function restore() {
   if (!kept || kept.v !== 2 || !kept.snap || typeof kept.snap !== "object" || !Array.isArray(kept.snap.sessions)) return false;
   S.snap = kept.snap;
   S.fromCache = true;
+  seeded = true;
   seedFeeds(withAppFeeds(Array.isArray(kept.feeds) ? kept.feeds : []), S.snap);
   root.classList.add("from-cache");
   markState();
@@ -117,5 +124,23 @@ export function live() {
   if (!S.fromCache) return;
   S.fromCache = false;
   root.classList.remove("from-cache");
-  markState();
+  markState({ kept: false });
 }
+
+// The keeper of the stream gave what it kept (appkept.js; gen 0 — nothing): its generation becomes the first screen —
+// the snapshot at the last frame the phone had, whole — with the feeds the app keeps (appplace.js), seeded once whatever
+// this page's own copy held; `live` — it is the connection still open: the caller takes it as live (no "connecting")
+export function fromKeeper(snap, gen, live) {
+  if (gen > 0 && !keeperHolds) {
+    keeperHolds = true;
+    try { localStorage.removeItem(KEY); } catch { /* refused: it is no longer written all the same */ }
+  }
+  if (!snap) return;
+  S.snap = snap;
+  if (!seeded) { seeded = true; seedFeeds(withAppFeeds([]), snap); }
+  if (live) return;
+  S.fromCache = true;
+  root.classList.add("from-cache");
+  markState({ kept: true });
+}
+let seeded = false;
