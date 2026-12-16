@@ -83,6 +83,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   many open files: it reads the journal again instead of freezing, and while it can't read it the ☰ light turns yellow
   with "the page is not getting the hub's events, retrying" in the Settings row. `GET /api/health` says the same (and
   how many files the process holds, on Linux) for a watchdog. Takes effect after `hub restart` — thanks: @GreatMedivack
+- For those who publish the open build: its pages can carry a front page that downloads the Mac app first (two
+  buttons, Apple silicon and Intel, then the one-line install), and the fixed addresses `download/mac-arm64/` and
+  `download/mac-x64/` that open the .dmg of the app's newest release. `tools/package/pages.py` now needs
+  `--desktop desktop-vX.Y.Z` (it checks both .dmg files are out) or `--desktop none` for no front page, as before;
+  `factory.py --desktop` writes it into the release plan. Nothing changes for a hub
 - "Files": every agent's files in one place — ☰ → "Files". What agents sent you, files they named in their answers or
   wrote outside a git repository, and what you attached, grouped by agent (executors under their agent), with tabs by
   type and their counts, a search, three orders, tiles or a list, previews and a line on why each file is there (the

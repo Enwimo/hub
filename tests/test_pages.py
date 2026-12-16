@@ -8,6 +8,7 @@ import tests  # noqa: F401 - keeps the machine's settings out
 import base64
 import hashlib
 import importlib.util
+import contextlib
 import io
 import json
 import os
@@ -15,7 +16,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 import platforms
 
@@ -210,7 +213,7 @@ class Write(unittest.TestCase):
             with open(os.devnull, "w") as quiet:
                 r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "package", "pages.py"), self.rel,
                                     "--out", self.out, "--base", BASE, "--assets", ASSETS, "--relay", named,
-                                    "--privacy", "none"],
+                                    "--privacy", "none", "--desktop", "none"],
                                    capture_output=True, text=True, timeout=60, stdin=quiet)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("agents-hub-v1.2.3-open-linux-x64.tar.gz", r.stdout)
@@ -243,6 +246,92 @@ class Write(unittest.TestCase):
                 self.pages.privacy_page(page)
         with self.assertRaises(self.pages.Refused):
             self.pages.privacy_page(os.path.join(self.dir, "missing.html"))
+
+    def test_the_front_page_downloads_the_mac_app_of_the_named_release(self):
+        site = load("hub_test_pages_site", os.path.join(ROOT, "tools", "package", "pages_site.py"))
+        got = self.write(desktop=site.desktop_tag("desktop-v0.4.2"))
+        self.assertEqual([p for p in got["pages"] if p.endswith(".html")],
+                         ["download/mac-arm64/index.html", "download/mac-x64/index.html", "index.html"])
+        front = self.read("index.html").decode()
+        self.assertIn('href="download/mac-arm64/"', front)   # the fixed address, first
+        self.assertLess(front.index("download/mac-arm64/"), front.index("download/mac-x64/"))
+        self.assertLess(front.index("download/mac-x64/"), front.index(f"curl -fsSL {BASE}/install.sh | bash"))
+        self.assertIn(f"irm {BASE}/install.ps1 | iex", front)
+        self.assertIn("https://github.com/acme/agents-hub/releases/tag/desktop-v0.4.2", front)
+        self.assertNotIn("·", front)
+        self.assertIn('src="https://github.com/acme/agents-hub/raw/v1.2.3/media/hero.png"', front)   # the core's tag
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "media", "hero.png")))
+        for arch in ("arm64", "x64"):
+            page = self.read("download", f"mac-{arch}", "index.html").decode()
+            dmg = f"https://github.com/acme/agents-hub/releases/download/desktop-v0.4.2/Hub-0.4.2-mac-{arch}.dmg"
+            self.assertIn(f'content="0; url={dmg}"', page)
+            self.assertIn(f'href="{dmg}"', page)
+        self.write(desktop=site.desktop_tag("none"))   # written whole: a release without it has no front, as before
+        self.assertFalse(os.path.exists(os.path.join(self.out, "pages", "index.html")))
+        self.assertFalse(os.path.exists(os.path.join(self.out, "pages", "download")))
+        for bad in ("v0.4.2", "desktop-v0.4", "desktop-v0.4.2-beta", "desktop-v0.4.2/../x", ""):
+            with self.assertRaises(site.Refused, msg=bad):
+                site.desktop_tag(bad)
+        with self.assertRaises(self.pages.Refused):   # a stand's files: no repository for the download
+            self.pages.write(self.rel, self.out, BASE, "http://127.0.0.1:8/files", now=1_800_000_000,
+                             desktop=("desktop-v0.4.2", "0.4.2"))
+
+    def test_the_front_page_needs_both_images_of_the_release_out(self):
+        site = load("hub_test_pages_site2", os.path.join(ROOT, "tools", "package", "pages_site.py"))
+        asked = []
+
+        class Answer:
+            def __init__(self, status):
+                self.status = status
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(missing):
+            def open_(req, timeout):
+                asked.append((req.get_method(), req.full_url))
+                if missing in req.full_url:
+                    raise OSError("HTTP Error 404: Not Found")
+                return Answer(200)
+            return open_
+        desktop = site.desktop_tag("desktop-v0.4.2")
+        site.published(desktop, ASSETS, opener("none"))
+        self.assertEqual(asked, [("HEAD", f"https://github.com/acme/agents-hub/releases/download/desktop-v0.4.2/"
+                                          f"Hub-0.4.2-mac-{arch}.dmg") for arch in ("arm64", "x64")])
+        with self.assertRaises(site.Refused) as e:
+            site.published(desktop, ASSETS, opener("mac-x64"))
+        self.assertIn("Hub-0.4.2-mac-x64.dmg is not published", str(e.exception))
+        site.published(None, ASSETS, opener("mac"))   # none: nothing to ask
+
+    def test_a_release_names_the_app_s_release_or_none(self):
+        with open(os.devnull, "w") as quiet:
+            cmd = [sys.executable, os.path.join(ROOT, "tools", "package", "pages.py"), self.rel, "--out", self.out,
+                   "--base", BASE, "--assets", ASSETS, "--relay", "none", "--privacy", "none"]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, stdin=quiet)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("--desktop", r.stderr)
+            r = subprocess.run(cmd + ["--desktop", "v0.4.2"], capture_output=True, text=True, timeout=60, stdin=quiet)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("desktop-v<X.Y.Z>", r.stderr)
+        # in this process, GitHub answered by a stand-in: no request leaves the machine
+        args = cmd[2:] + ["--desktop", "desktop-v0.4.2"]
+        for out_there, code in ((False, 1), (True, 0)):
+            def urlopen(req, timeout, out_there=out_there):
+                if not out_there:
+                    raise OSError("HTTP Error 404: Not Found")
+                return contextlib.nullcontext(types.SimpleNamespace(status=200))
+            err = io.StringIO()
+            with mock.patch("urllib.request.urlopen", urlopen), contextlib.redirect_stderr(err), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.pages.main(args), code, err.getvalue())
+            written = os.path.join(self.out, "pages", "download", "mac-x64", "index.html")
+            self.assertEqual(os.path.isfile(written), out_there)
+            self.assertEqual(os.path.isfile(os.path.join(self.out, "pages", "index.html")), out_there)
+            if not out_there:
+                self.assertIn("is not published", err.getvalue())
 
     def test_a_release_names_the_privacy_page_or_none(self):
         with open(os.devnull, "w") as quiet:
