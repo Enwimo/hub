@@ -1,0 +1,46 @@
+/* The stage of the site demo (stage.html, stage.js): dark, as the hub's page in it (Clean, dark); the windows are framed as
+   a macOS window and an iPhone. */
+:root { --ink: #f2f2f3; --mut: #9a9aa3; --acc: #ff7a1a; --paper: #0e0e10; --line: rgba(255, 255, 255, .1); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--paper); color: var(--ink); font: 15px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+/* Install and GitHub: the corner of the stage, over its empty top-right */
+.top { position: absolute; z-index: 5; top: 14px; right: 20px; display: flex; align-items: center; gap: 6px; }
+.cta { background: var(--acc); color: #111; font-weight: 600; font-size: 14px; padding: 8px 16px; border-radius: 10px;
+       text-decoration: none; }
+.cta:hover { background: #ff8f3d; }
+.link { color: var(--mut); font-size: 14px; padding: 8px 10px; text-decoration: none; }
+.link:hover { color: var(--ink); }
+.cta:focus-visible, .link:focus-visible { outline: 3px solid var(--acc); outline-offset: 2px; }
+.stage { position: relative; display: flex; justify-content: center; align-items: flex-end; gap: 36px;
+         padding: 60px 32px 32px; }
+.win { position: relative; }
+.bar { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #2a2a2e;
+       border: 1px solid #3a3a3f; border-bottom: 0; border-radius: 12px 12px 0 0; font-size: 13px; color: var(--mut); }
+.bar i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+.bar i + i { background: #febc2e; }
+.bar i + i + i { background: #28c840; }
+.bar .t { flex: 1; text-align: center; margin-right: 52px; }
+.clip { position: relative; overflow: hidden; border: 1px solid #3a3a3f; border-radius: 0 0 12px 12px; background: #141414;
+        box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
+.clip iframe { display: block; border: 0; transform-origin: 0 0; }
+.who { margin-top: 10px; text-align: center; font-size: 13px; color: var(--mut); }
+.phone .body { position: relative; border: 9px solid #2b2b2f; border-radius: 44px; overflow: hidden; background: #000;
+               box-shadow: 0 30px 80px rgba(0, 0, 0, .55), 0 0 0 1px #444 inset; }
+.phone .island { position: absolute; z-index: 2; top: 8px; left: 50%; transform: translateX(-50%); width: 34%; height: 18px;
+                 background: #000; border-radius: 12px; }
+.phone .clip { border: 0; border-radius: 0; box-shadow: none; }
+.phone .sbar { background: #141414; }   /* the phone's status bar: the page starts below the camera, as in the app */
+[hidden] { display: none !important; }
+
+/* a phone or a narrow window: Nora's hub fills the screen under a slim line with Install; Theo's phone is not shown */
+@media (max-width: 1099px) {
+  .top { position: static; justify-content: flex-end; height: 44px; padding: 0 10px; }
+  .cta { font-size: 13px; padding: 6px 12px; }
+  .link { font-size: 13px; }
+  .stage { padding: 0; }
+  .win, .clip { width: 100%; }
+  .bar, .who, .phone { display: none; }
+  .clip { border: 0; border-radius: 0; box-shadow: none; height: calc(100dvh - 44px); }
+  .clip iframe { width: 100%; height: 100%; }
+}

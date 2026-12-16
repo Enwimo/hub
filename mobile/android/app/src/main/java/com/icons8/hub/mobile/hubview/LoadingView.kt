@@ -40,6 +40,8 @@ class LoadingView(context: Context, private val name: String, private val dark: 
     private val late = Runnable { words() }
     /** A wait is counted (since the open, "Try again" or the screen's return): its words are on their way or there. */
     private var waiting = false
+    /** The counted wait's words are there (its LATE passed). */
+    private var said = false
     /** The count was set before the screen was on a window: its timer starts when it is attached (a view's run queue). */
     private var countOnAttach = false
     /** This screen in the system's log: its window's lines carry it, so the device test reads one window's lines, not
@@ -52,6 +54,8 @@ class LoadingView(context: Context, private val name: String, private val dark: 
     private val ink = if (dark) Color.rgb(0xEE, 0xEE, 0xF0) else Color.rgb(0x1C, 0x1C, 0x1E)
     private val muted = if (dark) Color.rgb(0xA0, 0xA0, 0xA8) else Color.rgb(0x6B, 0x6B, 0x73)
     private val accent = if (dark) Color.rgb(0x5E, 0x9B, 0xFF) else Color.rgb(0x1F, 0x6F, 0xEB)
+    /** "Try again": only once it stopped; "Back to hubs" is there with the long wait's words too. */
+    private val again = button(R.string.loading_retry, primary = true) { retry() }
 
     /** Its ground: the skeleton's (shell/skeleton.json, the page's own). The window's system bars take it while it shows
      *  (onCover): no white or grey bands above and below the plates. */
@@ -85,7 +89,7 @@ class LoadingView(context: Context, private val name: String, private val dark: 
         actions.orientation = LinearLayout.VERTICAL
         actions.gravity = Gravity.CENTER_HORIZONTAL
         actions.visibility = View.GONE
-        actions.addView(button(R.string.loading_retry, primary = true) { retry() }, wide())
+        actions.addView(again, wide())
         actions.addView(button(R.string.loading_back, primary = false) { back() }, wide().apply { topMargin = dp(8) })
         body.addView(title, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         body.addView(status, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
@@ -114,7 +118,7 @@ class LoadingView(context: Context, private val name: String, private val dark: 
         contentDescription = context.getString(R.string.loading_page).let { "$name, $it" }
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         body.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        if (waiting) return
+        if (waiting) { if (said) words(); return }   // its words came already: "Back to hubs" with them again
         waiting = true
         body.animate().cancel()
         body.alpha = 0f
@@ -137,19 +141,34 @@ class LoadingView(context: Context, private val name: String, private val dark: 
     /** The wait's count ends (the screen goes, or it failed): the next one counts anew. */
     private fun waited() {
         waiting = false
+        said = false
         countOnAttach = false
         removeCallbacks(late)
     }
 
     /** The long wait: the hub's name and what it waits for come in over the plates (ease out; at once when the system's
-     *  animations are off — the animator's scale is 0). */
+     *  animations are off — the animator's scale is 0), with "Back to hubs": a hub that does not answer never holds the
+     *  way to the other hubs and to adding one (the owner, 16.12 — it waited for the hello's or the state's time limit).
+     *  For a screen reader the screen keeps its one label, the button is its own element beside it. */
     private fun words() {
         if (!covering || stage == Stage.FAILED || stage == Stage.READY) return
-        body.animate().alpha(1f).setDuration(WORDS_FADE).setInterpolator(DecelerateInterpolator()).start()
+        said = true
+        again.visibility = View.GONE
+        // TalkBack says "Back to hubs" as it comes (a polite live region: after what it is reading)
+        actions.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        actions.visibility = View.VISIBLE
+        title.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        status.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        body.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (body.alpha < 1f) body.animate().alpha(1f).setDuration(WORDS_FADE).setInterpolator(DecelerateInterpolator()).start()
     }
 
     /** It is on the window and not on its way out: the window looks at the page often while it is (HubWindow.waitForState). */
     val covering get() = visibility == View.VISIBLE && !going
+
+    /** The screen went from the page once in this window: a cover after it is the page's own wait (HelloLimit). */
+    var seen = false
+        private set
 
     /** The screen goes, the page under it shows: the same plates at the same places, so a short fade (ease out; none when the
      *  system's animations are off), nothing jumps. Once: ground() and failed() stop it. */
@@ -157,8 +176,9 @@ class LoadingView(context: Context, private val name: String, private val dark: 
         if (!covering) return
         going = true
         waited()
-        animate().alpha(0f).setDuration(FADE).setInterpolator(DecelerateInterpolator()).withEndAction {
+        animate().alpha(0f).setDuration(FADE).setInterpolator(DecelerateInterpolator()).withEndAction {   // (not on a cancel)
             going = false
+            seen = true
             visibility = View.GONE
             alpha = 1f
             onCover?.invoke(false)
@@ -220,7 +240,10 @@ class LoadingView(context: Context, private val name: String, private val dark: 
             "state" -> R.string.loading_err_state
             else -> R.string.loading_err_channel
         })
+        again.visibility = View.VISIBLE
         actions.visibility = View.VISIBLE
+        title.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        status.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         skeleton.visibility = View.GONE   // the words on the bare ground: plates under them would read as a list that is there
         animate().cancel()   // a failure during the fade out: the screen stays, not faded and snapped back
         going = false

@@ -537,6 +537,29 @@
  "cli.compact.none": "les archives ne contiennent aucune répétition — rien à compacter",
  "cli.compact.only_owner": "seul le propriétaire ou le hub peut compacter les archives du journal",
  "cli.compact.shorter": "l'archive a raccourci pendant sa lecture",
+ "cli.compress.busy": "une compression est déjà en cours — relancez la commande quand elle sera terminée",
+ "cli.compress.decompress_found": {
+  "one": "{count} archive est compressée ; décompressée, elle occuperait {mb} Mo de plus ; pour décompresser : hub journal decompress --apply",
+  "other": "{count} archives sont compressées ; décompressées, elles occuperaient {mb} Mo de plus ; pour décompresser : hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "aucune archive compressée — rien à décompresser",
+ "cli.compress.decompressed": {
+  "one": "{count} archive décompressée : {mb} Mo de plus sur le disque.",
+  "other": "{count} archives décompressées : {mb} Mo de plus sur le disque."
+ },
+ "cli.compress.done": {
+  "one": "{count} archive compressée : {mb} Mo libérés.",
+  "other": "{count} archives compressées : {mb} Mo libérés."
+ },
+ "cli.compress.found": {
+  "one": "{count} archive de plus de {days} jours peut être compressée ({mb} Mo actuellement) ; pour compresser : hub journal compress --apply",
+  "other": "{count} archives de plus de {days} jours peuvent être compressées ({mb} Mo actuellement) ; pour compresser : hub journal compress --apply"
+ },
+ "cli.compress.none": "aucune archive non compressée de plus de {days} jours — rien à compresser",
+ "cli.compress.off": "compression désactivée : les archives restent non compressées",
+ "cli.compress.on": "compression activée : les archives de plus de {days} jours sont compressées après chaque rotation",
+ "cli.compress.only_owner": "seul le propriétaire ou le hub peut compresser ou décompresser les archives du journal",
+ "cli.compress.stopped": "arrêté avant la fin — relancez la commande plus tard",
  "cli.contacts.bus_liaison": "bus : {name} (via le correspondant : hub send liaison --to {name} \"…\")",
  "cli.contacts.bus_owner": "bus : {name} ({status})",
  "cli.contacts.hub_liaison": " — via le correspondant : hub send liaison --to {name} \"…\"",
@@ -7059,6 +7082,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "Mises à jour",
  "web.settings.group_voice_reply": "Réponse vocale dans Telegram",
+ "web.settings.journal_compress": "Compresser les anciennes archives du journal",
+ "web.settings.journal_compress_days": "Compresser les archives de plus de (jours)",
+ "web.settings.journal_compress_days_hint": "les derniers jours restent tels quels : les sessions y cherchent avec grep",
+ "web.settings.journal_compress_hint": "Mêmes octets qu'avec gzip, environ 5 fois plus petit ; s'applique à partir du prochain journal",
  "web.settings.language": "Langue",
  "web.settings.language_auto": "Automatique",
  "web.settings.language_hint": "De la page, des Fichiers et du CLAUDE.md des nouveaux agents. Automatique : la langue de vos messages ; un hub installé avant l'arrivée des langues reste en russe ; sinon, celle du navigateur.",
@@ -8216,5 +8243,13 @@
  "mobile.shell.remove_title": "Retirer « {name} » de ce téléphone ?",
  "mobile.shell.remove_text": "Pour l'ouvrir ici à nouveau, associez-le de nouveau sur la page du hub",
  "mobile.shell.selected": "Sélectionné : {n}",
- "mobile.shell.close": "Fermer"
+ "mobile.shell.close": "Fermer",
+ "sitedemo.nora": "Le hub de Nora",
+ "sitedemo.nora_built": "Le hub de Nora · Hub {version}",
+ "sitedemo.nora_frame": "Le hub de Nora, une démo en direct sur des données fictives",
+ "sitedemo.theo": "Téléphone de Theo · app Hub",
+ "sitedemo.theo_frame": "Le hub de Theo dans l'app Hub sur son téléphone, une démo en direct sur des données fictives",
+ "sitedemo.install": "Installer Hub",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "Ceci est une démo : ici, les agents suivent un scénario. Installez Hub pour parler aux vôtres."
 }

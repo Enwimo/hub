@@ -536,6 +536,29 @@
  "cli.compact.none": "die Archive enthalten keine Wiederholungen — nichts zu komprimieren",
  "cli.compact.only_owner": "nur der Inhaber oder der Hub komprimiert die Journal-Archive",
  "cli.compact.shorter": "das Archiv wurde während des Lesens kürzer",
+ "cli.compress.busy": "Es läuft bereits ein Komprimierungsdurchgang – führen Sie den Befehl erneut aus, wenn er beendet ist",
+ "cli.compress.decompress_found": {
+  "one": "{count} Archiv ist komprimiert; unkomprimiert belegt es {mb} MB mehr; zum Entpacken: hub journal decompress --apply",
+  "other": "{count} Archive sind komprimiert; unkomprimiert belegen sie {mb} MB mehr; zum Entpacken: hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "Keine komprimierten Archive – nichts zu entpacken",
+ "cli.compress.decompressed": {
+  "one": "{count} Archiv entpackt: {mb} MB mehr auf dem Datenträger.",
+  "other": "{count} Archive entpackt: {mb} MB mehr auf dem Datenträger."
+ },
+ "cli.compress.done": {
+  "one": "{count} Archiv komprimiert: {mb} MB freigegeben.",
+  "other": "{count} Archive komprimiert: {mb} MB freigegeben."
+ },
+ "cli.compress.found": {
+  "one": "{count} Archiv älter als {days} Tage kann komprimiert werden, derzeit {mb} MB; zum Komprimieren: hub journal compress --apply",
+  "other": "{count} Archive älter als {days} Tage können komprimiert werden, derzeit {mb} MB; zum Komprimieren: hub journal compress --apply"
+ },
+ "cli.compress.none": "Keine unkomprimierten Archive älter als {days} Tage – nichts zu komprimieren",
+ "cli.compress.off": "Komprimierung ist aus: Die Archive bleiben unkomprimiert",
+ "cli.compress.on": "Komprimierung ist an: Archive älter als {days} Tage werden nach jeder Rotation komprimiert",
+ "cli.compress.only_owner": "Nur der Inhaber oder der Hub kann die Journal-Archive komprimieren oder entpacken",
+ "cli.compress.stopped": "Vorzeitig angehalten – führen Sie den Befehl später erneut aus",
  "cli.contacts.bus_liaison": "Bus: {name} (über die Verbindungsstelle: hub send liaison --to {name} \"…\")",
  "cli.contacts.bus_owner": "Bus: {name} ({status})",
  "cli.contacts.hub_liaison": " — über die Verbindungsstelle: hub send liaison --to {name} \"…\"",
@@ -7020,6 +7043,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "Updates",
  "web.settings.group_voice_reply": "Sprachantwort in Telegram",
+ "web.settings.journal_compress": "Alte Journal-Archive komprimiert speichern",
+ "web.settings.journal_compress_days": "Archive komprimieren, älter als (Tage)",
+ "web.settings.journal_compress_days_hint": "Die letzten Tage bleiben unverändert: Sitzungen durchsuchen sie mit grep",
+ "web.settings.journal_compress_hint": "Dieselben Bytes wie gzip, etwa 5-mal kleiner; gilt ab dem nächsten neuen Journal",
  "web.settings.language": "Sprache",
  "web.settings.language_auto": "Automatisch",
  "web.settings.language_hint": "Der Seite, der Dateien und der CLAUDE.md neuer Agenten. Automatisch: die Sprache Ihrer Nachrichten; ein Hub, der schon vor den Sprachen lief, bleibt Russisch; sonst die des Browsers.",
@@ -8167,5 +8194,13 @@
  "mobile.shell.remove_title": "„{name}“ von diesem Telefon entfernen?",
  "mobile.shell.remove_text": "Um ihn hier wieder zu öffnen, koppeln Sie ihn erneut auf der Seite des Hubs",
  "mobile.shell.selected": "Ausgewählt: {n}",
- "mobile.shell.close": "Schließen"
+ "mobile.shell.close": "Schließen",
+ "sitedemo.nora": "Noras Hub",
+ "sitedemo.nora_built": "Noras Hub · Hub {version}",
+ "sitedemo.nora_frame": "Noras Hub, eine Live-Demo mit erfundenen Daten",
+ "sitedemo.theo": "Theos Handy · Hub-App",
+ "sitedemo.theo_frame": "Theos Hub in der Hub-App auf seinem Handy, eine Live-Demo mit erfundenen Daten",
+ "sitedemo.install": "Hub installieren",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "Das ist eine Demo: Hier folgen die Agenten einem Skript. Installieren Sie Hub, um mit Ihren eigenen zu sprechen."
 }

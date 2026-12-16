@@ -536,6 +536,29 @@
  "cli.compact.none": "आर्काइव में कोई दोहराव नहीं — संक्षेपण के लिए कुछ नहीं",
  "cli.compact.only_owner": "जर्नल आर्काइव का संक्षेपण केवल उपयोगकर्ता या हब करता है",
  "cli.compact.shorter": "पढ़ते समय आर्काइव छोटा हो गया",
+ "cli.compress.busy": "संपीड़न पहले से चल रहा है — उसके पूरा होने पर कमांड फिर से चलाएँ",
+ "cli.compress.decompress_found": {
+  "one": "{count} आर्काइव संपीड़ित है; बिना संपीड़न के यह {mb} MB ज़्यादा जगह लेगा; डीकंप्रेस करने के लिए: hub journal decompress --apply",
+  "other": "{count} आर्काइव संपीड़ित हैं; बिना संपीड़न के ये {mb} MB ज़्यादा जगह लेंगे; डीकंप्रेस करने के लिए: hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "कोई आर्काइव संपीड़ित नहीं है — डीकंप्रेस करने को कुछ नहीं",
+ "cli.compress.decompressed": {
+  "one": "{count} आर्काइव डीकंप्रेस किया गया: डिस्क पर {mb} MB ज़्यादा।",
+  "other": "{count} आर्काइव डीकंप्रेस किए गए: डिस्क पर {mb} MB ज़्यादा।"
+ },
+ "cli.compress.done": {
+  "one": "{count} आर्काइव संपीड़ित किया गया: {mb} MB खाली हुए।",
+  "other": "{count} आर्काइव संपीड़ित किए गए: {mb} MB खाली हुए।"
+ },
+ "cli.compress.found": {
+  "one": "{days} दिन से पुराना {count} आर्काइव संपीड़ित रखा जा सकता है, अभी {mb} MB; संपीड़ित करने के लिए: hub journal compress --apply",
+  "other": "{days} दिन से पुराने {count} आर्काइव संपीड़ित रखे जा सकते हैं, अभी {mb} MB; संपीड़ित करने के लिए: hub journal compress --apply"
+ },
+ "cli.compress.none": "{days} दिन से पुराना कोई असंपीड़ित आर्काइव नहीं — संपीड़ित करने को कुछ नहीं",
+ "cli.compress.off": "संपीड़न बंद है: आर्काइव असंपीड़ित रहते हैं",
+ "cli.compress.on": "संपीड़न चालू है: हर रोटेशन के बाद {days} दिन से पुराने आर्काइव संपीड़ित होते हैं",
+ "cli.compress.only_owner": "जर्नल के आर्काइव केवल उपयोगकर्ता या हब ही संपीड़ित या डीकंप्रेस कर सकता है",
+ "cli.compress.stopped": "समय से पहले रुक गया — बाद में कमांड फिर से चलाएँ",
  "cli.contacts.bus_liaison": "बस: {name} (दूत के ज़रिए: hub send liaison --to {name} \"…\")",
  "cli.contacts.bus_owner": "बस: {name} ({status})",
  "cli.contacts.hub_liaison": " — दूत के ज़रिए: hub send liaison --to {name} \"…\"",
@@ -7020,6 +7043,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "अपडेट",
  "web.settings.group_voice_reply": "Telegram में आवाज़ से उत्तर",
+ "web.settings.journal_compress": "पुराने जर्नल आर्काइव संपीड़ित रखें",
+ "web.settings.journal_compress_days": "इससे पुराने आर्काइव संपीड़ित करें, दिन",
+ "web.settings.journal_compress_days_hint": "हाल के दिन जैसे हैं वैसे रहते हैं: सत्र उनमें grep से खोजते हैं",
+ "web.settings.journal_compress_hint": "वही बाइट्स, gzip के रूप में, लगभग 5 गुना छोटे; अगले नए जर्नल से लागू होगा",
  "web.settings.language": "भाषा",
  "web.settings.language_auto": "स्वचालित",
  "web.settings.language_hint": "पेज, फ़ाइलों और नए एजेंटों की CLAUDE.md की भाषा। स्वचालित: आपके संदेशों की भाषा; भाषाओं से पहले से चल रहा हब रूसी में रहता है; अन्यथा ब्राउज़र की भाषा।",
@@ -8167,5 +8194,13 @@
  "mobile.shell.remove_title": "\"{name}\" को इस फ़ोन से हटाएँ?",
  "mobile.shell.remove_text": "इसे यहाँ फिर खोलने के लिए हब के पेज पर दोबारा जोड़ें",
  "mobile.shell.selected": "चुने गए: {n}",
- "mobile.shell.close": "बंद करें"
+ "mobile.shell.close": "बंद करें",
+ "sitedemo.nora": "नोरा का हब",
+ "sitedemo.nora_built": "नोरा का हब · Hub {version}",
+ "sitedemo.nora_frame": "नोरा का हब, काल्पनिक डेटा पर लाइव डेमो",
+ "sitedemo.theo": "थियो का फ़ोन · Hub ऐप",
+ "sitedemo.theo_frame": "थियो के फ़ोन पर Hub ऐप में उनका हब, काल्पनिक डेटा पर लाइव डेमो",
+ "sitedemo.install": "Hub इंस्टॉल करें",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "यह डेमो है: यहाँ एजेंट स्क्रिप्ट पर चलते हैं। अपने एजेंटों से बात करने के लिए Hub इंस्टॉल करें।"
 }

@@ -43,7 +43,7 @@ import threading
 import time
 
 import platforms
-from core import forms, i18n, journal, reducer, tools, views
+from core import archivefile, forms, i18n, journal, reducer, tools, views
 
 CACHE = ".items.json"
 INDEX = ".index.json"
@@ -91,7 +91,7 @@ class History:
         one, made again in the background without a restart of the page."""
         path = os.path.join(self.dir, name)
         try:
-            size = os.path.getsize(path)
+            size = archivefile.size(path)   # of the content: kept compressed, the archive keeps its parse
         except OSError:
             size = None
         with self.swap:
@@ -421,7 +421,8 @@ def _read_index(path, lang=None):
 def _same_archive(path, pointer):
     """The pointer's parse was made of archive path as it is now: the size it read (no size — a parse of an earlier core:
     compact marks it, rewritten)."""
-    return pointer.get("archive", os.path.getsize(path)) == os.path.getsize(path)
+    size = archivefile.size(path)   # of the content, whether the archive lies plain or compressed
+    return pointer.get("archive", size) == size
 
 
 def rewritten(path, was):
@@ -445,7 +446,7 @@ def build(path, lang=None):
     made again."""
     lang = lang or i18n.current()
     try:
-        size = os.path.getsize(path)
+        size = archivefile.size(path)
     except OSError:   # gone since it was listed: an empty parse, as journal.read gives
         size = None
     try:
@@ -526,7 +527,7 @@ def _end_state(path):
     later = [p for p in journal.archives(state_dir) if journal.archive_last(p) > journal.archive_last(path)]
     name = b'"why":"rotate","archive":"' + os.path.basename(path).encode() + b'"'
     try:
-        with open(later[0] if later else os.path.join(state_dir, "journal.jsonl"), "rb") as f:
+        with archivefile.open_archive(later[0] if later else os.path.join(state_dir, "journal.jsonl")) as f:
             for line in f:
                 if b'"type":"core.snapshot"' in line[:200] and name in line[:300]:
                     return (json.loads(line).get("data") or {}).get("state")
@@ -668,9 +669,7 @@ def _own(path, events):
     came = os.path.basename(str(((rotate or {}).get("data") or {}).get("archive") or ""))
     if not came:
         return events[0]["seq"]
-    try:
-        os.stat(os.path.join(os.path.dirname(path), came))
-    except OSError:
+    if not archivefile.exists(os.path.join(os.path.dirname(path), came)):
         return events[0]["seq"]
     return rotate["seq"]
 
@@ -697,7 +696,7 @@ def _write(path, timelines, lang=None, archive=None):
     written whole: then it is replaced in one step."""
     lang = lang or i18n.current()
     try:
-        archive = os.path.getsize(path) if archive is None else archive
+        archive = archivefile.size(path) if archive is None else archive
     except OSError:   # no archive: nothing to compare with
         pass
     index, tmp = {}, f"{path}{CACHE}.{os.getpid()}.tmp"

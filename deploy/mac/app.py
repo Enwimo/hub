@@ -114,9 +114,27 @@ def oklch_hex(lightness, chroma, hue):
     return "#" + "".join(f"{channel(x):02x}" for x in linear)
 
 
+def stop_attrs(m):
+    """A gradient stop's colour from its style attribute to plain attributes: sips reads no stop-color from style and draws the
+    stop black. The first value of a property wins (a design export writes an sRGB one, then a display-p3 one sips does not
+    know); style outranks an attribute of the same property, which goes. "none" is no colour: a browser drops it and keeps
+    the attribute, sips draws it black — a gradient fading to transparent turned muddy brown."""
+    props = {}
+    for part in m.group(2).split(";"):
+        key, _, value = part.partition(":")
+        if key.strip() in ("stop-color", "stop-opacity") and value.strip() not in ("", "none"):
+            props.setdefault(key.strip(), value.strip())
+    head = m.group(1)
+    for k in props:
+        head = re.sub(rf'\s{k}="[^"]*"', "", head)
+    return head + "".join(f' {k}="{v}"' for k, v in props.items())
+
+
 def logo_svg(svg):
-    """favicon.svg for sips: oklch converted to sRGB (sips draws it black), with a margin around the drawing, like macOS icons."""
+    """favicon.svg for sips: oklch converted to sRGB and the gradient stops' colours out of style (sips draws both black), with
+    a margin around the drawing, like macOS icons."""
     svg = re.sub(r"oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)", lambda m: oklch_hex(*map(float, m.groups())), svg)
+    svg = re.sub(r'(<stop\b[^>]*?)\s*style="([^"]*)"', stop_attrs, svg)
 
     def pad(m):
         x, y, w, h = map(float, m.group(1).split())
