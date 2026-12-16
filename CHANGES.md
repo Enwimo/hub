@@ -55,6 +55,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   with `zgrep`, `zcat` or `rg -z`; in Python list them with `journal.archives(state_dir)` (the same names as before)
   and open them with `core.archivefile.open_archive(path)`. A plain `glob("journal-*.jsonl")` and `grep` see only the
   plain ones.
+- Tests: the page tests need Node 22 or newer (it has the global `WebSocket` and `navigator`). With an older Node first in
+  PATH, a dozen tests failed with "navigator is not defined" or "WebSocket is not defined". They now take a Node 22+ from
+  PATH or the usual places (nvm, fnm, Volta, Homebrew, `/usr/local/bin`; on Windows nvm-windows in `%NVM_HOME%` or
+  `%APPDATA%\nvm`, fnm, Volta and `%ProgramFiles%\nodejs`), and if there is none they are skipped with "Node 22 or newer
+  is needed for the page tests; found v20.19.2" (no node at all: "Node 22 or newer is needed for the page tests; no node
+  found"). The README demo and the phone app's shot tools take the same Node. No restart needed — thanks: @visualpharm (PR #205)
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
