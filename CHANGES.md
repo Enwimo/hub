@@ -63,6 +63,14 @@ attaches to each session's next message only what it has not seen yet; the page 
   start and end), its open cards to you and what it said it waits for, and how it can look up anything older. Going
   back, only what came since the earlier move. The note is the first thing it reads even when a message marked urgent
   came in during the move. Takes effect after `hub restart`
+- The page can show a system notification for each new question that waits for you: the session's name and the first
+  140 characters of the question; a click opens its card, an answered question takes its notification away, and a page
+  in front sends none. In a browser it is off: turn it on in Settings → Look → Notifications (the browser asks for
+  permission then; the choice is kept in that browser). Telegram notifies as before. No restart needed: reload the page
+- Ready for the Hub desktop app (coming for macOS): `hub open` opens the app's window of this hub when the app is
+  installed, and the browser as before when it is not or does not answer within 10 s. The page and "Files" can prove to
+  the app that they are this hub, so a program that takes the hub's port while it is down cannot pose as it. Nothing
+  changes for a browser. Takes effect after a restart
 - With a phone connected through the hub-connect server, the page's process no longer runs out of open files after a
   day or two: every connection the server kept ready and closed with no phone left a waiting thread behind for good,
   and then the page stopped getting the hub's events while still opening. The page also gets through a moment of too

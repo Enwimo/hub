@@ -262,6 +262,19 @@ class Proxy(ModHttp):
                          ["mod_seen=2; Path=/", "Hub_layout=wide; Path=/", "cf_filter=open"])
         self.assertEqual((r.getheader("Clear-Site-Data"), r.getheader("WWW-Authenticate")), (None, None))
 
+    def test_a_modules_answer_cannot_speak_for_the_hub_to_the_desktop_app(self):
+        # the app trusts an answer by the hub's X-Hub-Proof and allows the page's inline scripts by X-Hub-Script-Hashes:
+        # a module's own would come before the hub's (the app reads the first and takes its hub for another program) or
+        # widen the window's policy. Only the hub's own proof goes, the module's other headers too
+        from core import pagepass
+        self.module()
+        nonce = "ab" * 16
+        st, _, r = self.api("GET", "/api/mod/fake/proofs", headers={"X-Hub-Nonce": nonce})
+        self.assertEqual((st, r.getheader("X-Mod")), (200, "kept"))
+        own = pagepass.proof(self.state, nonce, self.port)
+        self.assertEqual(r.headers.get_all("X-Hub-Proof"), [own] if own else None)
+        self.assertIsNone(r.getheader("X-Hub-Script-Hashes"))
+
     def test_cloudflare_access_headers_never_reach_the_module(self):
         # a request through Cloudflare Access carries its token; the page checked it (modules/cloudflare/remote.py),
         # the module gets neither it nor a service token's id and secret

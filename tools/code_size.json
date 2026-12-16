@@ -15,7 +15,7 @@
   "bin/hub::run_command": [22, 37],
   "bin/hub::run_list": [17, 20],
   "bin/hub::schedule_cmd": [56, 100],
-  "bin/hub::service_cmd": [34, 81],
+  "bin/hub::service_cmd": [31, 74],
   "bin/hub::skills_only": [31, 30],
   "bin/hub::status": [84, 119],
   "bin/hub::tools_cmd": [146, 175],
@@ -960,7 +960,7 @@
   "tools/package/sign.py::settings": [20, 41],
   "tools/package/sign.py::wait": [23, 30],
   "tools/package/team.py::main": [18, 42],
-  "tools/package/upload.py::main": [42, 86],
+  "tools/package/upload.py::main": [33, 69],
   "tools/portability_lint.py::_found": [71, 50],
   "tools/portability_lint.py::_guarded": [20, 18],
   "tools/portability_lint.py::_imports": [20, 15],
@@ -985,7 +985,7 @@
   "tools/voice_catalog.py::choose": [31, 36]
  },
  "files": {
-  "bin/hub": [2954, 85],
+  "bin/hub": [2947, 85],
   "core/busd.py": [1009, 77],
   "core/busstate.py": [2394, 139],
   "core/daemon.py": [2799, 204],
@@ -1005,7 +1005,7 @@
   "modules/web/static/js/feed.js": [1178, 0],
   "modules/web/static/js/hubs.js": [1239, 0],
   "modules/web/static/js/main.js": [1483, 0],
-  "modules/web/static/js/sidebar.js": [1019, 0],
+  "modules/web/static/js/sidebar.js": [1017, 0],
   "platforms/windows.py": [1080, 161],
   "relay/server.py": [1513, 126]
  }

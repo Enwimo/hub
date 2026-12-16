@@ -328,11 +328,11 @@ def script(c, a):
 def minimum(c, a):
     entry = {"version": a.version}
     if a.reason:
-        with open(a.reason, encoding="utf-8") as f:
-            try:
+        try:
+            with open(a.reason, encoding="utf-8") as f:
                 entry["reason"] = json.load(f)
-            except ValueError:
-                raise Stop(2, f"{a.reason}: JSON {{language: text}}") from None
+        except (OSError, ValueError) as e:
+            raise Stop(2, f"{a.reason}: JSON {{language: text}} ({e})") from None
     if a.since:
         entry["since"] = a.since
     if a.stops:

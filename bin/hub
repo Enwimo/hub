@@ -1869,18 +1869,11 @@ def service_cmd(cmd, printing=False):
     # the owner opens the page too: otherwise a session would open a tab on their screen (review, 07.10)
     if ME or OUTSIDER:
         sys.exit(i18n.t("cli.service.owner_terminal", cmd=cmd))
-    if cmd == "open":
-        if not page_answers(port):
-            if not unit:
-                sys.exit(i18n.t("cli.service.no_unit", python=sys.executable, path=os.path.join(
-                    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'bin', 'hub-up')))
-            service_cmd("on")
-            end = time.time() + 60
-            while not page_answers(port) and time.time() < end:
-                time.sleep(1)
-            if not page_answers(port):   # the link anyway (it may come up later), but not silently
-                print(i18n.t("cli.service.open_not_up", log=os.path.join(STATE, "logs", "hub-up.log")),
-                      file=sys.stderr)
+    if cmd == "open":   # turned on first when the page does not answer; the desktop app's window, else the browser
+        from core import hubopen
+        hubopen.up(STATE, unit, lambda: page_answers(port), lambda: service_cmd("on"))
+        if not printing and hubopen.window(STATE):
+            return
         cmd = "ui"   # no browser here: the link and the SSH tunnel to it (below)
     if cmd == "ui":
         from core import pagekey, pagepass

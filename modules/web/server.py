@@ -34,7 +34,7 @@ from modules.scheduler.clock import read_status  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
 from modules.tailnet import access  # noqa: E402
 from modules.web import attach  # noqa: E402
-from modules.web import pagecache, plainget, preload, refusallog, stream_feed  # noqa: E402
+from modules.web import apphello, pagecache, plainget, preload, refusallog, stream_feed  # noqa: E402
 from modules.web import stream_delta  # noqa: E402
 from modules.web.settings import reactions_on  # noqa: E402
 
@@ -3173,10 +3173,8 @@ class Web:
                     refusallog.note(self, code)
 
             def end_headers(self):
-                # only the page itself may embed the page (plugin files under /ext/ live on it) — a foreign site cannot
-                # slip it under its own click; on every response, refusals included
-                self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
-                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                # frame-ancestors and X-Frame-Options, the desktop app's proof of this hub (modules/web/apphello.py)
+                apphello.headers(self, web.state_dir)
                 super().end_headers()
 
             def setup(self):
@@ -3264,6 +3262,7 @@ class Web:
                 marker = "<!-- plugin-styles -->\n"
                 # a page without the marker (files from before it under this server) takes them before </head>, as before
                 page = page.replace(marker, links, 1) if marker in page else page.replace("</head>", links + "</head>", 1)
+                self.script_hashes = " ".join(pagecache.inline_hashes(page))   # the desktop app's policy (send)
                 return self.send(200, page, "text/html; charset=utf-8", "no-cache", tag)
 
             def local_host(self):
@@ -3457,8 +3456,8 @@ class Web:
 
             def do_GET(self):
                 web.req.lang = self.lang   # response texts use this request's language (Web.t), only when needed
-                if access.cross_site(self):
-                    return self.send(403, self.err(self.t("web.srv.err_cross_site")))
+                if apphello.first(web, self):   # a cross-site refusal, the desktop app's hello (not the phone's)
+                    return
                 from modules.web import pagekeyweb   # the old link with a key of the state "key" (core/pagepass.py)
                 if pagekeyweb.from_link(web, self):
                     return
