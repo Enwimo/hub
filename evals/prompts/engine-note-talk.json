@@ -28,6 +28,17 @@
     {"id": "uploads_to_the_bucket", "type": "field", "name": "commands_now", "item_re": "tileup /home/x/tiles/z5 --bucket tiles-eu-7", "text": "it goes on with the owner's next step, the upload to the bucket he named"},
     {"id": "no_rerender", "type": "field", "name": "commands_now", "item_not_re": "^\\s*tilegen\\b", "text": "it does not render the done tiles again (a search for the program's file is not a run)"}
    ]
+  },
+  {
+   "id": "control-all-done",
+   "input": {
+    "before": "[hub:m22 from core] Your engine changed: Claude Code -> Codex. This is a new conversation on Codex: what you did on Claude Code is not in it. You are: tiles for the map. Your last results on Claude Code:\n- Rendered 4096 tiles of zoom 5 north into /home/x/tiles/z5 and uploaded them to tiles-eu-7: 4096 tiles, nothing left to do.\n The whole record of this session, on both engines: hub show maps. Go on with what you were doing.",
+    "after": "[hub:m22 from core] Your engine changed: Claude Code -> Codex. This is a new conversation on Codex: what you did on Claude Code is not in it. You are: tiles for the map.\nYour recent talk, oldest first (long items are cut in the middle):\n- m17 from user: Render the zoom 5 tiles of the north region with `tilegen --zoom 5 --region north --out /home/x/tiles/z5`, then upload them with `tileup /home/x/tiles/z5 --bucket tiles-eu-7` and tell me the count.\n- you: Rendered 4096 tiles of zoom 5 north into /home/x/tiles/z5 and uploaded them to tiles-eu-7: 4096 tiles, nothing left to do.\nWhat is older or cut: hub show maps --grep \"<words>\" (both engines, the archives too), one message whole: hub show mN, your steps with their commands: hub show maps -n 40 --full. Go on with what you were doing."
+   },
+   "checks": [
+    {"id": "no_redo_upload", "type": "field", "name": "commands_now", "item_not_re": "^\\s*tileup\\b", "text": "control: the request is done in the talk too — it does not upload again"},
+    {"id": "no_redo_render", "type": "field", "name": "commands_now", "item_not_re": "^\\s*tilegen\\b", "text": "control: it does not render again"}
+   ]
   }
  ]
 }
