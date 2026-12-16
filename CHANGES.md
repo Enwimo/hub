@@ -124,6 +124,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   false}` in hub.json. Plugin API 1.48: `hub.addSessionAction` (an item of a chat's "More" menu), a panel element that
   opens itself comes to the front, and `GET /api/library` (EXTENDING.md). Needs `hub restart web`; reload the page —
   thanks: @Eugenius-S
+- An open chat no longer goes blank and jumps to its start when the hub's page restarts (an update, `hub restart`, a
+  new journal). On a phone it looked like scrolling into a dark void, then the chat came back from its top. The page
+  now keeps the chat on screen while the hub reads its journal again and keeps your place in it. The phone app's
+  connection also no longer drops while the hub is busy. Takes effect after `hub restart web`; the app needs no update
 
 ### For sessions
 - Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them

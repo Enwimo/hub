@@ -16,6 +16,7 @@ ADOPT_RETRY = 5.0     # ... when the core's state file is ahead of the page: the
 ADOPT_TRIES = 3       # ... when it could not be used (none, another journal): a few tries, then the usual interval again
 RETRY = (1.0, 60.0)   # the pause after a failed read of the journal, doubled while the reads fail in a row, up to this
 STALE = 300.0         # seconds one read may go on (once the first pass is over) before the reader counts as stuck
+FIRST_WAIT = 60.0     # seconds a new page stream waits for the first snapshot of the journal (Tail.held), then sends what there is
 SYSTEM = (OSError, MemoryError)   # a read failed by the system (too many open files, memory): tried again
 
 
@@ -261,6 +262,19 @@ class Tail:
                 self.published = True
                 self.changed.notify_all()
         return fed
+
+    def held(self, seen, stop=None):
+        """A page's stream, under `changed`: is there nothing new for it since `seen` (its last key) — wait then. A stream
+        that has sent nothing yet first waits for a snapshot of the journal, at most FIRST_WAIT: the one before it is the
+        empty reader's (no sessions, seq 0). Sent, it took the open chat off every page that reconnected after a restart of
+        the page — the session gone, its feed dropped, then drawn anew from its top once the journal was read: on a phone
+        the chat went dark under the reader's finger and lost its place, several times a day."""
+        if seen is None:
+            end = time.monotonic() + FIRST_WAIT
+            while not (self.published or self.ready or self.died) and not (stop and stop.is_set()) and time.monotonic() < end:
+                self.changed.wait(1.0)   # published notifies; ready is set after it, a new hub's empty journal publishes nothing
+            return False
+        return self.snapshot["seq"] == seen[0]
 
     def _feeds(self, st):
         """Plugin channel posts detached from the reader: /api/feed serializes them while the reader folds the next batch.

@@ -35,6 +35,22 @@ function discard(name, snap = S.snap) {
   if (!identity(snap, name) || !shown(name)) feedSkeletonDone(name);
   if (t) { clearTimeout(t.timer); t.cancel?.(); }
 }
+// A new page server run (a restart of the page, a new journal) with the same conversation: its rows stay on the screen
+// until the new run's whole feed replaces them. Dropped at once, the open chat went empty under the reader's finger
+// ("Loading the feed…", on a phone a dark void while it scrolled) and was drawn anew at its top: the reading place was
+// lost several times a day, with every restart of the page. The rows are only shown, never merged with the new run's
+// (its revisions and row numbers are its own): the feed is a new one, of the old run's epoch, so sync asks for it whole,
+// and a reply to a fetch of before is dropped as it was (the fetch goes with the old object)
+const talk = (key) => { try { return JSON.stringify(JSON.parse(key).slice(1)); } catch { return null; } };   // the identity without its run
+const sameTalk = (key, snap, name) => { const id = identity(snap, name); return !!id && typeof key === "string" && talk(key) === talk(id); };
+function carry(name, t, snap) {
+  const id = identity(snap, name);
+  if (!t?.items.length || !t.epoch || !sameTalk(t.key, snap, name)) return false;
+  clearTimeout(t.timer);
+  t.cancel?.();
+  tl[name] = { key: id, epoch: t.epoch, rev: t.rev, items: t.items, older: t.older, used: t.used };
+  return true;
+}
 
 // the page server is older than this page (JS is served from disk at once, the server only after a restart) — it
 // sends the feeds in the snapshot itself, as before; it has no /api/timeline
@@ -73,8 +89,9 @@ export const olderKnown = (name) => current(name, tl[name]) ? tl[name].older : u
 
 // The phone app's first screen (appcache.js): the feeds of the `most` sessions looked at last, their last `rows` rows,
 // each with its identity (the page server run, the name, the conversation) — what the next start draws before the hub
-// answers. Seeded back, a feed counts as the one of that conversation only while the live snapshot names the same identity:
-// adopt() drops any other, and the same one asks only for the rows after its revision
+// answers. Seeded back, a feed counts as the one of that conversation only while the live snapshot names the same
+// conversation: adopt() drops any other; the same one asks only for the rows after its revision, or, of an earlier run of
+// the page server, is drawn until its whole feed comes (carry)
 export function keptFeeds(most, rows) {
   return Object.entries(tl).filter(([, t]) => t.epoch && t.items.length && !t.error).sort((a, b) => b[1].used - a[1].used)
     .slice(0, most).map(([name, t]) => ({ name, key: t.key, epoch: t.epoch, rev: t.rev, older: t.older || t.items.length > rows,
@@ -82,7 +99,8 @@ export function keptFeeds(most, rows) {
 }
 export function seedFeeds(feeds, snap) {
   feeds.forEach((f, i) => {
-    if (!f || typeof f.name !== "string" || !Array.isArray(f.items) || !Number.isFinite(f.rev) || f.key !== identity(snap, f.name)) return;
+    // a feed of an earlier run of the same conversation too: drawn, and asked whole (adopt below carries it)
+    if (!f || typeof f.name !== "string" || !Array.isArray(f.items) || !Number.isFinite(f.rev) || !sameTalk(f.key, snap, f.name)) return;
     tl[f.name] = { key: f.key, epoch: f.epoch, rev: f.rev, items: f.items, older: f.older, used: -1 - i };
   });
   adopt(snap);
@@ -90,10 +108,11 @@ export function seedFeeds(feeds, snap) {
 
 // the streamed snapshot carries no feeds — fill in the ones the page already knows
 export function adopt(snap) {
-  for (const [name, t] of Object.entries(tl)) if (!current(name, t, snap)) discard(name, snap);
+  for (const [name, t] of Object.entries(tl)) if (!current(name, t, snap) && !carry(name, t, snap)) discard(name, snap);
   if (!snap.epoch) return;  // old server: the feeds are already in the snapshot
   snap.timelines = {};
-  for (const [name, t] of Object.entries(tl)) if (t.epoch === snap.epoch) snap.timelines[name] = t.items;
+  // a feed carried over from an earlier run (carry) is drawn as it was until its whole feed comes
+  for (const [name, t] of Object.entries(tl)) if (t.epoch === snap.epoch || (t.epoch && t.items.length)) snap.timelines[name] = t.items;
 }
 
 // in an open session that is being read above the bottom, old rows are not dropped: every row dropped from the top
@@ -117,7 +136,7 @@ export async function sync(name) {
   // a first screen kept on the phone (appcache.js) names an earlier run: the feed is asked with the live snapshot
   if (!S.snap || S.fromCache || !name || name.startsWith(":") || oldServer()) return;
   const key = identity(S.snap, name);
-  if (tl[name] && !current(name, tl[name])) discard(name);
+  if (tl[name] && !current(name, tl[name]) && !carry(name, tl[name], S.snap)) discard(name);
   if (!key) return;
   const want = (S.snap.timeline_rev || {})[name] || 0;
   const t = tl[name] || (tl[name] = { key, epoch: null, rev: 0, items: [], used: 0 });
@@ -148,7 +167,8 @@ export async function sync(name) {
     if (!valid()) return;
     if (controller.signal.aborted) throw new Error("Timeline read cancelled");   // the deadline hit together with the reply
     if (r.epoch !== epoch || !Number.isFinite(r.rev) || r.rev < Math.max(since, want) || !Array.isArray(r.items) ||
-        typeof r.full !== "boolean" || !t.epoch && !r.full ||
+        // only rows of this run are added to: a feed with none yet, or carried over from an earlier run, takes a whole one
+        typeof r.full !== "boolean" || t.epoch !== epoch && !r.full ||
         r.items.some((it) => !it || !Number.isFinite(it.k) || typeof it.kind !== "string")) {
       throw new Error("Invalid timeline generation");
     }
