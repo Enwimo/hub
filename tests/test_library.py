@@ -246,6 +246,30 @@ class Journal(unittest.TestCase):
             self.assertFalse(library.build_side(path))
         self.assertFalse(os.path.exists(path + library.SIDE))
 
+    def test_a_side_of_an_earlier_version_shows_its_files_until_it_is_made_again(self):
+        """A new appearance version (a caption read anew) makes every side again in the background; meanwhile the old
+        side's files stay on screen and the archive counts as read — hundreds of archives are not minutes of nothing."""
+        self.send(1)
+        path = self.archive()
+        library.build_side(path)
+        with open(path + library.SIDE, encoding="utf-8") as f:
+            side = json.load(f)
+        side["v"] = library.VERSION - 1
+        side["apps"][0]["caption"] = "said before"
+        with open(path + library.SIDE, "w", encoding="utf-8") as f:
+            json.dump(side, f)
+        lib, started = self.lib(), []
+        with mock.patch.object(library.Library, "_start", lambda me: started.append(1)):
+            lib.refresh()
+        self.assertEqual([a["caption"] for a in lib.all()], ["said before"])
+        self.assertEqual(lib.progress()[:2], (1, 1))
+        self.assertTrue(started)   # and the background is asked to make it again
+        with mock.patch.object(library.Library, "_run", lambda me, code: library.main(*eval(code[len("library.main"):]))):
+            lib._make_sides()
+        self.assertEqual([a["caption"] for a in lib.all()], ["file 1"])
+        lib.refresh()
+        self.assertEqual([a["caption"] for a in lib.all()], ["file 1"])
+
     def test_scrub_drops_the_side_with_the_parse(self):
         self.assertIn(library.SIDE, scrub.PARSES)
 

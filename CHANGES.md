@@ -141,8 +141,13 @@ attaches to each session's next message only what it has not seen yet; the page 
   connection also no longer drops while the hub is busy. Takes effect after `hub restart web`; the app needs no update
 - "Files" now has a visible way out: × at the right of its header (on a phone, "←" before the title), or Esc. Each
   goes back to the chat or list you opened "Files" from. A file's line no longer breaks off where the agent named a
-  path ("the draft is in"): a path inside the words now shows as the file's name ("the draft is in draft.md"). The
-  history is read again once for that. Reload the page; the line under a file needs `hub restart web`
+  path ("the draft is in"): a path inside the words now shows as the file's name ("the draft is in draft.md"); older
+  files get it as the history is read again in the background, and stay on screen meanwhile. "Files" is also much
+  faster on a big hub: a tab, a search or the next page answers in about a tenth of a second instead of several
+  seconds (a hub with 7 thousand files took 4 to 14 seconds for each), and a new page of tiles no longer redraws the
+  ones already shown. On Linux and Windows picture tiles now come as small copies made by the ffmpeg voice already
+  uses (four times less to load on a phone); without ffmpeg the pictures come whole, as before. Reload the page;
+  the rest needs `hub restart web`
 
 ### For sessions
 - Need a skill, an MCP server or an access the hub has: `hub tools request <id> "<why>"` at once — the core asks the owner

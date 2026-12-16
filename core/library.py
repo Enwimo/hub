@@ -38,7 +38,8 @@ from core import history, journal, views
 
 SIDE = ".library.json"
 LIVE = os.path.join("cache", "library-live.json")
-VERSION = 2   # what an appearance holds; a new one makes the sides again (2: a path inside a caption is its name)
+VERSION = 2   # what an appearance holds; a new one makes every side again in the background (2: a path inside a caption is its name)
+OLDER = tuple(range(1, VERSION))   # sides of these still show their files until theirs is made again
 ORDER = ("sent", "attached", "member", "linked", "written")   # the strongest label of a file first
 CAPTION = 140
 HOOK_MAX = 50000   # Write steps held while running; beyond — the oldest go (a step whose end never comes)
@@ -244,14 +245,15 @@ def stamp(archive):
     return [st.st_ino, st.st_size, st.st_mtime_ns, index.get("parse"), index.get("lang", "ru")]
 
 
-def read_side(archive):
-    """The archive's appearances from its side, while it is of the parse on disk; otherwise None."""
+def read_side(archive, versions=()):
+    """The archive's appearances from its side, while it is of the parse on disk and of this VERSION (or of one of
+    versions: OLDER — what the library shows while it makes the side again); otherwise None."""
     try:
         with open(archive + SIDE, encoding="utf-8") as f:
             got = json.load(f)
     except (OSError, ValueError):
         return None
-    if not isinstance(got, dict) or got.get("v") != VERSION or got.get("of") != stamp(archive):
+    if not isinstance(got, dict) or got.get("v") not in {VERSION, *versions} or got.get("of") != stamp(archive):
         return None
     apps = got.get("apps")
     return apps if isinstance(apps, list) else None
@@ -416,6 +418,27 @@ class Library:
             self.hooked = [a for a in self.hooked if a["seq"] > last]
             self.seen = {ident(a) for a in self.hooked}
 
+    def _side(self, name):
+        """Read an archive's side, when it is not held as it is on disk; -> whether it is of this VERSION. A side of an
+        earlier one shows its files while the background makes this one."""
+        path = os.path.join(self.dir, name)
+        held, now = self.sides.get(name), _quick(path)
+        if held and held[0] == now and held[2]:
+            return True
+        got = read_side(path)
+        fresh = got is not None
+        if not fresh:
+            got = held[1] if held and held[0] == now else read_side(path, OLDER)
+        if got is not None and _quick(path) != now:   # the parse was made again while it was read
+            got = None
+        with self.lock:
+            if got is None:
+                self.gen += self.sides.pop(name, None) is not None
+            elif not held or held[1] is not got:
+                self.sides[name] = (now, got, fresh)
+                self.gen += 1
+        return fresh
+
     def refresh(self):
         """Read the sides that are ready (again, when their parse was made again); start the background making of the
         missing ones."""
@@ -424,20 +447,7 @@ class Library:
         self._scrubbed()
         missing = False
         for name in self.archives():
-            path = os.path.join(self.dir, name)
-            held, now = self.sides.get(name), _quick(path)
-            if held and held[0] == now:
-                continue
-            got = read_side(path)
-            if got is not None and _quick(path) != now:   # the parse was made again while it was read
-                got = None
-            with self.lock:
-                if got is None:
-                    self.gen += self.sides.pop(name, None) is not None
-                else:
-                    self.sides[name] = (now, got)
-                    self.gen += 1
-            missing = missing or got is None
+            missing = not self._side(name) or missing
         with self.lock:
             self._archived()
         if self.live is None:
@@ -528,7 +538,7 @@ class Library:
         folder = os.path.abspath(self.dir)
         for name in self.archives():
             path = os.path.join(self.dir, name)
-            if name in self.sides or read_side(path) is not None:
+            if self.sides.get(name, (0, 0, False))[2] or read_side(path) is not None:
                 continue
             if time.time() - self.failed.get(name, 0) < history.RETRY:
                 continue
@@ -548,5 +558,5 @@ class Library:
                     print(f"files library: the side of {name} failed — {why}", file=sys.stderr, flush=True)
                 continue
             with self.lock:
-                self.sides[name] = (now, got)
+                self.sides[name] = (now, got, True)
                 self.gen += 1
