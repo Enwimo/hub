@@ -291,8 +291,13 @@ class LoadingScreen(unittest.TestCase):
         swift = self.read("ios", "App", "App", "Hub", "HubViewPlugin.swift")
         self.assertIn("const val HELLO_FOR = 30_000L", kt)
         self.assertIn("static let helloFor: TimeInterval = 30", swift)
-        self.assertIn('helloFailed(call, e, hubPaths, webBase, "unreachable")', kt)
-        self.assertIn('self.helloFailed(call, e, "unreachable")', swift)
+        # beside a page the phone keeps, what the limit says comes from HelloLimit (a failure said, a page seen once, a hub
+        # that answered a hello asked again: nothing); the hello alone says "unreachable"
+        self.assertIn('val why = if (beside) e.limit.due(l.covering, l.stage == LoadingView.Stage.FAILED, l.seen) else "unreachable"', kt)
+        self.assertIn("helloFailed(call, e, hubPaths, webBase, why)", kt)
+        self.assertIn('guard let why = beside ? e.limit.due(covering: l.covering, failed: l.stage == .failed, seen: l.seen)\n'
+                      '                    : "unreachable" else {', swift)
+        self.assertIn("self.helloFailed(call, e, why)", swift)
         hello_kt = self.body(kt, "private fun hello(call: PluginCall")
         hello_swift = self.body(swift, "private func hello(_ call: CAPPluginCall")
         # every answer of the hello is taken only while it is still the one asked
@@ -525,7 +530,9 @@ class LoadingScreen(unittest.TestCase):
         # never a check and a later write (the time limit could fire between them, and both would answer)
         self.assertIn("val asking = AtomicReference<Any?>(null)", kt)
         self.assertNotIn("e.asking = null", kt)
-        self.assertIn("if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@postDelayed", hello)
+        limit = hello[hello.index("ui.postDelayed({"):hello.index("}, HELLO_FOR)")]
+        self.assertLess(limit.index("if (!e.asking.compareAndSet(ask, null)) return@postDelayed"),
+                        limit.index("helloFailed(call, e, hubPaths, webBase, why)"))
 
     def test_the_ios_launch_cover_ends_its_list_above_the_home_indicator(self):
         # as the window's skeleton does (its bottom inset): the list's fade at the bottom stays where it is at the hand-over

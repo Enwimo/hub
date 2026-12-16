@@ -540,6 +540,37 @@
  "cli.compact.none": "повторів в архівах немає — стискати нічого",
  "cli.compact.only_owner": "стискати архіви журналу можуть лише власник або хаб",
  "cli.compact.shorter": "архів став коротшим, поки читався",
+ "cli.compress.busy": "стиснення вже триває — повторіть команду, коли воно завершиться",
+ "cli.compress.decompress_found": {
+  "few": "{count} архіви стиснено; без стиснення вони займуть на {mb} МБ більше; щоб розпакувати: hub journal decompress --apply",
+  "many": "{count} архівів стиснено; без стиснення вони займуть на {mb} МБ більше; щоб розпакувати: hub journal decompress --apply",
+  "one": "{count} архів стиснено; без стиснення він займе на {mb} МБ більше; щоб розпакувати: hub journal decompress --apply",
+  "other": "{count} архіву стиснено; без стиснення вони займуть на {mb} МБ більше; щоб розпакувати: hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "стиснених архівів немає — розпаковувати нічого",
+ "cli.compress.decompressed": {
+  "few": "Розпаковано {count} архіви: на диску на {mb} МБ більше.",
+  "many": "Розпаковано {count} архівів: на диску на {mb} МБ більше.",
+  "one": "Розпаковано {count} архів: на диску на {mb} МБ більше.",
+  "other": "Розпаковано {count} архіву: на диску на {mb} МБ більше."
+ },
+ "cli.compress.done": {
+  "few": "Стиснено {count} архіви: звільнено {mb} МБ.",
+  "many": "Стиснено {count} архівів: звільнено {mb} МБ.",
+  "one": "Стиснено {count} архів: звільнено {mb} МБ.",
+  "other": "Стиснено {count} архіву: звільнено {mb} МБ."
+ },
+ "cli.compress.found": {
+  "few": "{count} архіви, старші за {days} дн., можна зберігати стисненими, зараз {mb} МБ; щоб стиснути: hub journal compress --apply",
+  "many": "{count} архівів, старших за {days} дн., можна зберігати стисненими, зараз {mb} МБ; щоб стиснути: hub journal compress --apply",
+  "one": "{count} архів, старший за {days} дн., можна зберігати стисненим, зараз {mb} МБ; щоб стиснути: hub journal compress --apply",
+  "other": "{count} архіву, старших за {days} дн., можна зберігати стисненими, зараз {mb} МБ; щоб стиснути: hub journal compress --apply"
+ },
+ "cli.compress.none": "нестиснених архівів, старших за {days} дн., немає — стискати нічого",
+ "cli.compress.off": "стиснення вимкнено: архіви лишаються нестисненими",
+ "cli.compress.on": "стиснення ввімкнено: архіви, старші за {days} дн., стискаються після кожної ротації",
+ "cli.compress.only_owner": "стискати й розпаковувати архіви журналу може лише власник або хаб",
+ "cli.compress.stopped": "зупинено до завершення — повторіть команду пізніше",
  "cli.contacts.bus_liaison": "шина: {name} (через зв’язкового: hub send liaison --to {name} \"…\")",
  "cli.contacts.bus_owner": "шина: {name} ({status})",
  "cli.contacts.hub_liaison": " — через зв’язкового: hub send liaison --to {name} \"…\"",
@@ -7229,6 +7260,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "Оновлення",
  "web.settings.group_voice_reply": "Голосова відповідь у Telegram",
+ "web.settings.journal_compress": "Зберігати старі архіви журналу стисненими",
+ "web.settings.journal_compress_days": "Стискати архіви, старші за, днів",
+ "web.settings.journal_compress_days_hint": "останні дні лишаються як є: сесії шукають у них через grep",
+ "web.settings.journal_compress_hint": "Ті самі байти, що й у gzip, приблизно вп’ятеро менше; діє з наступного нового журналу",
  "web.settings.language": "Мова",
  "web.settings.language_auto": "Автоматично",
  "web.settings.language_hint": "Сторінки, Файлів і CLAUDE.md нових агентів. Автоматично: мова ваших повідомлень; хаб, що працював до появи мов, лишається російським; інакше — мова браузера.",
@@ -8347,9 +8382,7 @@
  "core.reducer.engine_note_about": " Ти: {about}.",
  "core.reducer.engine_note_back": "Це твоя попередня розмова на {new}; у ній немає того, що ти робив на {old} відтоді.",
  "core.reducer.engine_note_head": "Твій рушій змінився: {old} -> {new}. ",
- "core.reducer.engine_note_log": " Твої останні підсумки на {old}:",
  "core.reducer.engine_note_new": "Це нова розмова на {new}: того, що ти робив на {old}, у ній немає.",
- "core.reducer.engine_note_record": " Увесь запис цієї сесії на обох рушіях: hub show {name}. Продовжуй те, що робив.",
  "core.reducer.engine_note_task": " Твоє відкрите завдання: {id} (hub task show {id}).",
  "core.reducer.engine_off": "{name} працює на {engine}, а {engine} на цьому хабі вимкнено: переведіть її — hub session model {name} default — або увімкніть {engine} — hub engines allow {id}",
  "core.reducer.engine_who": "рушій сесії змінюють власник і хаб; модель свого рушія можеш задати сам",
@@ -8438,5 +8471,13 @@
  "mobile.shell.remove_title": "Прибрати «{name}» з цього телефона?",
  "mobile.shell.remove_text": "Щоб знову відкрити його тут, прив’яжіть його заново на сторінці хаба",
  "mobile.shell.selected": "Вибрано: {n}",
- "mobile.shell.close": "Закрити"
+ "mobile.shell.close": "Закрити",
+ "sitedemo.nora": "Хаб Нори",
+ "sitedemo.nora_built": "Хаб Нори · Hub {version}",
+ "sitedemo.nora_frame": "Хаб Нори, живе демо на вигаданих даних",
+ "sitedemo.theo": "Телефон Тео · застосунок Hub",
+ "sitedemo.theo_frame": "Хаб Тео в застосунку Hub на його телефоні, живе демо на вигаданих даних",
+ "sitedemo.install": "Установити Hub",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "Це демо: тут агенти діють за сценарієм. Установіть Hub, щоб говорити зі своїми."
 }

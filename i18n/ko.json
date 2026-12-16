@@ -534,6 +534,25 @@
  "cli.compact.none": "아카이브에 중복이 없습니다 — 압축할 것이 없습니다",
  "cli.compact.only_owner": "저널 아카이브는 소유자나 허브만 압축할 수 있습니다",
  "cli.compact.shorter": "읽는 동안 아카이브가 짧아졌습니다",
+ "cli.compress.busy": "이미 압축 작업이 진행 중입니다. 끝나면 명령을 다시 실행하세요",
+ "cli.compress.decompress_found": {
+  "other": "압축된 아카이브 {count}개: 압축을 풀면 {mb}MB가 더 필요합니다. 압축 해제: hub journal decompress --apply"
+ },
+ "cli.compress.decompress_none": "압축된 아카이브가 없습니다. 풀 것이 없습니다",
+ "cli.compress.decompressed": {
+  "other": "아카이브 {count}개의 압축을 풀었습니다: 디스크 사용량 {mb}MB 증가."
+ },
+ "cli.compress.done": {
+  "other": "아카이브 {count}개를 압축했습니다: {mb}MB 확보."
+ },
+ "cli.compress.found": {
+  "other": "{days}일보다 오래된 아카이브 {count}개(현재 {mb}MB)를 압축해 둘 수 있습니다. 압축: hub journal compress --apply"
+ },
+ "cli.compress.none": "{days}일보다 오래된 일반 아카이브가 없습니다. 압축할 것이 없습니다",
+ "cli.compress.off": "압축 꺼짐: 아카이브가 압축되지 않은 채로 유지됩니다",
+ "cli.compress.on": "압축 켜짐: 로테이션할 때마다 {days}일보다 오래된 아카이브를 압축합니다",
+ "cli.compress.only_owner": "저널 아카이브는 소유자나 허브만 압축하거나 풀 수 있습니다",
+ "cli.compress.stopped": "중간에 멈췄습니다. 나중에 명령을 다시 실행하세요",
  "cli.contacts.bus_liaison": "버스: {name} (연락 담당을 통해: hub send liaison --to {name} \"…\")",
  "cli.contacts.bus_owner": "버스: {name} ({status})",
  "cli.contacts.hub_liaison": " — 연락 담당을 통해: hub send liaison --to {name} \"…\"",
@@ -6923,6 +6942,10 @@
  "web.settings.group_telegram": "Telegram",
  "web.settings.group_update": "업데이트",
  "web.settings.group_voice_reply": "Telegram 음성 답장",
+ "web.settings.journal_compress": "오래된 저널 아카이브를 압축해 보관",
+ "web.settings.journal_compress_days": "압축할 아카이브 기준(일)",
+ "web.settings.journal_compress_days_hint": "최근 며칠분은 그대로 둡니다: 세션이 grep으로 검색합니다",
+ "web.settings.journal_compress_hint": "gzip과 같은 형식으로 약 5배 작아집니다. 다음 새 저널부터 적용됩니다",
  "web.settings.language": "언어",
  "web.settings.language_auto": "자동",
  "web.settings.language_hint": "페이지, 파일, 새 에이전트의 CLAUDE.md 언어입니다. 자동: 메시지 언어를 따릅니다. 언어 기능 이전부터 실행된 허브는 러시아어를 유지하고, 그 외에는 브라우저 언어를 씁니다.",
@@ -7951,9 +7974,7 @@
  "core.reducer.engine_note_about": " 너는: {about}.",
  "core.reducer.engine_note_back": "이건 {new}에서의 예전 대화야; 그 뒤 {old}에서 한 일은 여기에 없어.",
  "core.reducer.engine_note_head": "엔진이 바뀌었어: {old} -> {new}. ",
- "core.reducer.engine_note_log": " {old}에서의 최근 결과:",
  "core.reducer.engine_note_new": "이건 {new}에서의 새 대화야: {old}에서 한 일은 여기에 없어.",
- "core.reducer.engine_note_record": " 두 엔진에 걸친 이 세션의 전체 기록: hub show {name}. 하던 일을 계속해.",
  "core.reducer.engine_note_task": " 열린 작업: {id} (hub task show {id}).",
  "core.reducer.engine_off": "{name}은(는) {engine}에서 실행되는데, 이 허브에서 {engine}이(가) 꺼져 있습니다: 옮기거나(hub session model {name} default) {engine}을(를) 켜세요(hub engines allow {id})",
  "core.reducer.engine_who": "세션의 엔진은 소유자와 허브가 바꿔; 네 엔진의 모델은 직접 설정할 수 있어",
@@ -8042,5 +8063,13 @@
  "mobile.shell.remove_title": "이 휴대폰에서 \"{name}\"을(를) 제거할까요?",
  "mobile.shell.remove_text": "여기서 다시 열려면 허브 페이지에서 새로 페어링하세요",
  "mobile.shell.selected": "{n}개 선택됨",
- "mobile.shell.close": "닫기"
+ "mobile.shell.close": "닫기",
+ "sitedemo.nora": "노라의 허브",
+ "sitedemo.nora_built": "노라의 허브 · Hub {version}",
+ "sitedemo.nora_frame": "노라의 허브, 가상 데이터로 만든 라이브 데모",
+ "sitedemo.theo": "테오의 휴대폰 · Hub 앱",
+ "sitedemo.theo_frame": "테오의 휴대폰 Hub 앱 속 테오의 허브, 가상 데이터로 만든 라이브 데모",
+ "sitedemo.install": "Hub 설치",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "데모에서는 에이전트가 정해진 시나리오대로 움직입니다. 내 에이전트와 대화하려면 Hub를 설치하세요."
 }

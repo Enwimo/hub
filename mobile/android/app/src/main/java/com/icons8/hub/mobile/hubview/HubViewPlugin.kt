@@ -1,6 +1,7 @@
 package com.icons8.hub.mobile.hubview
 
 import android.content.pm.ApplicationInfo
+import android.os.SystemClock
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -48,6 +49,8 @@ class HubViewPlugin : Plugin() {
         /** taken (set back to null) by whichever comes first, the hello's answer on its thread or the UI thread, or its
          *  time limit on the UI thread: compareAndSet, so never both */
         val asking = AtomicReference<Any?>(null)
+        /** the hello's limit beside a kept page: what it says at HELLO_FOR, if anything (UI thread) */
+        var limit = HelloLimit()
         val ready get() = window.loading.stage == LoadingView.Stage.READY
         /** the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's
          *  own requests may all meet it */
@@ -301,19 +304,57 @@ class HubViewPlugin : Plugin() {
     }
 
     /**
+     * The hello beside a kept page failed early (a blip of the network): asked again until its limit. One answered — any
+     * answer: the hub is there — and the limit says nothing; a big hub's state has its own longer one (STATE_FOR), and a
+     * refusal is said by the page's own requests, as after signedIn.
+     */
+    private fun askAgain(e: Live, hubPaths: HubPaths, webBase: String, ask: Any, until: Long) =
+        kotlin.concurrent.thread(name = "hub-hello-again") {
+            while (e.asking.get() === ask && SystemClock.elapsedRealtime() + AGAIN_AFTER < until) {
+                Thread.sleep(AGAIN_AFTER)
+                if (e.asking.get() !== ask) return@thread
+                val heard = try {
+                    Hello.ask({ hubPaths.execute(false, it) }, webBase, appVersion())
+                    true
+                } catch (ex: Exception) {
+                    false   // a status of something in front of a hub that is out (a 502) is no answer of the hub
+                }
+                if (heard) return@thread activity.runOnUiThread { if (e.asking.get() === ask) e.limit.heard() }
+            }
+        }
+
+    /**
      * Asks the hub's hello (again after "Try again"), then loads its page — or says why not. `beside`: the page is
      * started at once (the phone keeps its document) and the hello only says no, or that the app is old.
      */
     private fun hello(call: PluginCall, e: Live, hubPaths: HubPaths, webBase: String, beside: Boolean) {
         e.retry = null
-        if (beside) startPage(e)   // the page from the phone at once; the open call is answered when the hello is in
+        e.limit = HelloLimit()
+        if (beside) {   // the page from the phone at once; the open call is answered when the hello is in
+            startPage(e)
+            // the page's own failure before the hello is in: "Try again" loads it anew, a wait the limit does not judge
+            e.retry = { e.limit.retried(); startPage(e) }
+        }
         // a hub that takes the connection and never answers: the hello has HELLO_FOR, then the window says the hub is out
-        // of reach, with "Try again" (a late answer is let go). Not beside a page from the phone: it shows its own state
+        // of reach, with "Try again" (a late answer is let go). Beside a page from the phone only while the window's screen
+        // still covers it: a page shown says the hub's state itself, one held by a hub that takes its requests and never
+        // answers would keep the skeleton for the state's whole STATE_FOR (the owner, 16.12)
         val ask = Any()
         e.asking.set(ask)
-        if (!beside) ui.postDelayed({
-            if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@postDelayed
-            helloFailed(call, e, hubPaths, webBase, "unreachable")
+        val until = SystemClock.elapsedRealtime() + HELLO_FOR
+        ui.postDelayed({
+            if (live[e.id] !== e || e.asking.get() !== ask) return@postDelayed
+            // (a failure the screen says already, a page that was on the screen, a hub that answered a hello asked again:
+            // nothing — HelloLimit)
+            val l = e.window.loading
+            val why = if (beside) e.limit.due(l.covering, l.stage == LoadingView.Stage.FAILED, l.seen) else "unreachable"
+            if (why == null) {
+                // after an early failure the open was answered already: the hello is over (its asking again too)
+                if (e.limit.why != null) e.asking.compareAndSet(ask, null)
+                return@postDelayed
+            }
+            if (!e.asking.compareAndSet(ask, null)) return@postDelayed
+            helloFailed(call, e, hubPaths, webBase, why)
         }, HELLO_FOR)
         kotlin.concurrent.thread(name = "hub-hello") {
             val hello = try {
@@ -328,9 +369,16 @@ class HubViewPlugin : Plugin() {
                     return@thread tell(e, "failed", reason)
                 }
                 return@thread activity.runOnUiThread {
-                    if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@runOnUiThread
-                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened
-                    if (beside) return@runOnUiThread begin(call, e, false, started = true)
+                    if (live[e.id] !== e || e.asking.get() !== ask) return@runOnUiThread
+                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened.
+                    // The hello's limit stays: a page the screen still covers by then is said out of reach (a request that
+                    // gives up before it would otherwise leave the skeleton to the state's longer limit — the owner, 16.12)
+                    if (beside) {
+                        e.limit.failedEarly(reason)
+                        askAgain(e, hubPaths, webBase, ask, until)
+                        return@runOnUiThread begin(call, e, false, started = true)
+                    }
+                    if (!e.asking.compareAndSet(ask, null)) return@runOnUiThread
                     helloFailed(call, e, hubPaths, webBase, reason)
                 }
             }
@@ -402,7 +450,9 @@ class HubViewPlugin : Plugin() {
      *  origins next time, the WebView's cache stays. */
     private fun begin(call: PluginCall, e: Live, updateApp: Boolean, started: Boolean = false) {
         if (!started) startPage(e)
-        e.retry = { startPage(e) }
+        // "Try again" on the page's own failure: a new wait, the earlier hello's limit (kept armed after its early
+        // failure) does not judge it
+        e.retry = { e.asking.set(null); startPage(e) }
         pendingDone(e, call) { it.resolve(answer(e, updateApp)) }
     }
 
@@ -601,6 +651,8 @@ class HubViewPlugin : Plugin() {
         const val LIVE = 3
         /** ms the hub's hello may take: a hub that takes the connection and stays silent ends in "Try again" */
         const val HELLO_FOR = 30_000L
+        /** ms between the hellos asked again after an early failure beside a kept page */
+        const val AGAIN_AFTER = 2_000L
         /** Why a window left that keeps it alive hidden: the back gesture, the strip, "Add a hub", another hub over it. */
         private val KEEP = setOf("back", "switch", "add", "shell", "replaced")
     }

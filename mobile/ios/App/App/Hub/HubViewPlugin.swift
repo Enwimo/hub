@@ -45,6 +45,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         var retry: (() -> Void)?
         /// the hello under way (a token of its ask), nil — none: answered, failed or out of its time
         var asking: UUID?
+        /// the hello's limit beside a kept page: what it says at helloFor, if anything (main thread)
+        var limit = HelloLimit()
         /// the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's own
         /// requests may all meet it
         var told = false
@@ -111,6 +113,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     static let liveMost = 3
     /// The time the hub's hello may take: a hub that takes the connection and stays silent ends in "Try again".
     static let helloFor: TimeInterval = 30
+    /// between the hellos asked again after an early failure beside a kept page
+    static let againAfter: TimeInterval = 2
 
     override public func load() {
         let c = NotificationCenter.default
@@ -354,26 +358,59 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The hello beside a kept page failed early (a blip of the network): asked again until its limit. One answered — any
+    /// answer: the hub is there — and the limit says nothing; a big hub's state has its own longer one (stateFor), and a
+    /// refusal is said by the page's own requests, as after signedIn. On the main thread.
+    private func askAgain(_ e: Live, _ ask: UUID, until: Date) {
+        guard let client = e.client, e.asking == ask, Date().addingTimeInterval(Self.againAfter) < until else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.againAfter) { [weak self] in
+            guard e.asking == ask else { return }
+            DispatchQueue.global(qos: .utility).async {
+                // an answer of the hub itself (not a status of something in front of a hub that is out: a 502)
+                let heard = (try? client.request("GET", "/api/app/hello")).flatMap {
+                    try? Hello.read(status: $0.0, body: $0.1, appVersion: HubWindow.appVersion)
+                } != nil
+                DispatchQueue.main.async {
+                    guard let self, e.asking == ask else { return }
+                    if heard { e.limit.heard() } else { self.askAgain(e, ask, until: until) }
+                }
+            }
+        }
+    }
+
     /// Asks the hub's hello (again after "Try again"), then loads its page — or says why not. On the main thread.
     /// `beside`: the page is started at once (the phone keeps its document) and the hello only says no, or that the app
     /// is old.
     private func hello(_ call: CAPPluginCall, _ e: Live, beside: Bool) {
         guard let client = e.client else { return }
         e.retry = nil
+        e.limit = HelloLimit()
         if beside {   // the page from the phone at once; the open call is answered when the hello is in
             client.warm(files: false, count: 3)   // its first requests to the hub find connections ready, as after a hello
             startPage(e)
+            // the page's own failure before the hello is in: "Try again" loads it anew, a wait the limit does not judge
+            e.retry = { [weak self] in e.limit.retried(); self?.startPage(e) }
         }
         // a hub that takes the connection and never answers: the hello has helloFor, then the window says the hub is out
-        // of reach, with "Try again" (a late answer is let go). Not beside a page from the phone: it shows its own state
+        // of reach, with "Try again" (a late answer is let go). Beside a page from the phone only while the window's screen
+        // still covers it: a page shown says the hub's state itself, one held by a hub that takes its requests and never
+        // answers would keep the skeleton for the state's whole stateFor (the owner, 16.12)
         let ask = UUID()
         e.asking = ask
-        if !beside {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.helloFor) { [weak self] in
-                guard let self, self.isLive(e), e.asking == ask else { return }
-                e.asking = nil
-                self.helloFailed(call, e, "unreachable")
+        let until = Date().addingTimeInterval(Self.helloFor)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.helloFor) { [weak self] in
+            guard let self, self.isLive(e), e.asking == ask else { return }
+            // (a failure the screen says already, a page that was on the screen, a hub that answered a hello asked again:
+            // nothing — HelloLimit)
+            let l: LoadingView = e.window.loading
+            guard let why = beside ? e.limit.due(covering: l.covering, failed: l.stage == .failed, seen: l.seen)
+                    : "unreachable" else {
+                // after an early failure the open was answered already: the hello is over (its asking again too)
+                if e.limit.why != nil { e.asking = nil }
+                return
             }
+            e.asking = nil
+            self.helloFailed(call, e, why)
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let answer: Hello.Answer
@@ -393,14 +430,21 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
                 let reason = (error as? ChannelFailure)?.reason ?? "channel"
                 return DispatchQueue.main.async {
                     guard let self, e.asking == ask else { return }   // too late: the window said the hub is out of reach
-                    e.asking = nil
                     if reason == "key_changed" {   // the list says it (the call answered first: its closing says "closed")
+                        e.asking = nil
                         self.answer(call, e) { $0.reject(reason, reason) }
                         return self.tell(e, "failed", reason)
                     }
                     guard self.isLive(e) else { return }
-                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened
-                    if beside { return self.begin(call, e, updateApp: false, started: true) }
+                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened.
+                    // The hello's limit stays: a page the screen still covers by then is said out of reach (the hello's
+                    // own request gives up before it, and the state's limit is longer — the owner, 16.12)
+                    if beside {
+                        e.limit.failedEarly(reason)
+                        self.askAgain(e, ask, until: until)
+                        return self.begin(call, e, updateApp: false, started: true)
+                    }
+                    e.asking = nil
                     self.helloFailed(call, e, reason)
                 }
             }
@@ -460,7 +504,9 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     /// origins next time, the WebView's cache stays.
     private func begin(_ call: CAPPluginCall, _ e: Live, updateApp: Bool, started: Bool = false) {
         if !started { startPage(e) }
-        e.retry = { [weak self] in self?.startPage(e) }
+        // "Try again" on the page's own failure: a new wait, the earlier hello's limit (kept armed after its early
+        // failure) does not judge it
+        e.retry = { [weak self] in e.asking = nil; self?.startPage(e) }
         answer(call, e) { $0.resolve(self.answer(e, updateApp: updateApp)) }
     }
 

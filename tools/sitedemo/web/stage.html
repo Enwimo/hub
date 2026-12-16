@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Hub · live demo</title>
+<link rel="stylesheet" href="/demo/stage.css">
+</head>
+<body>
+<!-- The stage of the site demo (tools/sitedemo): Nora's hub on a recording in a window, Theo's phone beside it on a wide
+     screen. No tour: the visitor goes where they like. The windows are frames of this same folder, so the stage carries
+     the story between the two hubs; nothing here talks to any server. -->
+<header class="top" id="top">
+  <a class="cta" id="install" target="_blank" rel="noopener"></a>
+  <a class="link" id="github" target="_blank" rel="noopener"></a>
+</header>
+<div class="stage" id="stage">
+  <div class="win" id="win-nora">
+    <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span class="t" id="title-nora"></span></div>
+    <!-- allow-forms: the page answers a card by its form's submit event (handled on the page; form-action 'none' of its
+         CSP keeps any form from going anywhere); popups: a file's link opens Nora's "Files" in a tab of its own, as
+         the hub's page does (the demo's files/, its own player); no top navigation -->
+    <div class="clip"><iframe id="nora" title="" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" src="about:blank"></iframe></div>
+    <div class="who" id="who-nora"></div>
+  </div>
+  <div class="phone" id="win-theo">
+    <div class="body"><span class="island" aria-hidden="true"></span><div class="sbar" id="sbar" aria-hidden="true"></div>
+      <div class="clip"><iframe id="theo" title="" sandbox="allow-scripts allow-same-origin allow-forms" src="about:blank"></iframe></div>
+    </div>
+    <div class="who" id="who-theo"></div>
+  </div>
+</div>
+<script src="/demo/stage-text.js"></script>
+<script src="/demo/stage.js"></script>
+</body>
+</html>
