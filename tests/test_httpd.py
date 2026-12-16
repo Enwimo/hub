@@ -388,6 +388,22 @@ class Gone(unittest.TestCase):
         b.close()
         self.assertTrue(httpd.gone(t))
 
+    def test_tls_socket_closed_politely(self):
+        # a TLS client sends its close_notify, then its end: the record before the end hid it from a peek
+        import select
+        import ssl
+        if not hasattr(select, "POLLRDHUP"):
+            self.skipTest("the system says no 'peer closed' by itself (Linux only)")
+        a, b = self.pair()
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        t = ctx.wrap_socket(a, do_handshake_on_connect=False)
+        self.addCleanup(t.close)
+        b.sendall(b"\x15\x03\x03")   # a record on its way (an alert's head)
+        b.close()
+        time.sleep(0.05)
+        self.assertTrue(httpd.gone(t))
+
 
 if __name__ == "__main__":
     unittest.main()

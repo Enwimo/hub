@@ -57,6 +57,33 @@ await answer(2,data(1,{items:[{k:7,kind:'out',text:'run-two'}]}));await current;
 assert.deepEqual(S.snap.timelines.sample.map(it=>it.text),['run-two']);assert.equal(m.loaded('sample'),true);
 ''')
 
+    def test_a_carried_feed_that_failed_waits_its_pause_and_keeps_the_rows_above_the_new_window(self):
+        self.js(r'''
+S.reading=()=>true;
+const row=(seq,k,text)=>({seq,k,kind:'out',text});
+await (async()=>{const p=m.sync('sample');await answer(0,data(1,{items:[1,2,3,4,5].map(i=>row(i,i,'old-'+i))}));await p;})();
+S.snap={...S.snap,epoch:'two',timeline_rev:{sample:1},timelines:{}};m.adopt(S.snap);
+// the whole feed of the new run fails: a pause before the next try (not one per snapshot), the old rows stay drawn
+let p=m.sync('sample');await settle();calls[1].reject(new Error('offline'));await p;
+assert.equal(m.failed('sample'),true);assert.ok(m.nextTry('sample')>now);
+m.sync('sample');await settle();assert.equal(calls.length,2);
+assert.deepEqual(S.snap.timelines.sample.map(it=>it.text),['old-1','old-2','old-3','old-4','old-5']);
+await tick(60000);await settle();assert.equal(calls.length,3);
+// it comes with only its last rows: the ones above them stay, numbered below them, in order
+await answer(2,data(1,{items:[row(4,40,'new-4'),row(5,41,'new-5'),row(6,42,'new-6')]}));await settle();
+const got=S.snap.timelines.sample;
+assert.deepEqual(got.map(it=>it.text),['old-1','old-2','old-3','new-4','new-5','new-6']);
+assert.deepEqual(got.map(it=>it.k),[37,38,39,40,41,42]);assert.equal(m.loaded('sample'),true);
+''')
+
+    def test_a_session_with_no_conversation_id_is_not_carried(self):
+        self.js(r'''
+S.snap={...S.snap,sessions:[{name:'sample'}]};
+await (async()=>{const p=m.sync('sample');await answer(0);await p;})();
+S.snap={...S.snap,epoch:'two',timeline_rev:{sample:1},timelines:{}};m.adopt(S.snap);
+assert.equal(S.snap.timelines.sample,undefined);
+''')
+
     def test_a_kept_feed_of_an_earlier_run_is_drawn_and_asked_whole(self):
         # the phone app's kept feeds (its first screen, its own store) seeded by a live snapshot of a newer page server
         # run: the chat is drawn at once from them and asked whole; a feed of another conversation is not seeded

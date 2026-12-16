@@ -42,7 +42,8 @@ function discard(name, snap = S.snap) {
 // (its revisions and row numbers are its own): the feed is a new one, of the old run's epoch, so sync asks for it whole,
 // and a reply to a fetch of before is dropped as it was (the fetch goes with the old object)
 const talk = (key) => { try { return JSON.stringify(JSON.parse(key).slice(1)); } catch { return null; } };   // the identity without its run
-const sameTalk = (key, snap, name) => { const id = identity(snap, name); return !!id && typeof key === "string" && talk(key) === talk(id); };
+// a session with no conversation id yet is not known to be the same one (removed and made again under its name)
+const sameTalk = (key, snap, name) => { const id = identity(snap, name); return !!id && JSON.parse(id)[2] != null && typeof key === "string" && talk(key) === talk(id); };
 function carry(name, t, snap) {
   const id = identity(snap, name);
   if (!t?.items.length || !t.epoch || !sameTalk(t.key, snap, name)) return false;
@@ -64,7 +65,8 @@ export const failed = (name) => !!(current(name, tl[name]) && tl[name].error);
 export const nextTry = (name) => (current(name, tl[name]) && tl[name].nextAt) || 0;
 // only a feed that has not loaded yet waits out a pause: a loaded one that failed to refresh retries with the next hub
 // event, as before, and a press on the status or "Retry" (t.press) does not wait — also when it came during a fetch
-const paused = (t) => !t.epoch && t.error && !t.press && t.nextAt - Date.now() > 50;
+// (a feed carried over from an earlier run of the page server has not loaded in this one either)
+const paused = (t) => t.epoch !== S.snap?.epoch && t.error && !t.press && t.nextAt - Date.now() > 50;
 // the automatic attempts are for the feed on screen (api.js loads that one); another one is fetched when it is opened
 const shown = (name) => (S.cur?.name || S.selected) === name;
 // a press on the status: the failure is cleared at once (the feed shows "Loading…" again) and the fetch runs anew;
@@ -130,6 +132,18 @@ function merge(items, fresh, name) {
   return items.slice(-keep);
 }
 
+// a whole feed of this run in place of a feed carried over from an earlier one (carry): the rows the page held above the
+// new first row stay while the feed is read above its bottom (the same cap as merge), numbered below the new rows — row
+// numbers are each run's own and merge() orders by them. Otherwise a reader far up in a long chat lost the rows under
+// the finger when the new run's feed came with only its last rows
+function whole(t, items, name) {
+  const fresh = items.slice(-LIMIT), first = fresh.length ? fresh[0].seq : Infinity;
+  const cap = (S.reading?.(name) ? LIMIT * 4 : LIMIT) - fresh.length;
+  const before = t.epoch && t.epoch !== S.snap.epoch && cap > 0 ? t.items.filter((it) => it.seq < first).slice(-cap) : [];
+  const low = fresh.length ? fresh[0].k : 0;
+  return before.map((it, i) => ({ ...it, k: low - before.length + i })).concat(fresh);
+}
+
 // bring the feed of `name` to the revision from the snapshot; one fetch per session at a time, revisions that arrive
 // during it wait for the next one
 export async function sync(name) {
@@ -172,7 +186,7 @@ export async function sync(name) {
         r.items.some((it) => !it || !Number.isFinite(it.k) || typeof it.kind !== "string")) {
       throw new Error("Invalid timeline generation");
     }
-    t.items = r.full ? r.items.slice(-LIMIT) : merge(t.items, r.items, name);
+    t.items = r.full ? whole(t, r.items, name) : merge(t.items, r.items, name);
     t.older = r.older;   // whether anything exists before what was served — if not, no "Show earlier" is drawn
     t.epoch = r.epoch;
     t.rev = r.rev;
@@ -188,7 +202,7 @@ export async function sync(name) {
     // middle of this fetch is one more fetch
     if (valid()) {
       t.error = true;
-      if (!t.epoch) failedOnce(t, () => { if (valid() && shown(name)) sync(name); });
+      if (t.epoch !== epoch) failedOnce(t, () => { if (valid() && shown(name)) sync(name); });
     }
   } finally {
     clearTimeout(timeout);

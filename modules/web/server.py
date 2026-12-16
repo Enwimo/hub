@@ -3946,9 +3946,8 @@ class Web:
                                 break
                             checked = time.monotonic()
                         with web.tail.changed:
-                            # a marked key (the shared build is older than the stream) has None instead of seq: do not wait, re-check after STREAM_GAP;
-                            # nothing sent yet: the first snapshot of the journal is waited for (Tail.held), not the empty one of a page just started
-                            if web.tail.held(seen, web.stop):
+                            # a marked key (the shared build is older than the stream) has None instead of seq: do not wait, re-check after STREAM_GAP
+                            if seen and web.tail.snapshot["seq"] == seen[0]:
                                 web.tail.changed.wait(STREAM_WAIT)
                         # no more often than STREAM_GAP: when busy, the fleet writes up to three events a second to the journal
                         gap = STREAM_GAP - (time.monotonic() - sent)   # the same clock as the shared build

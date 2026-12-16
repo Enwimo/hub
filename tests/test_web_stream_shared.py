@@ -271,38 +271,5 @@ class StreamView(StreamShared):
     test_streams_share_one_build_of_the_same_snapshot = None
 
 
-class FirstSnapshot(unittest.TestCase):
-    """A page's stream that connects while a just started page server reads its journal for the first time gets the
-    journal's first snapshot, not the empty reader's before it: that one has no sessions, and every page that reconnected
-    after a restart of the page dropped its open chat and drew it anew from its top once the journal was read (on a
-    phone the chat went dark under the reader's finger and lost its place)."""
-
-    def setUp(self):
-        self.state = tempfile.mkdtemp(prefix="hubweb-")
-        self.j = journal.Journal(os.path.join(self.state, "journal.jsonl"))
-        self.j.append("session.requested", "a", {"cwd": "/w", "session_id": "s-a", "channel": "cli", "owner": True})
-        self.web = Web(self.state)
-        # its journal not read yet, as right after a start of a big hub's page: the reader's first pass is held here
-        self.web.tail.reading.acquire()
-        self.addCleanup(lambda: self.web.tail.reading.locked() and self.web.tail.reading.release())
-        self.server = self.web.serve(port=0)
-        self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    tearDown, first_event = StreamShared.tearDown, StreamShared.first_event
-
-    def test_the_stream_waits_for_the_journal_s_first_snapshot(self):
-        out = {}
-        reader = threading.Thread(target=self.first_event, args=(out, 0), daemon=True)
-        reader.start()
-        reader.join(2.5)
-        self.assertNotIn(0, out, "the empty reader's snapshot went out")
-        self.web.tail.reading.release()   # the first pass over the journal (the page's own reader thread)
-        reader.join(20)
-        import json
-        snap = json.loads(out[0][1][len("data:"):])
-        self.assertEqual([s["name"] for s in snap["sessions"]], ["a"])
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -955,6 +955,58 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"wait": "post-epoch"}, {"count": "pytest-alpha"}, {"count": "after-switch"})
         self.assertEqual([x["n"] for x in got[1:]], [1, 1])
 
+    def test_a_restart_of_the_page_keeps_the_open_chat_and_the_reading_place(self):
+        # a restart of the page server: the open chat went blank and came back drawn from its top — on a phone,
+        # scrolling into a dark void, then the chat at its start. The new server first sends its reader's empty hub
+        # (seq 0, no sessions: the journal not read yet), then a new run of the feed (another epoch). The page keeps
+        # the chat, its rows and the place in it through both
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        for i in range(40):
+            said = f"answer-{i:02d} " + "a long line of the answer to read. " * 8
+            self.ev("turn.started", "a", marker=f"m{i}")
+            self.ev("session.said", "a", text=said)
+            self.ev("turn.result", "a", text=said, is_error=False)
+        self.settle()
+        top = ("(() => { const f = document.querySelector('main .feed'); const b = f.getBoundingClientRect().top;"
+               " const n = [...f.querySelectorAll('[data-key]')].find((x) => x.getBoundingClientRect().top >= b);"
+               " return n ? [n.dataset.key, Math.round(n.getBoundingClientRect().top - b)] : null; })()")
+        chat = "[document.querySelector('main').dataset.for, document.querySelectorAll('main .feed [data-key]').length]"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "answer-39"}, {"sleep": 1000},
+                        {"wheel": -120, "times": 25, "every": 30}, {"sleep": 1500}, {"eval": top}, {"eval": chat})
+        place, rows = got[5]["eval"], got[6]["eval"][1]
+        self.assertTrue(place and place[0] and rows >= 40, got[5:])
+        # the server goes; the new one has not read its journal yet: its reader is empty
+        self.server.shutdown()
+        self.server.server_close()
+        tail = self.web.tail
+        tail.reading.acquire()   # the first pass over the journal is held until the step below
+        try:
+            tail.reader, tail.offset = views.Reader(), 0
+            with tail.changed:
+                tail.snapshot = tail.reader.snapshot()
+                tail.changed.notify_all()
+            self.assertEqual((tail.snapshot["seq"], tail.snapshot["sessions"]), (0, []))
+            from modules.tailnet import access
+            for _ in range(50):   # the port may not be free yet (Chrome connections)
+                try:
+                    self.server = access.Server(("127.0.0.1", self.port), self.web.handler())
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+            self.addCleanup(self.server.server_close)
+            # the page reconnects (its pause after a drop is a second or two) and gets the empty hub
+            got = self.page({"sleep": 5000}, {"eval": chat}, {"eval": top})
+            self.assertEqual(got[1]["eval"], ["a", rows], "the open chat was dropped for the empty hub")
+            self.assertEqual(got[2]["eval"], place)
+        finally:
+            tail.reading.release()   # the journal is read: a new run of the feed (another epoch), asked whole
+        got = self.page({"until": "!!document.querySelector('main .feed [data-key]') && performance.now() > 0", "ms": 3000},
+                        {"sleep": 4000}, {"eval": chat}, {"eval": top})
+        self.assertEqual(got[2]["eval"], ["a", rows])
+        self.assertEqual(got[3]["eval"], place, "the reading place moved")
+
     def test_the_feed_does_not_reparse_its_messages_on_every_redraw(self):
         # a turn redraws the feed on every snapshot (about once a second): every redraw used to parse and sanitize
         # the same message texts again, and the sanitizer makes a new document per call: they piled up in a tab left

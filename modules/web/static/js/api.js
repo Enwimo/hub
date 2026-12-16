@@ -254,6 +254,21 @@ export function reroute() {
 }
 if (/\bAgentsHub\/[0-9.]+ \((iOS|Android)\)/.test(navigator.userAgent)) window.__hubReroute = reroute;
 
+// A page server that has just started sends what its reader has before the journal is read (tens of seconds on a big
+// hub): an empty hub, seq 0, no sessions. Taken, it took the open chat off every page that reconnected after a restart
+// of the page — the session gone, its feed dropped, then drawn anew from its top once the journal was read (on a phone:
+// scrolling into a dark void, then the chat back at its start). A page that has seen the journal keeps showing it: the
+// empty snapshot is held as the base of the stream's patches, the first one with the journal is taken. A journal really
+// started anew is taken after HOLD_EMPTY_MS
+const HOLD_EMPTY_MS = 180000;
+const unread = (snap) => !snap?.seq && S.snap?.seq > 0;
+function hold(me, snap, take) {
+  if (!unread(snap)) { me.__held = null; return false; }
+  if (!me.__held) setTimeout(() => { if (me === es && me.__held) { S.snap = me.__held; me.__held = null; take(); } }, HOLD_EMPTY_MS);
+  me.__held = snap;
+  return true;
+}
+
 // one stream with its handlers: the one in use (`es`) applies what comes; the one opened beside it (`next`) becomes the
 // one in use with its first snapshot; any other — an old one already replaced — is silent
 function stream(fresh = false) {
@@ -286,6 +301,8 @@ function stream(fresh = false) {
     sync(S.cur?.name || S.selected);   // without #/s/... the hub is shown — load its feed (otherwise "Loading the feed..." hung forever)
   };
   me.addEventListener("snapshot", (e) => {
+    const snap = JSON.parse(e.data);
+    if (me === next && unread(snap)) return dropNext();   // the way beside reached a page server still reading its journal: the stream in use goes on
     if (me === next) {   // the stream opened beside: from its first snapshot it is the one in use
       clearTimeout(nextTimer);
       nextTimer = null;
@@ -296,15 +313,17 @@ function stream(fresh = false) {
     }
     if (me !== es) return;
     if (keeping && me.__keeper === undefined) me.__keeper = false;   // no `kept` before it: the hub's own stream
-    S.snap = JSON.parse(e.data);
+    if (hold(me, snap, take)) return;
+    S.snap = snap;
     take();
   });
   // after that the server sends only the parts of the snapshot that changed (it used to be hundreds of KB a second):
   // a new object, so "the snapshot changed" comparisons see the change; the unchanged parts are the same objects
   me.addEventListener("patch", (e) => {
-    if (me !== es || !S.snap) return;
-    const patched = applyPatch(S.snap, JSON.parse(e.data));
+    if (me !== es || !(me.__held || S.snap)) return;
+    const patched = applyPatch(me.__held || S.snap, JSON.parse(e.data));
     if (!patched) return connect();   // a patch was lost: a new stream starts with a full snapshot
+    if (hold(me, patched, take)) return;
     S.snap = patched;
     take();
   });
