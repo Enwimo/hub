@@ -788,6 +788,67 @@ test("the hub out of reach: the window says so, and Try again opens it once it a
   }
 }));
 
+// the owner (16.12): with two hubs, one that took the connection and never answered held its window — no way to the other
+// hub or to adding one until the hello's (30 s) or the state's (45 s) time limit. Now "Back to hubs" comes with the long
+// wait's words; the hub whose page the phone keeps says it does not answer by the hello's limit, not the state's
+const SHOTS = process.env.HUB_E2E_SHOTS;   // a folder: the screen at the test's moments (shot() below), before and after
+async function silentHub(run) {
+  const socks = [];
+  const silent = net.createServer((s) => socks.push(s)).listen(0, "127.0.0.1");   // takes the connection, says nothing
+  await new Promise((r) => silent.once("listening", r));
+  const away = silent.address().port;
+  adb("reverse", `tcp:${away}`, `tcp:${away}`);
+  try {
+    await run(away);
+  } finally {
+    adb("reverse", "--remove", `tcp:${away}`);
+    for (const s of socks) s.destroy();
+    silent.close();
+  }
+}
+const openSilent = (away, name) => cdp("localhost", `(() => {
+  const ch = JSON.parse(localStorage.getItem("hubs.v1")).find(h => h.id === "${ROUTE}").channel;
+  window.__opened = Capacitor.Plugins.HubView.open({ id: "${ROUTE}", name: "${name}",
+    channel: { ...ch, dial: "127.0.0.1:${away}" } }).then(() => "opened", e => e.code);
+  return true; })()`);
+
+for (const kept of [false, true]) {
+  test(`a hub that never answers${kept ? ", its page kept" : ""}: Back to hubs at once, another hub opens from the list`, { skip, timeout: 150000 }, async () => {
+    const run = () => silentHub(async (away) => {
+      const t0 = Date.now();
+      await openSilent(away, "Silent hub");
+      if (SHOTS) { await sleep(8000); shot(`silent-${kept ? "kept" : "new"}-1-waiting`); }   // before and after: the same moment
+      const waiting = await until("Back to hubs over the wait", () => { const x = screen(); return /text="Back to hubs"/.test(x) && x; }, 12000);
+      console.log(`HUBE2E Back to hubs in ${Date.now() - t0} ms`);
+      assert.ok(!/text="Try again"/.test(waiting), "still waiting: no Try again yet");
+      assert.match(waiting, /text="Silent hub"/, "which hub it waits for");
+      tapText(waiting, "Back to hubs");
+      await until("the list", () => cdp("localhost", "!!document.querySelector('section.group.add') && !!document.querySelector('h1')"));
+      await until("no window over the list", async () => !(await anyWindowPage()), 5000);   // (its page hears it a moment later)
+      // the other hub from the list: its window and its page
+      await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
+      await until("the other hub's page", windowPage, 30000);
+      adb("shell", "input", "keyevent", "KEYCODE_BACK");
+      await until("back in the list", async () => !(await windowPage()));
+      // and the silent one, waited for: why, with Try again, by the hello's limit (not the state's)
+      await fresh();
+      const t1 = Date.now();
+      await openSilent(away, "Silent hub");
+      const said = await until("does not answer, with Try again", () => {
+        const x = screen();
+        return /text="Try again"/.test(x) && x.includes("does not answer") && x;
+      }, 40000);
+      console.log(`HUBE2E does not answer in ${Date.now() - t1} ms`);
+      shot(`silent-${kept ? "kept" : "new"}-2-failed`);
+      assert.match(said, /text="Back to hubs"/);
+      tapText(said, "Back to hubs");
+      await until("the list again", () => cdp("localhost", "!!document.querySelector('section.group.add')"));
+    });
+    await fresh();
+    return kept ? run() : nothingKept(run);
+  });
+}
+
 // the owner (11.12): a hub whose page has a password answered the paired phone's hello 401 and the window said the
 // connection broke, with no way in — now the hub's own sign-in form is the window's page: a wrong password is said as
 // on the page, the right one brings the hub's page, and hello is asked again with the cookie (the stand's gate is

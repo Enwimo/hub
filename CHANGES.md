@@ -26,6 +26,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build.
+- Phone app: a hub that does not answer no longer holds its window. With two hubs, the window of the one that took the
+  connection and stayed silent showed its loading skeleton with no button for up to 45 seconds, so you could not switch to
+  the other hub or add one. Now "Back to hubs" comes after a few seconds of waiting, and after 30 seconds the window says
+  the hub does not answer, with "Try again" — also for a hub the phone already opened before. Comes with the next build of
+  the app for iPhone and Android.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.

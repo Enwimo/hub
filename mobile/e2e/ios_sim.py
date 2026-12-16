@@ -316,6 +316,10 @@ class Run:
                         if os.path.exists(os.path.join(self.tmp, m)):
                             os.remove(os.path.join(self.tmp, m))
                     self.ui("test46bAStreamOpenSnapshotLate")   # the first snapshot held after the stream opened
+                    for m in ("up", "down", "release"):
+                        if os.path.exists(os.path.join(self.tmp, m)):
+                            os.remove(os.path.join(self.tmp, m))
+                    self.ui("test46cASilentHub")   # every connection held silent: the way to the list at once
         finally:
             self.env_extra = {}
             self.sh(["xcrun", "simctl", "ui", self.udid, "appearance", "light"])

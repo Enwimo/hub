@@ -48,6 +48,8 @@ class HubViewPlugin : Plugin() {
         /** taken (set back to null) by whichever comes first, the hello's answer on its thread or the UI thread, or its
          *  time limit on the UI thread: compareAndSet, so never both */
         val asking = AtomicReference<Any?>(null)
+        /** why the hello failed early beside a kept page: said if its limit finds the page still covered */
+        var downWhy: String? = null
         val ready get() = window.loading.stage == LoadingView.Stage.READY
         /** the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's
          *  own requests may all meet it */
@@ -304,14 +306,19 @@ class HubViewPlugin : Plugin() {
      */
     private fun hello(call: PluginCall, e: Live, hubPaths: HubPaths, webBase: String, beside: Boolean) {
         e.retry = null
+        e.downWhy = null
         if (beside) startPage(e)   // the page from the phone at once; the open call is answered when the hello is in
         // a hub that takes the connection and never answers: the hello has HELLO_FOR, then the window says the hub is out
-        // of reach, with "Try again" (a late answer is let go). Not beside a page from the phone: it shows its own state
+        // of reach, with "Try again" (a late answer is let go). Beside a page from the phone only while the window's screen
+        // still covers it: a page shown says the hub's state itself, one held by a hub that takes its requests and never
+        // answers would keep the skeleton for the state's whole STATE_FOR (the owner, 16.12)
         val ask = Any()
         e.asking.set(ask)
-        if (!beside) ui.postDelayed({
+        ui.postDelayed({
+            // (a failure the screen says already — no network, a broken channel — stays as it is)
+            if (beside && (!e.window.loading.covering || e.window.loading.stage == LoadingView.Stage.FAILED)) return@postDelayed
             if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@postDelayed
-            helloFailed(call, e, hubPaths, webBase, "unreachable")
+            helloFailed(call, e, hubPaths, webBase, (if (beside) e.downWhy else null) ?: "unreachable")
         }, HELLO_FOR)
         kotlin.concurrent.thread(name = "hub-hello") {
             val hello = try {
@@ -326,9 +333,12 @@ class HubViewPlugin : Plugin() {
                     return@thread tell(e, "failed", reason)
                 }
                 return@thread activity.runOnUiThread {
-                    if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@runOnUiThread
-                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened
-                    if (beside) return@runOnUiThread begin(call, e, false, started = true)
+                    if (live[e.id] !== e || e.asking.get() !== ask) return@runOnUiThread
+                    // the page on its way from the phone shows the channel's state itself; the call is answered as opened.
+                    // The hello's limit stays: a page the screen still covers by then is said out of reach (a request that
+                    // gives up before it would otherwise leave the skeleton to the state's longer limit — the owner, 16.12)
+                    if (beside) { e.downWhy = reason; return@runOnUiThread begin(call, e, false, started = true) }
+                    if (!e.asking.compareAndSet(ask, null)) return@runOnUiThread
                     helloFailed(call, e, hubPaths, webBase, reason)
                 }
             }
@@ -400,7 +410,9 @@ class HubViewPlugin : Plugin() {
      *  origins next time, the WebView's cache stays. */
     private fun begin(call: PluginCall, e: Live, updateApp: Boolean, started: Boolean = false) {
         if (!started) startPage(e)
-        e.retry = { startPage(e) }
+        // "Try again" on the page's own failure: a new wait, the earlier hello's limit (kept armed after its early
+        // failure) does not judge it
+        e.retry = { e.asking.set(null); startPage(e) }
         pendingDone(e, call) { it.resolve(answer(e, updateApp)) }
     }
 
