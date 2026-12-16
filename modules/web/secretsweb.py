@@ -18,6 +18,8 @@ from core import secretpin
 from modules.secrets import vault
 
 VALUES_VIA = ("local", "tailnet", "connect")   # an allowlist: a provider added later carries no values until named here
+BROKEN = ("cli.secrets.lost", "cli.secrets.key_store", "cli.secrets.no_lib", "cli.secrets.vault_broken",
+          "cli.secrets.key_inside")   # the vault's own trouble (502), not the request's
 
 
 def refused(web, path):
@@ -56,7 +58,10 @@ def status(web, handler):
     # fields: 1 — this server knows fields of a secret's own (spec d3178582 §2.6): a page newer than the server it talks
     # to offers them only then, or its fields would be dropped by a server that does not read them
     out = {"state": state, "via": path, "values": path in VALUES_VIA, "on": engine.enabled(web.config()), "fields": 1,
-           "items": [{**m, **({"last": last[n]} if n in last else {})} for n, m in sorted(shown.items())]}
+           "items": [{**m, **({"last": last[n]} if n in last else {})} for n, m in sorted(shown.items())],
+           # the secret cards whose value is in the vault (by.card): a card still open after a fall between the write and
+           # the fact finishes itself (modules/web/secretcardweb.py). Card numbers, not names: given with the PIN closed too
+           "cards_done": sorted({m["by"]["card"] for m in shown.values() if (m.get("by") or {}).get("card")})}
     # the tab's PIN (core/secretpin.py, spec d3609612): "unset" — the tab works and burns red asking for one; once set,
     # the list only to a browser opened with it ("open", and the seconds it stays so: the tab's own clock), "locked" and
     # "broken" — no list. This GET is the tab's refresh: it does not stretch the time
@@ -113,18 +118,31 @@ def pin_act(web, handler, body):
     rec = secretpin.read()   # the record this try checks is the one the browser is opened under
     verdict, wait = secretpin.attempt(body.get("pin"), rec=rec)
     if verdict != "ok":
-        if verdict == "uncounted":
-            key, params = "web.secrets.pin_uncounted", {}
-        elif verdict == "locked" or wait:
-            key, params = "web.secrets.pin_locked", {"minutes": max(1, (int(wait) + 59) // 60)}
-        else:
-            key, params = "web.secrets.pin_wrong", {"count": secretpin.left_tries()}
-        return (429 if verdict == "locked" else 403 if verdict == "wrong" else 503), json.dumps(
-            {"error": web.t(key, **params), "code": "pin_wrong", "wait": wait}, ensure_ascii=False)
+        return pin_failed(web, verdict, wait)
     if op == "change":
         return _new(web, handler, body.get("new"), secure)
     handler.cookie_once = secretpin.set_cookie(secretpin.open_one(rec), secure)
     return 200, json.dumps({"ok": True, "pin_left": secretpin.IDLE})
+
+
+def pin_failed(web, verdict, wait):
+    """The answer to a PIN try that did not pass (secretpin.attempt): wrong, locked for a while, or not counted."""
+    if verdict == "uncounted":
+        key, params = "web.secrets.pin_uncounted", {}
+    elif verdict == "locked" or wait:
+        key, params = "web.secrets.pin_locked", {"minutes": max(1, (int(wait) + 59) // 60)}
+    else:
+        key, params = "web.secrets.pin_wrong", {"count": secretpin.left_tries()}
+    return (429 if verdict == "locked" else 403 if verdict == "wrong" else 503), json.dumps(
+        {"error": web.t(key, **params), "code": "pin_wrong", "wait": wait}, ensure_ascii=False)
+
+
+def _card(web, handler, body):
+    from modules.web import secretcardweb
+    return secretcardweb.card(web, handler, body)
+
+
+OWN_GATES = {"pin": pin_act, "card": _card}   # actions with gates of their own, ahead of the tab's PIN (act)
 
 
 def _new(web, handler, pin, secure):
@@ -146,8 +164,8 @@ def act(web, handler, body, own=False):
     """POST /api/secrets/<save|add|restore|remove|copy|start-over|install|pin>: (code, body as a JSON string).
     own — the hub's own command (`hub secret add`, `add --field`) with the page's local token: no PIN for it."""
     what = handler.path.rsplit("/", 1)[-1]
-    if what == "pin":
-        return pin_act(web, handler, body)
+    if what in OWN_GATES:   # the PIN itself; a secret card's value (modules/web/secretcardweb.py) — no PIN for a new name
+        return OWN_GATES[what](web, handler, body)
     # the PIN once set (spec d3609612 §2.3): one rule for every action, a browser it opened goes on and its time starts again
     if not (own and what in ("add", "field")) and secretpin.state() != "unset" \
             and not secretpin.opened(handler.headers, touch=True):
@@ -215,9 +233,7 @@ def act(web, handler, body, own=False):
             return 409, json.dumps(_err(web, e), ensure_ascii=False)
         if e.key in ("cli.secrets.no_field", "cli.secrets.not_listed", "cli.secrets.no_login") and what == "copy":
             return 404, json.dumps(_err(web, e), ensure_ascii=False)
-        return (502 if e.key in ("cli.secrets.lost", "cli.secrets.key_store", "cli.secrets.no_lib",
-                                 "cli.secrets.vault_broken", "cli.secrets.key_inside") else 400), \
-            json.dumps(_err(web, e), ensure_ascii=False)
+        return (502 if e.key in BROKEN else 400), json.dumps(_err(web, e), ensure_ascii=False)
     except OSError as e:   # the disk (full, rights): the reason's kind, never a value
         return 502, json.dumps({"error": web.t("cli.secrets.disk", error=type(e).__name__)}, ensure_ascii=False)
     return 404, json.dumps({"error": web.t("web.srv.no_action")}, ensure_ascii=False)

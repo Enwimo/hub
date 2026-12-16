@@ -1,0 +1,6 @@
+{
+  "name": "hub-desktop-csp-harness",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs"
+}

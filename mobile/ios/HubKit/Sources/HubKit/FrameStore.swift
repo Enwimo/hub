@@ -48,7 +48,9 @@ public final class FrameStore {
     /// A new connection's first frame: a generation of its own, the one kept from now on (throws when its snapshot could
     /// not reach the disk: nothing is kept then, the earlier generation stays). Its number is never used again, a drop()
     /// and a restart between: the highest one used stays in `last` — a frame of before never opens under a later snapshot.
-    public func begin(_ snapshot: Frame) throws {
+    /// -> the generation's number.
+    @discardableResult
+    public func begin(_ snapshot: Frame) throws -> Int64 {
         lock.lock()
         defer { lock.unlock() }
         closeLocked()
@@ -75,6 +77,7 @@ public final class FrameStore {
         for n in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where n.hasPrefix("gen-") && n != "gen-\(next)" {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(n))
         }
+        return next
     }
 
     /// One more frame of the connection begun last; false when there is none to add to (begin first), when it is bigger

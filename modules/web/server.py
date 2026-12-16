@@ -34,7 +34,7 @@ from modules.scheduler.clock import read_status  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
 from modules.tailnet import access  # noqa: E402
 from modules.web import attach  # noqa: E402
-from modules.web import pagecache, preload, refusallog, stream_feed  # noqa: E402
+from modules.web import apphello, pagecache, plainget, preload, refusallog, stream_feed  # noqa: E402
 from modules.web import stream_delta  # noqa: E402
 from modules.web.settings import reactions_on  # noqa: E402
 
@@ -1948,9 +1948,11 @@ class Web:
         else:
             started = time.monotonic()   # a build sees settings and files no earlier than its own start
             full = self.with_clock(snap, records, lang)
-            # a stopped clock or one waiting for hubd is news too; as are module keys and features: a module's
-            # readiness changes without an event (a pause ended, hubd removed the module)
-            key, parts = (full["seq"], full["clock"]["state"], tuple(full["features"]), tuple(full), rev), None
+            # a stopped clock or one waiting for hubd is news too, and a reader of the journal that fails or comes back;
+            # as are module keys and features: a module's readiness changes without an event (a pause ended, hubd
+            # removed the module)
+            key, parts = (full["seq"], full["clock"]["state"], full["reader"]["ok"], tuple(full["features"]), tuple(full),
+                          rev), None
         # a build older than the stream's connection: the key is marked (None in front — the stream does not wait for
         # an event with the same seq); equal timestamps (the Windows clock ticks in ~15.6 ms steps) count as older too
         mine = (None, *key) if fresh and since is not None and started <= since else key
@@ -1989,7 +1991,8 @@ class Web:
                                              for n, r in snap["core_written"].items()}}
         voice_on = voice.enabled(cfg, state=self.state_dir)   # it can read the built-in model's record and the cloud choice
         out = {**snap, "clock": read_status(self.state_dir), "voice": voice_on, "jira": jira.settings(cfg),
-                "files_port": files_port(self.state_dir),   # a second hub has its own "Files" port
+                # a second hub has its own "Files" port; reader — the page still reads the journal (core/tail.py)
+                "files_port": files_port(self.state_dir), "reader": self.tail.health(),
                 # the hub's name is in settings; another hub of this machine without one goes by its instance name
                 "hub_title": cfg.get("title") or self.instance_name() or i18n.tr(lang, "web.hub.default_title"),
                 "hub_name": cfg.get("title") or self.instance_name() or "",   # the hub row's label: "Hub" + name
@@ -3170,10 +3173,8 @@ class Web:
                     refusallog.note(self, code)
 
             def end_headers(self):
-                # only the page itself may embed the page (plugin files under /ext/ live on it) — a foreign site cannot
-                # slip it under its own click; on every response, refusals included
-                self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
-                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                # frame-ancestors and X-Frame-Options, the desktop app's proof of this hub (modules/web/apphello.py)
+                apphello.headers(self, web.state_dir)
                 super().end_headers()
 
             def setup(self):
@@ -3261,6 +3262,7 @@ class Web:
                 marker = "<!-- plugin-styles -->\n"
                 # a page without the marker (files from before it under this server) takes them before </head>, as before
                 page = page.replace(marker, links, 1) if marker in page else page.replace("</head>", links + "</head>", 1)
+                self.script_hashes = " ".join(pagecache.inline_hashes(page))   # the desktop app's policy (send)
                 return self.send(200, page, "text/html; charset=utf-8", "no-cache", tag)
 
             def local_host(self):
@@ -3454,8 +3456,8 @@ class Web:
 
             def do_GET(self):
                 web.req.lang = self.lang   # response texts use this request's language (Web.t), only when needed
-                if access.cross_site(self):
-                    return self.send(403, self.err(self.t("web.srv.err_cross_site")))
+                if apphello.first(web, self):   # a cross-site refusal, the desktop app's hello (not the phone's)
+                    return
                 from modules.web import pagekeyweb   # the old link with a key of the state "key" (core/pagepass.py)
                 if pagekeyweb.from_link(web, self):
                     return
@@ -3485,15 +3487,8 @@ class Web:
                 if self.path == "/api/connect":   # Settings -> General -> Phone (modules/connect/web.py)
                     from modules.connect import web as connectweb
                     return self.send(200, json.dumps(connectweb.status(web, self), ensure_ascii=False))
-                if self.path == "/api/signin":   # how the page is signed in to (core/pagepass.py); a signed-out tab hears 401
-                    from core import pagepass
-                    return self.send(200, json.dumps({"signin": pagepass.state()}))
-                if self.path == "/api/instances":   # Settings -> Main -> Hubs on this computer
-                    from modules.web import instancesweb
-                    return self.send(200, json.dumps(instancesweb.status(web), ensure_ascii=False))
-                if self.path == "/api/secrets":   # Settings -> Secrets: the vault without values (modules/web/secretsweb.py)
-                    from modules.web import secretsweb
-                    return self.send(200, json.dumps(secretsweb.status(web, self), ensure_ascii=False))
+                if self.path in plainget.PLAIN:   # signin, health, instances, secrets (modules/web/plainget.py)
+                    return self.send(200, json.dumps(plainget.PLAIN[self.path](web, self), ensure_ascii=False))
                 if self.path in ("/", "/index.html"):
                     if self.headers.get("Accept-Language"):   # a person's browser; a probe of the port (hub instance) sends none
                         web.came(i18n.negotiate(self.headers["Accept-Language"]))

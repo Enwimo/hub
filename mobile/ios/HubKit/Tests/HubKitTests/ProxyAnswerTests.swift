@@ -49,6 +49,15 @@ final class ProxyAnswerTests: XCTestCase {
         XCTAssertEqual(f.asked, [])
     }
 
+    func testOnlyTheSignOutThatWentThroughWipesWhatThePhoneKeeps() {
+        XCTAssertTrue(ProxyAnswer.signedOut(web: true, method: "POST", target: "/api/signout", status: 200))
+        XCTAssertTrue(ProxyAnswer.signedOut(web: true, method: "POST", target: "/api/signout?x=1", status: 204))
+        XCTAssertFalse(ProxyAnswer.signedOut(web: true, method: "POST", target: "/api/signout", status: 403))
+        XCTAssertFalse(ProxyAnswer.signedOut(web: true, method: "GET", target: "/api/signout", status: 200))
+        XCTAssertFalse(ProxyAnswer.signedOut(web: false, method: "POST", target: "/api/signout", status: 200))
+        XCTAssertFalse(ProxyAnswer.signedOut(web: true, method: "POST", target: "/api/signin", status: 200))
+    }
+
     func testTheFirstAskOfAKeptFileWithACopyInItsLanguageIsAnsweredFromThePhone() {
         let f = Files(copies: ["doc": "el"], any: true)
         guard case .copy(let name, _) = route(true, "GET", "/", lang: "el", files: f) else { return XCTFail("not from the phone") }
@@ -145,5 +154,22 @@ final class ProxyAnswerTests: XCTestCase {
         // only the start of the body is read
         XCTAssertEqual(ProxyAnswer.recheck(status: 403, body: Data(String(repeating: " ", count: 4096).utf8) + revoked),
                        .init(copy: .drop, revoked: false))
+    }
+
+    func testThePagesStreamThroughTheKeeperIsThePhonesOnlyWithAKeeper() {
+        // spec d3626933 §2.2: kept=1 (fresh: what was kept goes) is answered by the keeper; with none, the hub's
+        XCTAssertEqual(ProxyAnswer.route(web: true, method: "GET", target: "/api/stream?delta=2&kept=1", lang: "", kept: nil, keeping: true),
+                       .keeper(fresh: false))
+        XCTAssertEqual(ProxyAnswer.route(web: true, method: "GET", target: "/api/stream?kept=fresh&delta=2", lang: "", kept: nil, keeping: true),
+                       .keeper(fresh: true))
+        XCTAssertEqual(ProxyAnswer.route(web: true, method: "GET", target: "/api/stream?delta=2&kept=1", lang: "", kept: nil, keeping: false),
+                       .hub(kept: nil, whole: false, stream: true))
+        XCTAssertEqual(ProxyAnswer.route(web: true, method: "GET", target: "/api/stream?delta=2", lang: "", kept: nil, keeping: true),
+                       .hub(kept: nil, whole: false, stream: true))
+        XCTAssertEqual(ProxyAnswer.route(web: false, method: "GET", target: "/api/stream?kept=1", lang: "", kept: nil, keeping: true),
+                       .hub(kept: nil, whole: false, stream: false))
+        XCTAssertNil(ProxyAnswer.keptAsk("/api/streams?kept=1"))
+        XCTAssertNil(ProxyAnswer.keptAsk("/api/stream?kept=2"))
+        XCTAssertNil(ProxyAnswer.keptAsk("/api/stream?nokept=1"))
     }
 }

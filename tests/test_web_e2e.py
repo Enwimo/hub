@@ -1293,6 +1293,92 @@ class PageInChrome(test_web.WebTest):
         "    const name = decodeURIComponent(p.pathname.slice('/__app/kv/'.length));"
         "    if (init.method === 'PUT') kv[name] = init.body; else delete kv[name];"
         "    localStorage.setItem('test.kv', JSON.stringify(kv)); return new Response(null, { status: 204 }); }; }")
+    # the app's keeper of the stream (spec d3626933 §2.2), by an EventSource of the test: a stream with kept= gets the
+    # plan in localStorage test.keeper — {gen, frames: [[event, data]], live, hub} — as the proxy gives it: `kept`, the
+    # frames as kept-*, `kept-end`, then (hub) the live frames of the real hub's stream; kept=fresh gets nothing kept.
+    # window.__streams: every stream the page opened
+    KEEPER = (
+        "{ const Real = window.EventSource; window.__streams = [];"
+        "  class Keeper extends EventTarget {"
+        "    constructor(url) { super(); window.__streams.push(String(url)); if (!/[?&]kept=/.test(url)) return new Real(url);"
+        "      this.readyState = 0; const fresh = /kept=fresh/.test(url);"
+        "      const plan = JSON.parse(localStorage.getItem('test.keeper') || '{\"gen\":0,\"frames\":[],\"live\":false,\"hub\":false}');"
+        "      const fire = (t, d) => { if (this.readyState !== 2) this.dispatchEvent(new MessageEvent(t, { data: d })); };"
+        "      setTimeout(() => { if (this.readyState === 2) return; this.readyState = 1; this.onopen?.();"
+        "        fire('kept', JSON.stringify({ gen: fresh ? 0 : plan.gen }));"
+        "        if (!fresh) for (const [t, d] of plan.frames) fire('kept-' + t, d);"
+        "        fire('kept-end', JSON.stringify({ live: !fresh && plan.live }));"
+        "        if (plan.hub) { const r = this.real = new Real('/api/stream?delta=2');"
+        "          for (const t of ['snapshot', 'patch']) r.addEventListener(t, (e) => fire(t, e.data)); } }, 0); }"
+        "    close() { this.readyState = 2; this.real?.close(); } }"
+        "  Keeper.CONNECTING = 0; Keeper.OPEN = 1; Keeper.CLOSED = 2; window.EventSource = Keeper; }")
+    # the hub's snapshot as its stream gives it, into localStorage test.kept
+    TAKE_SNAPSHOT = ("(() => { const s = new EventSource('/api/stream?delta=2');"
+                     " s.addEventListener('snapshot', (e) => { s.close(); localStorage.setItem('test.kept', e.data); }); return 1; })()")
+
+    def keeper_plan(self, live=False, hub=False, broken=False, gen=3):
+        """The keeper's plan of KEEPER from the snapshot TAKE_SNAPSHOT took: it and one patch after it (broken: a patch
+        that does not follow it)."""
+        return ("(() => { const s = localStorage.getItem('test.kept'), n = (JSON.parse(s)._n || 0) + %s;"
+                " localStorage.setItem('test.keeper', JSON.stringify({ gen: %d, live: %s, hub: %s,"
+                " frames: [['snapshot', s], ['patch', JSON.stringify({ _n: n })]] })); return 1; })()"
+                % ("41" if broken else "1", gen, "true" if live else "false", "true" if hub else "false"))
+
+    def test_the_phone_app_draws_the_hub_from_the_keeper_of_the_stream_with_no_hub_to_answer(self):
+        # spec d3626933 §2.2: the first screen is the hub at the last frame the phone had — its whole snapshot from the
+        # keeper, with the chat's rows the app keeps — even with this page's own copy gone; "connecting" until a live
+        # snapshot, no feed asked meanwhile; the page's own copy is no longer kept in the WebView's store
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", **self.OWNER)
+        self.ev("session.started", "a", session_id="s-a")
+        self.turn("a", "where is the lighthouse?", said="Kept answer about the lighthouse")
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA}, {"wait": "Kept answer about the lighthouse", "ms": 15000},
+                        {"sleep": 2500}, {"eval": self.TAKE_SNAPSHOT}, {"until": "!!localStorage.getItem('test.kept')", "ms": 8000},
+                        {"eval": self.keeper_plan()}, {"eval": "localStorage.removeItem('hub.first_screen.v2'), 1"},
+                        {"go": "about:blank"}, {"go": url, "init": self.APP_DATA + self.KEEPER},
+                        {"until": "document.documentElement.dataset.hubState === 'kept'"
+                                  " && !!document.querySelector('.feed')?.textContent.includes('Kept answer about the lighthouse')", "ms": 8000},
+                        {"eval": "[document.querySelector('#conn .dot')?.dataset.s, localStorage.getItem('hub.first_screen.v2'),"
+                                 " window.__streams.filter((u) => u.includes('kept=1')).length]"},
+                        {"eval": self.FEED_ASKED})
+        self.assertTrue(got[5]["until"] and got[-3]["until"], got)
+        self.assertEqual(got[-2]["eval"], ["wait", None, 1], "connecting; no copy of its own; one stream, the keeper's")
+        self.assertEqual(got[-1]["eval"], [], "no feed asked of a run that may be gone")
+
+    def test_the_phone_apps_keeper_live_kept_broken_and_the_hub_after_it(self):
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", **self.OWNER)
+        self.ev("session.started", "a", session_id="s-a")
+        self.turn("a", "where is the lighthouse?", said="Kept answer about the lighthouse")
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        state = "[document.documentElement.dataset.hubState, document.querySelector('#conn .dot')?.dataset.s]"
+        self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA}, {"wait": "Kept answer about the lighthouse", "ms": 15000},
+                  {"eval": self.TAKE_SNAPSHOT}, {"until": "!!localStorage.getItem('test.kept')", "ms": 8000})
+        # what was kept is the connection still open: the page is live at once, with no hub frame yet
+        got = self.page({"eval": self.keeper_plan(live=True)}, {"go": "about:blank"}, {"go": url, "init": self.APP_DATA + self.KEEPER},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 8000}, {"eval": state})
+        self.assertTrue(got[3]["until"], got)
+        self.assertEqual(got[-1]["eval"], ["ok", "ok"])
+        # a kept frame that does not apply: the keeper is asked to drop what it kept
+        got = self.page({"eval": self.keeper_plan(broken=True)}, {"go": "about:blank"}, {"go": url, "init": self.APP_DATA + self.KEEPER},
+                        {"until": "window.__streams.some((u) => u.includes('kept=fresh'))", "ms": 8000})
+        self.assertTrue(got[-1]["until"], got)
+        # kept, then the hub: live, the page's own copy still not written; the way changing moves no stream of the page
+        got = self.page({"eval": self.keeper_plan(hub=True)}, {"go": "about:blank"}, {"go": url, "init": self.APP_DATA + self.KEEPER},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'"
+                                  " && !document.documentElement.classList.contains('from-cache')", "ms": 10000},
+                        {"eval": "window.__hubReroute?.(), 1"}, {"sleep": 2500},
+                        {"eval": f"[{state}, localStorage.getItem('hub.first_screen.v2'), window.__streams.length]"})
+        self.assertTrue(got[3]["until"], got)
+        self.assertEqual(got[-1]["eval"], [["ok", "ok"], None, 1], got)
+        # the same window whose stream is the hub's (no keeper answered it: no `kept`) moves its own stream as before
+        count = ("{ const R = window.EventSource; window.__streams = [];"
+                 " window.EventSource = class extends R { constructor(u) { super(u); window.__streams.push(String(u)); } }; }")
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA + count},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 10000},
+                        {"eval": "window.__hubReroute?.(), 1"},
+                        {"until": "window.__streams.length === 2", "ms": 5000})
+        self.assertTrue(got[2]["until"] and got[-1]["until"], got)
+
     # the row at the top of the open feed and its offset (appplace.js rowAt)
     TOP_ROW = ("(() => { const f = document.querySelector('main .feed'), top = f.getBoundingClientRect().top;"
                " for (const n of f.querySelectorAll('[data-key]:not(.md *)')) { const r = n.getBoundingClientRect();"
@@ -2501,6 +2587,87 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"until": "document.title === 'Hub'", "ms": 15000}, {"eval": look})
         self.assertEqual(json.loads(got[1]["eval"]), ["Hub", TAB_ICONS, "1,2,0"])         # the plain icon and a cleared badge
 
+    # Web Notifications of the page (notify.js), faked: what the page sent and closed, a page never in front
+    NOTES = ("window.__notes = []; document.hasFocus = () => false;"
+             "class N { constructor(title, o) { Object.assign(this, { title, body: o.body, tag: o.tag, closed: false });"
+             " window.__notes.push(this); } close() { this.closed = true; } }"
+             "N.permission = 'granted'; N.requestPermission = async () => { window.__asked = 1; return 'granted'; };"
+             "window.Notification = N;")
+    # the desktop app's window (not IN_APP below: that one is the phone app's — one name in the class, the later wins)
+    IN_DESKTOP = "Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/156.0 HubDesktop/1.0.0' });"
+    SEEN = "JSON.stringify(window.__notes.map((n) => [n.title, n.body, n.tag, n.closed]))"
+
+    def waiting_pair(self):
+        for n in "ab":
+            self.ev("session.requested", n, session_id=f"s-{n}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", n, session_id=f"s-{n}")
+            self.ev("turn.started", n, marker=None, prompt_head="x")
+
+    def test_the_app_window_notifies_each_new_question_and_takes_back_the_answered(self):
+        # the desktop app's window (User-Agent HubDesktop/…): a notification per new open question, the question's tag;
+        # what was open before the page loaded is not repeated, a snapshot does not double it, the answer takes it away,
+        # a click lands on the card
+        self.waiting_pair()
+        self.ev("permission.requested", "a", request_id="r0", tool="Bash", input={"command": "ls"})
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/", "init": self.IN_DESKTOP + self.NOTES},
+                        {"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"]), [])   # open before the page: the tab title tells, not a banner
+        long = "Ship the tile cache to the edge before the release? " + "Every region gets its own copy. " * 8
+        self.ev("permission.requested", "b", request_id="r1", tool="AskUserQuestion", interactive=True, input={
+            "questions": [{"question": long, "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        got = self.page({"until": "window.__notes.length === 1", "ms": 15000}, {"eval": self.SEEN})
+        (title, body, tag, closed), = json.loads(got[-1]["eval"])
+        self.assertEqual(title, "b")
+        self.assertEqual(len(body), 140)
+        self.assertTrue(body.startswith("Ship the tile cache") and body.endswith("…"), body)
+        self.assertRegex(tag, r"^q\d+$")
+        self.assertFalse(closed)
+        self.ev("turn.started", "a", marker=None, prompt_head="y")   # another snapshot, the same questions
+        got = self.page({"sleep": 1500}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+        self.ev("permission.answered", "b", request_id="r1", channel="web", owner=True, answers={long: "Yes"})
+        got = self.page({"until": "window.__notes[0].closed", "ms": 15000}, {"eval": self.SEEN})
+        self.assertTrue(json.loads(got[-1]["eval"])[0][3])   # answered: its notification is gone
+        self.ev("permission.requested", "a", request_id="r2", tool="AskUserQuestion", interactive=True, input={
+            "questions": [{"question": "Rename the maps session?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        # the card's address (the page takes /qN off it once it has landed on the card)
+        got = self.page({"until": "window.__notes.length === 2", "ms": 15000}, {"eval": self.SEEN},
+                        {"eval": "(window.__notes[1].onclick(), location.hash)"}, {"eval": "window.__notes[1].closed"})
+        note = json.loads(got[1]["eval"])[1]
+        self.assertEqual(note[:2], ["a", "Rename the maps session?"])
+        self.assertEqual(got[2]["eval"], f"#/s/a/{note[2]}")
+        self.assertTrue(got[3]["eval"])
+
+    def test_a_browser_notifies_only_with_the_tick_and_never_in_front(self):
+        # a browser tab: off by default (several tabs, Telegram already tells); the tick in Settings → Look turns it on and
+        # asks the browser's permission on the click; a page in front sends none
+        self.waiting_pair()
+        tick = ("[...document.querySelectorAll('label.opt')].find((l) => l.textContent.includes('Notify about questions waiting'))"
+                ".querySelector('input')")
+        got = self.page({"local": {"hub.settingsTab": "theme"}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/settings", "init": self.NOTES.replace(
+                            "N.permission = 'granted'", "N.permission = 'default'")},
+                        {"wait": "Notify about questions waiting"}, {"eval": f"{tick}.checked"})
+        self.assertFalse(got[-1]["eval"])
+        self.ev("permission.requested", "a", request_id="r1", tool="Bash", input={"command": "ls"})
+        got = self.page({"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"]), [])   # off: nothing
+        got = self.page({"eval": f"{tick}.click(), 1"}, {"sleep": 300},
+                        {"eval": "[localStorage.getItem('hub.notify'), window.__asked || 0]"})
+        self.assertEqual(got[-1]["eval"], ["1", 1])   # kept in this browser, the permission asked on the click
+        got = self.page({"eval": "Notification.permission = 'granted', 1"})
+        self.ev("permission.requested", "b", request_id="r2", tool="Bash", input={"command": "make maps"})
+        got = self.page({"until": "window.__notes.length === 1", "ms": 15000}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"])[0][0], "b")
+        got = self.page({"eval": "document.hasFocus = () => true, 1"})   # the page in front
+        self.ev("permission.requested", "a", request_id="r3", tool="Bash", input={"command": "make tiles"})
+        got = self.page({"until": "document.title === '(3) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+        got = self.page({"eval": "document.hasFocus = () => false, 1"})   # what came while in front stays seen
+        self.ev("turn.started", "a", marker=None, prompt_head="y")
+        got = self.page({"sleep": 1500}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+
     def test_the_tab_counts_the_open_questions_not_the_sessions_that_wait(self):
         # owner report: one session has two open questions, the tab said (1). The pill counts sessions, the tab counts
         # what waits for an answer
@@ -2627,7 +2794,7 @@ class PageInChrome(test_web.WebTest):
         # the button answers with the chosen option
         self.page({"eval": "document.querySelector('.ask-card .btns .btn.primary').click(), 1"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([list(x["answers"].values()) for x in sent], [["Right"]], sent)
 
     def test_the_big_preview_fills_the_screen_on_a_phone(self):
@@ -2668,7 +2835,7 @@ class PageInChrome(test_web.WebTest):
         self.page({"eval": "(() => { const t = document.querySelector('.ask-card textarea.other'); t.value = ''; t.dispatchEvent(new Event('input', {bubbles: true}));"
                            " document.querySelector('.ask-card .other-row .btn.primary').click(); return 1; })()"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual(len(sent), 1, sent)
         text = list(sent[0]["answers"].values())[0]
         self.assertTrue(text.startswith("Attached files:\n- "), text)    # no words, no option: the picture alone is the answer
@@ -2683,10 +2850,10 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "(() => { document.querySelectorAll('.ask-card label.opt')[0].click(); return 1; })()"},
                         {"eval": "document.querySelector('.ask-card .btns .btn.primary').click(), 1"},
                         {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        text = list([e["data"] for e in self.spooled() if e["type"] == "permission.answered"][0]["answers"].values())[0]
+        sent = self.spooled_answers()
+        text = list(sent[0]["answers"].values())[0]
         self.assertTrue(text.startswith("Yes\n\nAttached files:\n- "), text)   # the chosen option first, the path under it
-        for e in [e for e in self.spooled() if e["type"] == "permission.answered"]:
-            self.ev("permission.answered", "a", request_id="r1", channel="web", owner=True)
+        self.ev("permission.answered", "a", request_id="r1", channel="web", owner=True)   # the core recorded it
         self.ev("permission.requested", "a", request_id="r2", tool="AskUserQuestion", interactive=True,
                 input={"questions": [{"question": "More?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
         c2 = ".ask-card[data-ask=r2]"
@@ -2694,7 +2861,7 @@ class PageInChrome(test_web.WebTest):
                   {"eval": self.PASTE.replace(".ask-card textarea.other", f"{c2} textarea.other")},
                   {"until": self.UPLOADED.replace(".ask-card", c2), "ms": 10000},
                   {"eval": f"document.querySelector('{c2} .btn.more').click(), 1"}, {"sleep": 1500})
-        more = [e["data"]["answers"] for e in self.spooled() if e["type"] == "permission.answered" and e["data"].get("request_id") == "r2"]
+        more = [d["answers"] for d in self.spooled_answers() if d.get("request_id") == "r2"]
         self.assertEqual(len(more), 1, more)
         self.assertTrue(list(more[0].values())[0].startswith("Need more context\n\nAttached files:\n- "), more)
 
@@ -2706,7 +2873,7 @@ class PageInChrome(test_web.WebTest):
                   {"until": self.UPLOADED, "ms": 10000},
                   {"eval": "document.querySelectorAll('.ask-card label.opt')[0].click(), 1"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual(len(sent), 1, sent)
         self.ev("permission.answered", "a", **{k: v for k, v in sent[0].items() if k != "session"})   # the core records it
         self.page({"until": "!document.querySelector('.ask-card')", "ms": 6000}, {"eval": "window.__kept = 1"})
@@ -2886,7 +3053,7 @@ class PageInChrome(test_web.WebTest):
                         {"drag": ".ask-card label.opt", "to": ".ask-card label.opt", "between": repaint},
                         {"until": "document.querySelectorAll('.feed .ask-card:not(.sent)').length === 0", "ms": 3000})
         self.assertTrue(got[-1]["until"])                    # the card collapsed at once, before the core snapshot
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d.get("answers") for d in sent], [{"Only one?": "Yes"}])
 
     def one_question(self):
@@ -2919,7 +3086,7 @@ class PageInChrome(test_web.WebTest):
         self.assertLess(got[6]["until"], 2500)
         self.assertEqual(got[7]["eval"], {"sent": True, "line": "Your answer: Yes — sending…", "err": "", "live": 0})
         self.assertTrue(got[8]["until"])                     # the receipt arrived: the core (absent here) did not record it, so "queued"
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d.get("answers") for d in sent], [{"Only one?": "Yes"}])
 
     def test_a_double_tap_and_a_tap_on_the_other_option_send_one_answer(self):
@@ -2932,8 +3099,142 @@ class PageInChrome(test_web.WebTest):
                                  "o[0].click(); o[0].click(); o[1].click(); document.querySelector('.ask-card').requestSubmit(); return 1; })()"},
                         {"until": "!!document.querySelector('.sent-line')?.textContent.includes('queued')", "ms": 5000})
         self.assertTrue(got[-1]["until"])
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers(settle=0.5)   # and no second answer after it
         self.assertEqual([d.get("answers") for d in sent], [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_an_answer_with_no_hub_is_kept_and_goes_once_the_hub_answers(self):
+        # spec d3626933 §2.4: a card answered with no way to the hub — before, it was retried for ~5 min and reopened "not
+        # sent"; the phone app keeps it, the card says so and spends no tries meanwhile, and when the hub answers the app's
+        # copy goes, one answer; 10 minutes with no hub — the card opens again with that reason
+        self.one_question()
+        self.core_decides()
+        line = "document.querySelector('.sent-line')?.textContent || ''"
+        # core_decides takes the mailbox into the journal: the answers are read there
+        answers = lambda: [e["data"].get("answers") for e in journal.read(self.j.path) if e["type"] == "permission.answered"]   # noqa: E731
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"wait": "Only one?"}, self.OPT_STEADY, {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000}, {"sleep": 3000}, {"eval": line})
+        self.assertTrue(got[5]["until"], got)
+        self.assertIn("kept on the phone", got[-1]["eval"], "no tries spent meanwhile: the line stays")
+        self.assertEqual(answers(), [])
+        # the card goes with the core's record; the app's copy — at the page's next look at the outbox (every 2 s)
+        got = self.page({"eval": self.HUB_BACK}, {"until": "!document.querySelector('.feed .ask-card')"
+                                                           " && localStorage.getItem('test.box') === '{}'", "ms": 20000},
+                        {"eval": "[document.getElementById('banner').textContent, localStorage.getItem('test.box')]"})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual(got[-1]["eval"], ["", "{}"])
+        self.assertEqual(answers(), [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_an_answer_ten_minutes_with_no_hub_opens_the_card_again(self):
+        self.one_question()
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"wait": "Only one?"}, self.OPT_STEADY, {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "(document.querySelector('.sent-line')?.textContent || '').includes('kept on the phone')", "ms": 8000},
+                        {"eval": stale},
+                        {"until": "!document.querySelector('.feed .ask-card.sent') && document.querySelector('.feed .ask-card')"
+                                  ".textContent.includes('did not go out in 10 minutes')", "ms": 15000})
+        self.assertTrue(got[-1]["until"], got)
+        self.assertEqual([e for e in self.spooled() if e["type"] == "permission.answered"], [])
+
+    # over APP_OUTBOX: __hub5xx — the hub answers 502 while the app keeps the answer waiting (the proxy passes the hub's
+    # status, the entry stays: it sends it itself); __listFails — the app's outbox list does not come (500); __listSlow —
+    # it comes after so many ms; __posts — the answers the page sent
+    HUB_FLAKY = (
+        "{ const prev = window.fetch; window.__posts = 0;"
+        "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href), cid = init.headers?.['X-Hub-Client-Id'];"
+        "    if (p.pathname === '/api/answer' && cid) window.__posts++;"
+        "    if (p.pathname === '/__app/outbox' && window.__listFails) return new Response('{}', { status: 500 });"
+        "    if (p.pathname === '/__app/outbox' && window.__listSlow) await new Promise((r) => setTimeout(r, window.__listSlow));"
+        "    if (p.pathname === '/api/answer' && cid && window.__hub5xx) { const b = JSON.parse(localStorage.getItem('test.box') || '{}');"
+        "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: p.pathname, body: init.body, answer: '' };"
+        "      localStorage.setItem('test.box', JSON.stringify(b)); return new Response('{\"error\":\"bad gateway\"}', { status: 502 }); }"
+        "    return prev(url, init); }; }")
+    SHORT_TRIES = ({"eval": "import('/static/js/cards.js').then((m) => { Object.assign(m.RETRY, {ms: [100], tries: 2}); window.__retry = 1; }); 1"},
+                   {"until": "window.__retry === 1"})
+
+    def test_in_the_phone_app_an_answer_kept_before_a_reload_is_followed_by_the_card(self):
+        # review of the cards slice: the page reloaded (the app brought back) while the app held the answer — the card was
+        # open as unanswered, the owner could answer again; now it shows the kept answer and follows it: one answer
+        self.one_question()
+        self.core_decides()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, app, {"wait": "Only one?"},
+                        {"until": f"{line}.includes('kept on the phone') && {line}.includes('Yes')", "ms": 8000},
+                        {"eval": "Object.keys(JSON.parse(localStorage.getItem('test.box'))).length"})
+        self.assertTrue(got[5]["until"] and got[9]["until"], got)
+        self.assertEqual(got[-1]["eval"], 1)
+        got = self.page({"eval": self.HUB_BACK}, {"until": "!document.querySelector('.feed .ask-card')"
+                                                           " && localStorage.getItem('test.box') === '{}'", "ms": 20000})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual([e["data"].get("answers") for e in journal.read(self.j.path) if e["type"] == "permission.answered"],
+                         [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_a_tap_before_the_outbox_is_read_after_a_reload_does_not_send_a_second_answer(self):
+        # review: after a reload the card was open until the app's outbox answered — a tap on another option then went with
+        # a new client_id while the app still held the first answer: two answers to one question. The tap waits for it
+        self.one_question()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        slow = {**app, "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__listSlow = 2500;"}
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, slow, {"wait": "Only one?"},
+                        {"eval": "(() => { const o = document.querySelectorAll('.ask-card label.opt input'); o[1].click();"
+                                 " document.querySelector('.ask-card').requestSubmit(); return 1; })()"},
+                        {"until": f"{line}.includes('kept on the phone') && {line}.includes('Yes')", "ms": 8000}, {"sleep": 1000},
+                        {"eval": "[window.__posts, Object.keys(JSON.parse(localStorage.getItem('test.box'))).length]"})
+        self.assertTrue(got[5]["until"] and got[10]["until"], got)
+        self.assertEqual(got[-1]["eval"], [0, 1], "the held answer is followed, the tap sent nothing")
+
+    def test_in_the_phone_app_an_answer_gone_stale_while_the_page_was_away_opens_the_card_with_the_reason(self):
+        # review: a card's answer the app kept went stale while the page was not there (closed 15 minutes): the reloaded card
+        # opened as a fresh question with no reason, and the entry stayed a day. Now the reason, and the entry goes
+        self.one_question()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/missing"}, {"eval": stale},
+                        {"go": "about:blank"}, app,
+                        {"until": "(document.querySelector('.feed .ask-card .error-text')?.textContent || '').includes('did not go out in 10 minutes')"
+                                  " && localStorage.getItem('test.box') === '{}'", "ms": 8000})
+        self.assertTrue(got[5]["until"] and got[-1]["until"], got)
+
+    def test_in_the_phone_app_an_answer_the_hub_fails_while_the_app_holds_it_does_not_open_not_sent(self):
+        # review: the hub answered 502 to every try (the proxy passed it on, the entry stayed waiting): the card opened "not
+        # sent" after its tries while the app still sent the answer — a later pick of another option lost to the first one
+        self.one_question()
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a",
+                                                 "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__hubDown = false; window.__hub5xx = true;"},
+                        {"wait": "Only one?"}, *self.SHORT_TRIES, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "(document.querySelector('.sent-line')?.textContent || '').includes('kept on the phone')", "ms": 8000},
+                        {"sleep": 1500}, {"eval": self.FOLD})
+        self.assertTrue(got[7]["until"], got)
+        self.assertEqual((got[-1]["eval"]["sent"], got[-1]["eval"]["err"]), (True, ""))
+
+    def test_in_the_phone_app_an_answer_whose_outbox_list_fails_is_not_sent_in_a_loop(self):
+        # review: the app's outbox list failing read as "gone", and "gone" sent the answer again at once — kept again, gone
+        # again: requests with no pause or end. Now it is a try like any: spent, paused, and the card opens at the end
+        self.one_question()
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a",
+                                                 "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__listFails = true;"},
+                        {"wait": "Only one?"}, *self.SHORT_TRIES, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "document.querySelector('.ask-card .error-text').textContent", "ms": 8000},
+                        {"sleep": 1000}, {"eval": "window.__posts"})
+        self.assertTrue(got[7]["until"], got)
+        self.assertLessEqual(got[-1]["eval"], 4)
 
     def test_an_answer_the_server_failed_to_take_is_sent_again_once(self):
         # the server did not answer or failed (5xx): the answer stays queued and goes again with the same client_id; once it
@@ -3701,7 +4002,7 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[1]["errors"], [])
         self.assertEqual(got[5]["errors"], [])               # no JS errors after the click
         self.assertTrue(got[4]["until"])                     # and the card collapsed at once, before the core snapshot
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d.get("behavior") for d in sent], ["allow"])
 
     # input field: type text the way the page sees it, and press a key in it
@@ -4334,6 +4635,67 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"], ["", ""])
         texts = [e["data"]["text"] for e in journal.read(self.j.path) if e["type"] == "message.received"]
         self.assertEqual(texts, ["first", "second"])
+
+    # the phone app's outbox (spec d3626933 §2.4) played in the page: with window.__hubDown a send that carries its
+    # client_id in X-Hub-Client-Id is written to test.box and answered "kept" (503, X-Hub-Outbox: kept), as the app's
+    # proxy answers when the hub does not; /__app/outbox lists and removes the entries; HUB_BACK sends what waits to the
+    # real hub as the app would and writes down its answer
+    APP_OUTBOX = (
+        "{ const real = window.fetch, all = () => JSON.parse(localStorage.getItem('test.box') || '{}'),"
+        "  save = (b) => localStorage.setItem('test.box', JSON.stringify(b)); window.__hubDown = true;"
+        "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href), cid = init.headers?.['X-Hub-Client-Id'];"
+        "    if (['/api/send', '/api/answer'].includes(p.pathname) && cid && window.__hubDown) { const b = all();"
+        "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: p.pathname, body: init.body, answer: '' }; save(b);"
+        "      return new Response('{\"error\":\"kept\"}', { status: 503, headers: { 'X-Hub-Outbox': 'kept' } }); }"
+        "    if (p.pathname === '/__app/outbox') return new Response(JSON.stringify({ entries: Object.values(all()) }), { status: 200 });"
+        "    if (p.pathname.startsWith('/__app/outbox/')) { const b = all(); delete b[decodeURIComponent(p.pathname.slice(14))]; save(b);"
+        "      return new Response(null, { status: 204 }); }"
+        "    return real(url, init); }; }")
+    HUB_BACK = ("(async () => { window.__hubDown = false; const b = JSON.parse(localStorage.getItem('test.box') || '{}');"
+                " for (const e of Object.values(b)) { if (e.state !== 'waiting') continue;"
+                "  const r = await fetch(e.target, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub': '1' }, body: e.body });"
+                "  e.answer = await r.text(); e.state = r.ok ? 'answered' : 'refused'; }"
+                " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+
+    def test_the_phone_app_keeps_a_send_with_no_hub_and_it_goes_once_the_hub_answers(self):
+        # spec d3626933 §2.6: "Send" with no way to the hub — before, the words came back to the field ("it may have
+        # arrived"); the app keeps them on the phone: the field is empty, the caption says they go once the hub answers,
+        # and when it does they are one message. 10 minutes with no hub (stale): the words come back to the field, asked
+        # to be sent again. A browser (no app) is not touched: tests of the send around this keep their own
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        self.core_decides()
+        box, hint = "#msg", "document.querySelector('.composer .hint').textContent"
+        texts = lambda: [e["data"]["text"] for e in journal.read(self.j.path) if e["type"] == "message.received"]   # noqa: E731
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"until": "!!document.querySelector('#msg')", "ms": 15000},
+                        {"eval": self.fn(self.TYPE, box, "words with no hub")}, {"eval": self.fn(self.KEY, box, False)},
+                        {"until": f"{hint}.includes('kept on the phone')", "ms": 8000}, {"sleep": 2500},
+                        {"eval": f"[document.querySelector('#msg').value, {hint}, Object.keys(JSON.parse(localStorage.getItem('test.box'))),"
+                                 " document.querySelector('.row.outgoing .outgoing-sending')?.textContent]"})
+        self.assertTrue(got[5]["until"], got)
+        self.assertEqual(got[-1]["eval"][0], "", "the words are kept, not back in the field")
+        self.assertEqual(len(got[-1]["eval"][2]), 1)
+        self.assertEqual(got[-1]["eval"][3], "waiting for the hub", "the bubble says it (a phone hides the caption)")
+        self.assertEqual(texts(), [])
+        got = self.page({"eval": self.HUB_BACK}, {"until": f"!{hint}.includes('kept on the phone')", "ms": 15000},
+                        {"eval": "[document.querySelector('#msg').value, document.querySelector('.composer .error-text').textContent,"
+                                 " localStorage.getItem('test.box')]"})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual(got[-1]["eval"][:2], ["", ""])
+        self.assertEqual(got[-1]["eval"][2], "{}", "the entry goes once its outcome is read")
+        self.assertEqual(texts(), ["words with no hub"])
+        # 10 minutes with no hub: nothing goes by itself, the words are back with the question
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"eval": "window.__hubDown = true; 1"}, {"eval": self.fn(self.TYPE, box, "second words")},
+                        {"eval": self.fn(self.KEY, box, False)}, {"until": f"{hint}.includes('kept on the phone')", "ms": 8000},
+                        {"eval": stale},
+                        {"until": "document.querySelector('.composer .error-text').textContent.includes('did not go out in 10 minutes')", "ms": 15000},
+                        {"eval": "document.querySelector('#msg').value"})
+        self.assertTrue(got[5]["until"], got)
+        self.assertEqual(got[-1]["eval"], "second words")
+        self.assertEqual(texts(), ["words with no hub"])
 
     def test_a_resend_after_the_first_woke_the_session_keeps_its_client_id(self):
         # wake is not in the repeat's signature: the first message that arrived woke the session, so the repeat of the same
@@ -6857,7 +7219,7 @@ class PageInChrome(test_web.WebTest):
                 {"eval": "window.__posts.length"},
             )
         self.assertTrue(got[5]["until"] and got[11]["until"], got)
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([(d["request_id"], d["answers"]) for d in sent],
                          [("r2", {"What about Runs?": f"🎤 {i18n.t('web.voice.head')}: after the tests"})])
         self.assertEqual(got[-1]["eval"], 0)   # not a plain message to the session as well
@@ -8276,6 +8638,100 @@ class PageInChrome(test_web.WebTest):
             self.assertTrue(d["in"])
             self.assertGreater(d["gap"], 100)
             self.assertTrue(0.45 <= d["at"] <= 0.55, d["at"])
+
+    FEED_GAP = ("(() => { const f = document.querySelector('main .feed'), d = f.querySelector('.row.newdiv'); "
+                "return {gap: Math.round(f.scrollHeight - f.scrollTop - f.clientHeight), pinned: f.__pinned, line: !!d, "
+                "win: f.clientHeight, unread: d ? Math.round(f.scrollHeight - d.getBoundingClientRect().top + f.getBoundingClientRect().top - f.scrollTop - 16) : null}; })()")
+
+    def test_the_new_line_stops_holding_the_feed_once_the_new_is_seen_so_a_later_row_is_followed(self):
+        # the unread answer is short: the feed opens at its end with the line held in the window. After the owner has seen it, a row
+        # newer than anything seen (an effort change) ends the hold: it is followed and the feed does not leave the end
+        self.unread_session(steps=0, before=40, said="\n\n".join(f"Short paragraph {i} of the new answer" for i in range(5)))
+        self.settle()
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        got = self.page(theme, {"go": url}, {"wait": "Short paragraph 4 of the new answer", "ms": 15000},
+                        {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 2500}, {"eval": self.FEED_GAP})
+        # the line is on the page and the feed is at its end (the unread fits the window); the line is still held here
+        before = got[-1]["eval"]
+        self.assertTrue(before["line"], before)
+        self.assertLess(before["gap"], 4, before)
+        self.ev("session.effort_set", "a", level="high", channel="cli", owner=True)
+        self.settle()
+        got = self.page({"until": self.EFFORT_ROW, "ms": 8000}, {"sleep": 1500}, {"eval": self.FEED_GAP})
+        after = got[-1]["eval"]
+        self.assertLess(after["gap"], 4, (before, after))
+        self.assertTrue(after["pinned"], (before, after))
+
+    # a block in the last row itself (an image that loaded late): the row stays the same node across snapshots, so the growth stays
+    GROW_LAST = ("(() => { const f = document.querySelector('main .feed'), r = [...f.querySelectorAll('.row[data-key]')].pop(), s = document.createElement('div'); "
+                 "s.className = 'grown'; s.style.height = Math.round(f.clientHeight * %s) + 'px'; r.append(s); return 1; })()")
+    def test_the_new_line_stops_holding_the_feed_when_the_snapshot_with_the_row_also_brings_a_working_row(self):
+        # the effort row and the "working" row (a turn started, no key) come in one snapshot, in a short window: the reader was at the end
+        # before them and the working row is not what the feed grew by — it is followed all the same. One page() call keeps the
+        # short window (the size is reset by the next one), so the rows are written by a timer while the page waits
+        self.unread_session(steps=0, before=40, said="\n\n".join(f"Short paragraph {i} of the new answer" for i in range(5)))
+        self.settle()
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+
+        def later():
+            self.ev("session.effort_set", "a", level="high", channel="cli", owner=True)
+            self.ev("turn.started", "a", marker="auto-w")
+        timer = threading.Timer(6.0, later)
+        timer.start()
+        try:
+            got = self.page(theme, {"size": [1300, 757]}, {"go": url}, {"wait": "Short paragraph 4 of the new answer", "ms": 15000},
+                            {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 2500}, {"eval": self.FEED_GAP},
+                            {"until": self.EFFORT_ROW, "ms": 20000}, {"sleep": 1500}, {"eval": self.FEED_GAP},
+                            {"eval": "!!document.querySelector('.feed .row.working')"})
+        finally:
+            timer.cancel()
+        before, after = got[-5]["eval"], got[-2]["eval"]
+        self.assertLess(before["win"], 600, before)
+        self.assertLess(before["gap"], 4, before)
+        self.assertTrue(got[-1]["eval"], "the working row is not in the feed")
+        self.assertLess(after["gap"], 4, (before, after))
+        self.assertTrue(after["pinned"], (before, after))
+
+    def test_a_feed_built_anew_keeps_the_new_hold_when_a_newer_row_comes(self):
+        # the session dropped out of the snapshot for a moment and came back: the feed is built anew and its scroll is at the top, so
+        # there is no live position to measure — the hold stays and the feed opens at the "New" line, not at the very top
+        self.unread_session(steps=0, before=40, said="\n\n".join(f"Short paragraph {i} of the new answer" for i in range(5)))
+        self.settle()
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        probe = ("(async () => { const nh = await import('/static/js/newhold.js'), f = document.querySelector('main .feed').cloneNode(true), "
+                 "keys = [...f.querySelectorAll('[data-key]')].map((n) => parseInt(n.dataset.key, 10)).sort((a, b) => a - b), "
+                 "at = (m, same) => { document.body.append(f); f.scrollTop = 0; const r = nh.endHold(f, m, same); f.remove(); return [r, m.hold]; }; "
+                 "const top = keys.at(-3); window.__probe = {fresh: at({hold: true, top}, false), same: at({hold: true, top}, true)}; return 1; })()")
+        got = self.page(theme, {"go": url}, {"wait": "Short paragraph 4 of the new answer", "ms": 15000},
+                        {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 1500},
+                        {"eval": probe}, {"until": "!!window.__probe", "ms": 5000}, {"eval": "window.__probe"})
+        self.assertEqual(got[-1]["eval"]["fresh"], [0, True], got[-1])   # a fresh feed: the hold stays, the caller decides as usual
+        self.assertEqual(got[-1]["eval"]["same"][1], False, got[-1])        # the same node: a newer row ends the hold
+
+    EFFORT_ROW = "[...document.querySelectorAll('.feed .row')].some((r) => r.innerText.includes('/effort high'))"
+
+    def test_the_new_line_stays_in_view_when_what_is_shown_grew_after_it_was_seen_and_a_later_row_comes(self):
+        # the new was seen at the end of the feed, then what is shown grew (an image loading late): the unread is no longer at the end
+        # of the feed, and a row that comes next (an effort change) must not carry the feed down past the line
+        self.unread_session(steps=0, before=40, said="\n\n".join(f"Short paragraph {i} of the new answer" for i in range(5)))
+        self.settle()
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        got = self.page(theme, {"go": url}, {"wait": "Short paragraph 4 of the new answer", "ms": 15000},
+                        {"until": "!!document.querySelector('.feed .row.newdiv')", "ms": 8000}, {"sleep": 2500},
+                        {"eval": self.GROW_LAST % "2"}, {"sleep": 600}, {"eval": self.DIVIDER})
+        grown = got[-1]["eval"]
+        self.assertTrue(grown["in"], grown)                    # the hold keeps the line in the window while what is shown grows
+        self.assertGreater(grown["gap"], 100, grown)
+        self.ev("session.effort_set", "a", level="high", channel="cli", owner=True)
+        self.settle()
+        got = self.page({"until": self.EFFORT_ROW, "ms": 8000}, {"sleep": 1500}, {"eval": self.DIVIDER}, {"eval": self.FEED_GAP})
+        after = got[-2]["eval"]
+        self.assertTrue(after["in"], ("the line left the window", grown, after))
+        self.assertGreater(after["gap"], 100, (grown, after))   # the feed did not go to the end past the unread
 
     CARD = ("(() => { const f = document.querySelector('main .feed'), c = f.querySelector('.feed-inner > .ask-card'); "
             "if (!c) return null; const fr = f.getBoundingClientRect(), r = c.getBoundingClientRect(); "
@@ -10817,7 +11273,7 @@ class PageInChrome(test_web.WebTest):
         self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])   # and does not send
         got = self.page({"eval": key % "false"}, {"sleep": 800})
         self.assertTrue(got[0]["eval"])                                    # Enter — send, no line break
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "first\nsecond"}])
 
     def test_a_card_only_its_buttons_answer_shows_no_field_of_an_own_answer_and_no_more_context(self):
@@ -10841,8 +11297,68 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"], [0, False, False, 2], got)           # the buttons only
         self.page({"eval": "document.querySelector('.ask-card label.opt').click(), 1"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "A"}])   # and a tap on an option still answers
+
+    def secret_card(self, **extra):
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("secret.asked", "a", item="gitlab-token", why="open a merge request", sites=["https://gitlab.example.com"],
+                commands=True, channel="session", owner=False, sender="a", **extra)
+        return next(e for e in journal.read(self.j.path) if e["type"] == "secret.asked")["seq"]
+
+    def test_a_secret_card_takes_the_value_in_its_own_field_and_sends_it_only_to_the_vault(self):
+        # spec d3701002: the value goes from the card's field to POST /api/secrets/card and nowhere else — not into a
+        # draft, the answer queue or localStorage; the cursor is in the field; a paste of several lines is refused, JSON is
+        # squeezed into one line; the sites and the switch as the session asked, the owner may untick
+        from modules.web import secretcardweb
+        seq = self.secret_card()
+        got_bodies = []
+
+        def fake(web, handler, body):
+            got_bodies.append(body)
+            return 200, json.dumps({"ok": True, "changed": ["new", "value"]})
+        value = "zq" + "6" * 26
+        paste = ("(() => { const f = document.querySelector('.secret-field .sc-value'); const d = new DataTransfer();"
+                 " d.setData('text/plain', %s); f.dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true,"
+                 " cancelable: true})); return [f.value, document.querySelector('.secret-field .error-text').textContent,"
+                 " document.querySelector('.secret-field .sc-note').textContent]; })()")
+        look = ("(() => { const b = document.querySelector('.secret-field'); const v = b.querySelector('.sc-value');"
+                " return [v.type, document.activeElement === v, [...b.querySelectorAll('.sc-site input')].map((c) => [c.value,"
+                " c.checked]), b.querySelector('.sc-cmd input').checked, b.querySelector('.sc-save').disabled,"
+                " !!document.querySelector('.ask-card label.opt')]; })()")
+        with mock.patch.object(secretcardweb, "card", fake):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('.secret-field .sc-value')", "ms": 8000},
+                            {"sleep": 300}, {"eval": look},
+                            {"eval": paste % json.dumps("line one\nline two")},
+                            {"eval": paste % json.dumps('{\n "type": "service",\n "key": "x1"\n}')},
+                            {"eval": "(() => { const f = document.querySelector('.secret-field .sc-value'); f.value = %s;"
+                                     " f.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()" % json.dumps(value)},
+                            {"eval": "document.querySelector('.secret-field .sc-save').click(), 1"},
+                            # the folded card shows its saved line (a sent card hides all but .sent-line)
+                            {"until": "(() => { const d = document.querySelector('.ask-card .sc-done');"
+                                      " return !!d && d.offsetParent !== null && !!d.textContent; })()", "ms": 5000},
+                            {"eval": "JSON.stringify(Object.fromEntries(Object.entries(localStorage)))"})
+        kind, focused, sites, commands, disabled, button = got[3]["eval"]
+        self.assertEqual((kind, focused, sites, commands, disabled, button),
+                         ("password", True, [["https://gitlab.example.com", True]], True, True, True))
+        self.assertEqual(got[4]["eval"][0], "")                    # several lines: nothing goes in, the reason is said
+        self.assertTrue(got[4]["eval"][1])
+        self.assertEqual(got[5]["eval"][0], '{"type":"service","key":"x1"}')   # JSON: one line
+        self.assertTrue(got[5]["eval"][2])
+        self.assertEqual(got_bodies, [{"session": "a", "request_id": f"secret:a:{seq}", "value": value,
+                                       "sites": ["https://gitlab.example.com"], "commands": True}])
+        self.assertNotIn(value, got[-1]["eval"])
+        self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])   # no answer carries it
+
+    def test_a_secret_card_through_cloudflare_has_no_field_and_still_its_button(self):
+        from modules.web import secretsweb
+        self.secret_card()
+        with mock.patch.object(secretsweb, "via", lambda web, handler: "cloudflare"):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": "!!document.querySelector('.secret-field .sc-remote')", "ms": 8000},
+                            {"eval": "[!!document.querySelector('.secret-field input'), document.querySelectorAll("
+                                     "'.ask-card label.opt').length]"})
+        self.assertEqual(got[-1]["eval"], [False, 1])
 
     def test_answered_card_folds_at_once_and_is_not_sent_twice(self):
         # owner complaint: pressing the button on an ask question does nothing, it takes several clicks: the answer
@@ -10861,7 +11377,7 @@ class PageInChrome(test_web.WebTest):
                         # a snapshot without the core's answer (the question is still pending) — the card does not expand again
                         {"eval": "import('/static/js/state.js').then((m) => m.render()), 1"}, {"sleep": 300}, {"eval": shown})
         self.assertEqual((got[5]["eval"], got[8]["eval"]), (False, False))
-        sent = [e for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers(settle=0.5)   # and no second answer after it
         self.assertEqual(len(sent), 1)
 
     def test_a_card_taken_away_elsewhere_keeps_the_typed_text(self):
@@ -11454,7 +11970,7 @@ class PageInChrome(test_web.WebTest):
                         {"eval": look},
                         {"eval": "document.querySelector('.ask-card .opt.pick:last-of-type').click(), 1"}, {"sleep": 800})
         self.assertEqual(got[2]["eval"], ["0", False, True])   # no radio circle, no general "Answer", and for the field it is hidden
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "B"}])
 
     def test_several_questions_wait_for_the_answer_button(self):
@@ -11468,7 +11984,7 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(got[-1]["eval"])                    # the "Answer" button is visible
         self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])   # the choice did not go out by itself
         self.page({"eval": "document.querySelector('.ask-card .btns button[type=submit]').click(), 1"}, {"sleep": 800})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which Chrome?": "Browser 1", "And the tests?": "Yes"}])
 
     def page_until(self, *steps):
@@ -11514,7 +12030,7 @@ class PageInChrome(test_web.WebTest):
                            "t.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()"},
                   {"mclick": ".ask-card .btns button[type=submit]"},
                   {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which Chrome?": "neither", "And the tests?": "Yes"}])
 
     def test_the_big_preview_takes_a_chosen_option_back_on_the_second_choose(self):
@@ -11564,7 +12080,7 @@ class PageInChrome(test_web.WebTest):
         # not aimed: the tap is the answer, as before
         self.page_until({"mclick": ".ask-card .card-aim"}, {"until": "!document.querySelector('.ask-card.aimed')", "ms": 5000},
                   {"mclick": ".ask-card label.opt"}, {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "A"}])
 
     def test_arrow_keys_only_move_the_choice_and_enter_answers(self):
@@ -11581,7 +12097,7 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"], "C")
         self.assertFalse([e for e in self.spooled() if e["type"] == "permission.answered"])
         self.page({"key": "Enter"}, {"sleep": 800})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "C"}])
 
     def test_radio_sits_at_the_first_line_of_a_two_line_option(self):
@@ -11618,7 +12134,7 @@ class PageInChrome(test_web.WebTest):
         self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "The session is waiting for your answer"},
                   {"click": "Need more context"}, {"until": "document.querySelector('.ask-card .more')?.disabled"},
                   {"sleep": 500})
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "Need more context",
                                                           "And the tests?": "Need more context"}])
 
@@ -11651,8 +12167,9 @@ class PageInChrome(test_web.WebTest):
         got = self.aim_and_send(1, "later, after the tests")
         self.assertEqual(got[4]["eval"][0], [False, True])   # the picked card is the marked one
         self.assertIn("Runs", got[4]["eval"][1])   # and the bar over the field names it
-        spooled = self.spooled()
-        sent = [e["data"] for e in spooled if e["type"] == "permission.answered"]
+        spooled = self.spooled_until(lambda ev: any(e["type"] == "permission.answered" for e in ev), settle=0.3)
+        # one answer a client_id: a "queued" answer is asked about again with the same one (spooled_answers)
+        sent = list({e["data"].get("client_id"): e["data"] for e in spooled if e["type"] == "permission.answered"}.values())
         self.assertEqual([(d["request_id"], d["answers"]) for d in sent], [("r2", {"What about Runs?": "later, after the tests"})])
         self.assertFalse([e for e in spooled if e["type"] == "message.received"])   # not a message to the session as well
         # the answered card collapsed, the field is empty and aimed at nothing
@@ -11664,14 +12181,14 @@ class PageInChrome(test_web.WebTest):
         self.two_cards()
         got = self.aim_and_send(0, "but only on Monday", then="document.querySelectorAll('.ask-card')[0].querySelector('input[value=\"B\"]').click()")
         self.assertIn("B", got[7]["eval"])
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([(d["request_id"], d["answers"]) for d in sent], [("r1", {"What about Release?": "B — but only on Monday"})])
 
     def test_comment_from_the_message_box_keeps_the_picks_of_a_card_with_several_questions(self):
         # a card with several questions takes an answer to each: the comment answers the ones left without a pick
         self.ask_two_questions()
         self.aim_and_send(0, "you decide", then="document.querySelector('.ask-card input[value=\"Browser 2\"]').click()")
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which Chrome?": "Browser 2", "And the tests?": "you decide"}])
 
     SAY = ("(() => { const m = document.querySelector('#msg'); m.value = %s; m.dispatchEvent(new Event('input', {bubbles: true})); "
@@ -11732,7 +12249,7 @@ class PageInChrome(test_web.WebTest):
         own = ("(() => { const o = document.querySelector('.ask-card textarea[name=other1]'); o.value = 'only the fast ones'; "
                "o.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
         self.aim_and_send(0, "you decide", then=own)
-        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        sent = self.spooled_answers()
         self.assertEqual([d["answers"] for d in sent], [{"Which Chrome?": "you decide", "And the tests?": "only the fast ones"}])
 
     def test_reply_to_a_message_takes_the_field_off_the_card(self):
@@ -24296,6 +24813,36 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[10]["eval"], {"lines": 2, "cut": True, "words": True, "cross": True, "cancel": False})
         self.assertTrue(got[12]["until"], got)                            # the ✕ takes the reply off
 
+    def test_composer_paste_folds_into_a_text_file_from_3000_characters_or_60_lines(self):
+        # a paste of an ordinary article or log (3-20 thousand characters) was a wall of text in the field; from more than
+        # 3000 characters or more than 60 lines it is a pasted-N.txt tile, up to that the browser's own paste
+        self.ev("session.requested", "atlas", session_id="s-at", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "atlas", session_id="s-at")
+        self.ev("session.said", "atlas", text="Noted: ready for a paste.")
+        paste = ("((text) => { const dt = new DataTransfer(); dt.setData('text/plain', text); "
+                 "return document.querySelector('#msg').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, "
+                 "cancelable: true})); })")
+        chips = "document.querySelectorAll('form.composer .pchip').length"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/atlas"}, {"wait": "Noted"},
+                        {"eval": f"{paste}('x'.repeat(3000))"},
+                        {"eval": f"{paste}(('a line\\n'.repeat(60)))"},
+                        {"eval": chips},
+                        {"eval": f"{paste}('x'.repeat(3001))"},
+                        {"until": f"{chips} === 1 && !document.querySelector('form.composer .pchip').textContent.includes('uploading')",
+                         "ms": 5000},
+                        {"eval": f"{paste}('a line\\n'.repeat(61))"},
+                        {"until": f"{chips} === 2 && ![...document.querySelectorAll('form.composer .pchip')].some((c) => c.textContent.includes('uploading'))",
+                         "ms": 5000},
+                        {"eval": f"[...document.querySelectorAll('form.composer .pchip .nm')].map((n) => n.textContent.split(',')[0])"})
+        self.assertIs(got[2]["eval"], True)                               # exactly 3000 characters: not folded
+        self.assertIs(got[3]["eval"], True)                               # exactly 60 lines: not folded
+        self.assertEqual(got[4]["eval"], 0)
+        self.assertIs(got[5]["eval"], False)                              # 3001 characters: taken
+        self.assertTrue(got[6]["until"], got)
+        self.assertIs(got[7]["eval"], False)                              # 61 lines: taken
+        self.assertTrue(got[8]["until"], got)
+        self.assertEqual(got[9]["eval"], ["pasted-1.txt", "pasted-2.txt"])
+
     def test_the_quote_and_the_chips_are_above_the_text_and_their_crosses_are_discs_in_the_corner(self):
         # as in the phone and Mac apps (kit composer): the reply quote and the attachments are one strip of cards
         # above the text, the quote first; each card's cross is a visible disc in its corner (20 with a mouse, 22 on a touch
@@ -27209,6 +27756,32 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/hub/maps", "init": init},
                         {"until": "!!document.querySelector('.bus-dock form.composer')", "ms": 10000}, {"eval": drop})
         self.assertEqual(got[-1]["eval"], [True, True, 1])   # swallowed, and a file chip: it goes with the words (bus-files)
+
+    def test_a_paste_into_the_field_of_a_linked_hub_folds_only_over_the_bus_text_ceiling(self):
+        # a hub of an older core (or behind a relay without files) refuses a letter with a file but takes a text up to the
+        # bus's ceiling: in its chat a paste below the ceiling stays text, over it becomes a file; the session field keeps 3000/60
+        from core import busstate
+        self.assertIn(f"const BUS_TEXT_MAX = {busstate.AUTO_MAX};", (pathlib.Path(__file__).resolve().parent.parent / "modules/web/static/js/hubs.js").read_text("utf-8"))
+        init = self.feed_stand(rows=[])
+        paste = ("((text) => { const dt = new DataTransfer(); dt.setData('text/plain', text); "
+                 "return document.querySelector('.bus-dock textarea').dispatchEvent(new ClipboardEvent('paste', "
+                 "{clipboardData: dt, bubbles: true, cancelable: true})); })")
+        chips = "document.querySelectorAll('.bus-dock .pchip').length"
+        ceiling = busstate.AUTO_MAX
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/hub/maps", "init": init},
+                        {"until": "!!document.querySelector('.bus-dock textarea')", "ms": 10000},
+                        {"eval": f"{paste}('x'.repeat(5000))"},                        # over 3000 characters, under the ceiling: still text
+                        {"eval": f"{paste}('a line\\n'.repeat(500))"},                  # far over 60 lines, under the ceiling: still text
+                        {"eval": f"{paste}('α'.repeat({ceiling // 2}))"},               # exactly the ceiling in bytes: text
+                        {"eval": chips},
+                        {"eval": f"{paste}('α'.repeat({ceiling // 2 + 1}))"},           # one byte over: a file
+                        {"until": f"{chips} === 1", "ms": 5000})
+        self.assertIs(got[3]["eval"], True)
+        self.assertIs(got[4]["eval"], True)
+        self.assertIs(got[5]["eval"], True)
+        self.assertEqual(got[6]["eval"], 0)
+        self.assertIs(got[7]["eval"], False)
+        self.assertTrue(got[8]["until"], got)
 
     def test_the_field_of_a_linked_hub_sends_as_a_word_to_the_hub_and_a_key_like_text_goes_on_the_second_enter(self):
         init = self.feed_stand(rows=[])
@@ -35013,6 +35586,55 @@ class BoardKeepsCards(PageInChrome):
         self.assertIn("Details about Slice 1: schema", got["detail"]["eval"])
 
 
+class PluginsButtonsKeepUnderMouse(PageInChrome):
+    """Settings > Plugins while the hub works (a snapshot about once a second): the "Hide" button of the notice after an update
+    and the "Update all" button stay the same nodes. The tab was put into a new container on every snapshot, so a button under
+    a still mouse started its hover transition over ("Hide"), and the "Update all" button was built anew each time: both blinked."""
+
+    # a mouse whatever the machine reports: headless Chrome on Linux has no hover and no fine pointer, and the hover colour is
+    # under (hover: hover) and (pointer: fine); the browser is told its devices (hover 2 = can hover, pointer 4 = fine)
+    CHROME_FLAGS = ("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",)
+
+    def test_the_plugins_buttons_under_the_mouse_stay_the_same_nodes_across_snapshots(self):
+        from unittest import mock
+        path = os.path.join(self.state, "plug-blink")
+        os.makedirs(path)
+        cfg = os.path.join(self.state, "hub.json")
+        with open(cfg, "w") as f:
+            json.dump({"extensions": {"cok": {"path": path, "source": "acme/cok", "hub": "^1.3"}}}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        self.ev("session.requested", "a", session_id="s-a", cwd=self.state, channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        init = ("sessionStorage.setItem('hub.pluginNotice', JSON.stringify({ text: 'acme:cok updated', ts: Date.now() }));"
+                " const f0 = window.fetch;"
+                " const ok = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { 'Content-Type': 'application/json' } }));"
+                " window.fetch = (u, o) => String(u).startsWith('/api/plugins/updates')"
+                "  ? ok({ updates: { cok: { version: '2.0', unchecked: false, review: { state: 'ok', commit: 'abc1234' } } } }) : f0(u, o);")
+        buttons = {"hide": ".plugin-notice button", "all": ".plugin-bands .sp-alert button"}
+        for theme in ("core:clean", "core:classic"):
+            for name, css in buttons.items():
+                with self.subTest(theme=theme, button=name):
+                    self.ev("session.said", "a", text=f"warm {theme} {name}")
+                    for k in range(1, 5):   # a snapshot every 1.4 s: the tab redraws no oftener than once a second
+                        threading.Timer(1.4 * k, self.ev, ["session.said", "a"], {"text": f"tick {theme} {name} {k}"}).start()
+                    got = self.page({"local": {"hub.theme": json.dumps({"id": theme})}}, {"go": "about:blank"},
+                                    {"go": f"http://127.0.0.1:{self.port}/#/settings/plugins", "init": init},
+                                    {"until": f"!!document.querySelector({css!r})", "ms": 10000},
+                                    {"eval": f"window.__btn = document.querySelector({css!r}); window.__redraws = 0;"
+                                             " new MutationObserver(() => { window.__redraws++; }).observe(document.querySelector('#app'),"
+                                             " { childList: true, subtree: true }); 1"},
+                                    {"hover": css},
+                                    # the hover itself starts one transition; one more is the button drawn anew under the mouse
+                                    {"sleep": 400},
+                                    {"eval": "window.__runs = 0; document.addEventListener('transitionrun', (e) => { if (e.target === window.__btn) window.__runs++; }, true); 1"},
+                                    {"sleep": 6500},
+                                    {"eval": f"[window.__btn === document.querySelector({css!r}), window.__btn.isConnected,"
+                                             " window.__btn.matches(':hover'), window.__redraws > 0, window.__runs]"})
+                    self.assertEqual(got[-1]["eval"], [True, True, True, True, 0], got)
+
+
 class InheritedWebTests(unittest.TestCase):
     """A class named whole (`tests.test_web_e2e.PageInChrome`, `...CleanTheme`) loads the tests it inherits from test_web
     too: five of WebTest read snap() of the core's state and were red (KeyError: 'features'), and the tests of PageInChrome
@@ -35052,6 +35674,7 @@ def load_tests(loader, standard, pattern):
     suite.addTests(HubBus(n) for n in HubBus.__dict__ if n.startswith("test"))
     suite.addTests(CleanTheme(n) for n in CleanTheme.__dict__ if n.startswith("test"))
     suite.addTests(BoardKeepsCards(n) for n in BoardKeepsCards.__dict__ if n.startswith("test"))
+    suite.addTests(PluginsButtonsKeepUnderMouse(n) for n in PluginsButtonsKeepUnderMouse.__dict__ if n.startswith("test"))
     suite.addTests(InheritedWebTests(n) for n in InheritedWebTests.__dict__ if n.startswith("test"))
     return suite
 

@@ -38,7 +38,7 @@ ELSEWHERE = {
     "chats": [("core/chatscli.py", ("main",))],
     "question": [("core/deputycli.py", ("route",))],
     "market": [("modules/market/market.py", ("main",))],
-    "secret": [("modules/secrets/cli.py", ("main", "parse", "parse_add"))],
+    "secret": [("modules/secrets/cli.py", ("main", "parse", "parse_add")), ("modules/secrets/askcli.py", ("parse",))],
     "remote": [("modules/cloudflare/cli.py", ("parser", "main")), ("modules/cloudflare/setup.py", ("parser", "main"))],
     "setup": [("core/ownclaude.py", ("main",))],
     "support-bundle": [("core/supportbundle.py", ("main",))],
@@ -250,7 +250,7 @@ class TheFile(unittest.TestCase):
 
     def test_the_index_is_short_and_names_every_command(self):
         index = self.h.index()
-        self.assertLess(len(index), 10_900)   # it was 40 KB: sessions read it through `| head` (+100: hub export/import; +100: hub tools remove/risk; +300: hub direction unarchive widens the key column; +100: hub voice transcribe; +100: hub engines; +100: hub remote connect; +100: hub secret pin)
+        self.assertLess(len(index), 11_000)   # it was 40 KB: sessions read it through `| head` (+100: hub export/import; +100: hub tools remove/risk; +300: hub direction unarchive widens the key column; +100: hub voice transcribe; +100: hub engines; +100: hub remote connect; +100: hub secret pin; +100: hub secret ask)
         for e in self.h.entries:
             self.assertIn(f"  {e.key} ", index)
 

@@ -37,6 +37,24 @@ class LoopbackProxy(
     /** what the page asks the phone to keep for it, /__app/kv (DataStore, spec d3626933 §2.3); null — nothing */
     private val data: DataStore? = null,
 ) {
+    /** the owner's words kept until the hub answers them (spec d3626933 §2.4), in the same store */
+    private val outbox = data?.let { Outbox(it) }
+    private val resend = outbox?.let { o ->
+        val onPool = { r: Runnable ->
+            try { if (open) pool.execute(r) } catch (e: java.util.concurrent.RejectedExecutionException) { /* stopped */ }
+        }
+        OutboxSend(o, hubWeb, { r -> paths?.execute(false, r) ?: client.newCall(r).execute() }, onPool, { ms, r ->
+            onPool(Runnable { try { Thread.sleep(ms); r.run() } catch (e: InterruptedException) { /* the window closed */ } })
+        })
+    }
+    /** the hub's stream kept on the phone for the page (spec d3626933 §2.2), and its connection to the hub */
+    private val keptStream = data?.let { KeptStream(it.frames()) }
+    private val keeper = keptStream?.let { k ->
+        StreamKeeper(k, ::openStream, { r -> try { if (open) pool.execute(r) } catch (e: java.util.concurrent.RejectedExecutionException) { /* stopped */ } },
+            { resend?.kick() }, { if (open) events.revoked() })
+    }
+    // the headers of the page's last stream request (its language, its cookies): the keeper's own asks them of the hub
+    @Volatile private var streamHeaders: List<Pair<String, String>> = emptyList()
     interface Events {
         /** The page's own document could not come: the window shows the reason (offline, key_changed…). */
         fun failed(reason: String)
@@ -89,10 +107,16 @@ class LoopbackProxy(
                 pool.execute { try { serve(c, s.localPort) } finally { clients.remove(c) } }
             }
         }
+        resend?.kick()   // the window opens: what an earlier run left waiting goes (or waits for the hub's next answer)
     }
+
+    /** The way to the hub changed: the keeper's connection moves to it with no break of the page's stream. */
+    fun reroute() { keeper?.reroute() }
 
     fun stop() {
         open = false
+        keptStream?.stop()   // no frame is written after this (a forgetting wipes the folder next)
+        keeper?.stop()
         try { web.close() } catch (_: IOException) {}
         try { files.close() } catch (_: IOException) {}
         for (c in clients.toList()) try { c.close() } catch (_: IOException) {}
@@ -157,7 +181,7 @@ class LoopbackProxy(
     private fun forward(req: Request, port: Int, out: java.io.OutputStream): Boolean {
         val dest = req.header("Sec-Fetch-Dest")
         val lang = req.header("Accept-Language") ?: ""
-        return when (val to = Answer.route(port == webPort, req.method, req.target, lang, kept)) {
+        return when (val to = Answer.route(port == webPort, req.method, req.target, lang, kept, keptStream != null)) {
             Answer.Route.Report -> {   // the window's CSP reports stay here
                 Log.i(TAG, "csp report: " + Rules.cspCategory(req.body ?: ByteArray(0)))
                 Http.writeSimple(out, 204, "No Content", keepAlive = req.keepAlive)
@@ -166,7 +190,48 @@ class LoopbackProxy(
             is Answer.Route.App -> app(to, req, out)
             is Answer.Route.Copy -> fromPhone(to, req, port, dest, out)
             is Answer.Route.Hub -> toHub(to, req, port, dest, lang, out)
+            is Answer.Route.Keeper -> follow(to.fresh, req, port, dest, lang, out)
         }
+    }
+
+    /** The page follows the hub's stream through the keeper: the kept generation, then the live frames, a ping every
+     *  PING_MS (a closed page shows here); the stream ends when the keeper's connection does. The keeper off (a frame
+     *  too big for it) — the stream goes to the hub as any. */
+    private fun follow(fresh: Boolean, req: Request, port: Int, dest: String?, lang: String, out: java.io.OutputStream): Boolean {
+        streamHeaders = rules.upstreamHeaders(req.headers)
+        val k = keptStream!!
+        val p = k.follow(fresh) ?: return toHub(Answer.Route.Hub(null, false, true), req, port, dest, lang, out)
+        keeper!!.poke()
+        try {
+            Http.writeHead(out, 200, "OK", listOf("Content-Type" to "text/event-stream; charset=utf-8",
+                "Cache-Control" to "no-store", "Transfer-Encoding" to "chunked", "Connection" to "close"))
+            out.flush()
+            while (open) {
+                val b = p.next(PING_MS)
+                if (b === KeptStream.END) break
+                Http.writeChunk(out, if (b === KeptStream.QUIET) PING else b as ByteArray)
+            }
+            Http.writeChunk(out, ByteArray(0))
+        } finally {
+            k.leave(p)
+            keeper.poke()
+        }
+        return false
+    }
+
+    /** The keeper's own GET of the hub's stream, with the page's headers, on the way the proxy takes now. */
+    private fun openStream(): StreamKeeper.Hub {
+        val headers = Headers.Builder()
+        for ((k, v) in streamHeaders) {
+            if (k.equals("If-None-Match", true) || k.equals("If-Modified-Since", true) || k.equals("Accept-Encoding", true)) continue
+            headers.addUnsafeNonAscii(k, v)
+        }
+        val request = OkRequest.Builder().url(hubWeb + KEEPER_TARGET).headers(headers.build()).get()
+            .tag(Silence::class.java, Silence(streamSilence)).build()
+        val r = paths?.execute(false, request) ?: client.newCall(request).execute()
+        val revoked = try { Answer.revoked(r.code, r.header("Content-Type")) { r.peekBody(4096).string() } }
+            catch (e: Exception) { r.close(); throw e }
+        return StreamKeeper.Hub(r.code, if (r.code == 200) r.body.byteStream() else null, revoked) { r.close() }
     }
 
     /** The proxy's own answer under /__app/ (AppRoutes), from this phone's disk; never the hub. A body over what a
@@ -175,9 +240,15 @@ class LoopbackProxy(
         val a = when {
             !to.web -> AppRoutes.Answer(404, "{\"error\":\"not_found\"}".toByteArray())   // Files' origin keeps nothing
             req.stream != null -> AppRoutes.Answer(413, "{\"error\":\"too_big\"}".toByteArray())
-            else -> AppRoutes.answer(data, null, req.method, req.target, req.body, req.header("X-Hub") != null,
+            else -> AppRoutes.answer(data, outbox, req.method, req.target, req.body, req.header("X-Hub") != null,
                 AppRoutes.order(req.header(AppRoutes.ORDER)))
         }
+        if (a.status == 200 && req.method == "POST") resend?.waiting()   // "send again": it goes at the hub's next answer
+        return writeApp(a, req, out)
+    }
+
+    /** One of the proxy's own answers to the WebView. */
+    private fun writeApp(a: AppRoutes.Answer, req: Request, out: java.io.OutputStream): Boolean {
         val h = mutableListOf("Content-Length" to a.body.size.toString(), "Cache-Control" to "no-store")
         a.type?.let { h += "Content-Type" to it }
         h += a.headers
@@ -204,6 +275,8 @@ class LoopbackProxy(
     /** One request to the hub and its answer back, as Answer.reply reads it. */
     private fun toHub(to: Answer.Route.Hub, req: Request, port: Int, dest: String?, lang: String,
                       out: java.io.OutputStream): Boolean {
+        // the owner's words with their client_id in the header (spec d3626933 §2.4): on the disk before they go
+        val kept = if (port == webPort) outbox?.admit(req.method, req.target, req.headers, req.body) else null
         val resp = try {
             send(to, req, port)
         } catch (e: InterruptedException) {
@@ -214,6 +287,10 @@ class LoopbackProxy(
             // the page's own document only: a stopped proxy's cut requests are no news, and Files' failing document
             // is Files' (their sheet over the page), not the window's
             if (Answer.failTells(port == webPort, dest) && open) events.failed(reason)
+            if (kept != null) {   // kept on the phone: "it goes when the hub answers", not "it may have arrived"
+                resend?.waiting()
+                return writeApp(AppRoutes.kept(kept), req, out)
+            }
             Http.writeSimple(out, 502, "Bad Gateway", reason.toByteArray(), "text/plain; charset=utf-8", req.keepAlive)
             return req.keepAlive
         }
@@ -225,12 +302,35 @@ class LoopbackProxy(
             if (a.revoked && open) events.revoked()
             val down = rules.downstreamHeaders(r.headers.map { it.first to it.second })
             val h = rules.withPolicy(down, port, dest) + ("Connection" to if (req.keepAlive) "keep-alive" else "close")
+            if (Answer.signedOut(port == webPort, req.method, req.target, r.code)) {   // its kept data, stream and outbox go
+                keptStream?.stop()   // first: a late frame of the keeper makes no folder again
+                keeper?.stop()
+                data?.wipe()
+            }
+            if (kept != null) return answered(kept, r, h, req, out)
+            resend?.kick()   // the hub answers: what waits in the outbox goes
             // the document or the strings: whole (a copy for the next start), or the copy goes (a refusal, a sign-in)
             if (a.copy == Answer.CopyAct.KEEP && keepCopy(to.kept!!, r, down, h, lang, out)) return req.keepAlive
             if (a.copy != Answer.CopyAct.NONE) store!!.remove(to.kept!!)
             pass(r, h, a.noBody, out)
             return req.keepAlive
         }
+    }
+
+    /** The hub's answer to words the outbox keeps, passed whole: the page reads its outcome from it right here, so the
+     *  entry goes (one the hub did not take — 5xx, 408, 429 — stays waiting for the outbox's next pass). */
+    private fun answered(kept: Outbox.Entry, r: okhttp3.Response, h: List<Pair<String, String>>, req: Request,
+                         out: java.io.OutputStream): Boolean {
+        val body = OutboxSend.answerOf(r)
+        val o = outbox!!
+        if (r.code >= 500 || r.code == 408 || r.code == 429) { o.settle(kept.id, r.code, body); resend?.waiting() }
+        else o.drop(kept.id)
+        resend?.kick()   // the hub answers: what else waits goes (after this entry's own outcome)
+        Http.writeHead(out, r.code, r.message, h + ("Content-Length" to body.size.toString()))
+        out.write(body)
+        out.flush()
+        if (open) events.answered()
+        return req.keepAlive
     }
 
     /** The request on its way to the hub (the service's way or the home one): its headers, its body, the stream's watch. */
@@ -339,6 +439,11 @@ class LoopbackProxy(
         /** The hub's stream says something every 15 s (modules/web/server.py STREAM_WAIT): three times that with no
          * byte is a dead connection. A debug build's e2e sets it shorter (HubViewPlugin, <files>/e2e-stream-silence). */
         @Volatile var streamSilence = 45L
+        /** The keeper's own ask of the hub's stream (the page's kept=1 is the phone's, never the hub's). */
+        const val KEEPER_TARGET = "/api/stream?delta=2"
+        /** A page following the keeper hears something this often: a page gone shows as a failed write. */
+        const val PING_MS = 15_000L
+        private val PING = ": ping\n\n".toByteArray()
         private val WITH_BODY = setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")
         /** Where the hub's sign-in form posts (modules/web/signin.py). */
         const val SIGNIN = "/signin"

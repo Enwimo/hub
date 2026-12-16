@@ -225,6 +225,11 @@ class Handler(BaseHTTPRequestHandler):
                              b"Content-Length: 2\r\n\r\nok")
             self.close_connection = True
             return
+        if what == "proofs":   # what the hub answers the desktop app with in its own name (core/pagepass.proof_header)
+            self.wfile.write(b"HTTP/1.0 200 OK\r\nX-Hub-Proof: 0\r\nX-Hub-Script-Hashes: 'sha256-AAAA'\r\n"
+                             b"X-Mod: kept\r\nContent-Length: 2\r\n\r\nok")
+            self.close_connection = True
+            return
         if what == "digitlen":
             self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Length: \xb2\r\n\r\nok")
             self.close_connection = True

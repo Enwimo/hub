@@ -8,7 +8,7 @@ if it is still needed. The card itself stays in the session's asks, as before.
 A pure function of the state and the time: no clock, no I/O, so a replay of the journal decides the same."""
 import hashlib
 
-from core import budget, busstate, owner, tools
+from core import budget, busstate, owner, secretcard, tools
 
 STEP = 2      # sessions at a time, then PAUSE: a hub with a pile of old cards is not woken in one blow (a tick is ~0.3 s)
 PAUSE = 60    # seconds after the last raise (the newest revived mark of any session)
@@ -24,6 +24,17 @@ def key(ask):
     return hashlib.sha1(owner.question_key(ask).encode()).hexdigest()[:12]
 
 
+def core_only(ask):
+    """A card of the core nobody asks again: the bus's and the repository's. A secret card (core/secretcard.py) is
+    raised like a session's own, with its own row (question): asked again by `hub secret ask`, not by a form."""
+    return busstate.is_card(ask) and not secretcard.is_card(ask)
+
+
+def question(ask):
+    """The card's row in the core's "your questions went stale" message."""
+    return secretcard.stale_row(ask) or owner.question_text(ask)[:TEXT]
+
+
 def stale(sess, now, delegations):
     """The session's cards that went stale (but are not older than MAX_AGE), whose task is not over and which were not
     revived yet, one per question: [(card, key)]. delegations - st["delegations"]."""
@@ -32,7 +43,7 @@ def stale(sess, now, delegations):
         # a hub-bus card (busstate.is_card) is the core's question, not the session's own:
         # asked again with a form it would lose the way the owner's "Send" goes. The task is checked before the
         # question: a closed task's card does not hide the same question still open on another task
-        if owner.waits_return(ask) or busstate.is_card(ask) \
+        if owner.waits_return(ask) or core_only(ask) \
                 or not owner.ASK_TTL <= now - owner.ask_since(ask) < MAX_AGE \
                 or (delegations.get(ask.get("delegation") or "") or {}).get("state") in OVER:
             continue

@@ -1210,7 +1210,7 @@ KINDS.outgoing = (it) => {
     // message: not from the hold), not from this build — a row that changed (or whose picture failed and was made anew) is
     // built anew on a redraw (main.js mergeFeed), and the word must not blink
     // the head keeps the core's line, unseen (the same width and height as that row's), with the word over it
-    const w = el("span", "outgoing-sending", t("web.feed.outgoing_sending"));
+    const w = el("span", "outgoing-sending", t(it.kept ? "web.feed.outgoing_kept" : "web.feed.outgoing_sending"));   // kept: no hub yet
     const late = Math.max(0, 400 - Math.round(Date.now() - (it.left || Date.now())));
     if (late < 400) w.style.animationDelay = late + "ms";
     b.firstElementChild.classList.add("outgoing-head");

@@ -37,6 +37,21 @@
 .card textarea.other { width: 100%; min-height: 32px; max-height: 40vh; resize: none; font: inherit; color: inherit; line-height: 1.4;
   padding: 6px var(--space-3); border: 1px solid var(--input); border-radius: var(--radius); background: var(--background); }
 .card input[type=text] { padding: 6px var(--space-3); border: 1px solid var(--input); border-radius: var(--radius); background: var(--background); }
+/* a secret card's value field (secretcard.js): a label column and the field, the sites as checkboxes */
+.secret-field { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-2); }
+.secret-field .sc-row { display: grid; grid-template-columns: minmax(5.5em, max-content) minmax(0, 1fr); align-items: center; gap: var(--space-3); }
+.secret-field .sc-label { color: var(--muted-foreground); font-size: var(--text-sm); }
+.secret-field .sc-row:has(.sc-sites) { align-items: start; }   /* a list of sites: its label at the first one */
+.secret-field input:is([type=password], [type=text]) { min-width: 0; font: inherit; color: inherit; padding: 6px var(--space-3); border: 1px solid var(--input); border-radius: var(--radius); background: var(--background); }
+.secret-field .sc-value-row { display: flex; gap: var(--space-2); align-items: center; min-width: 0; }
+.secret-field .sc-value { flex: 1; width: 0; }
+.secret-field .sc-pin { width: 8em; }
+.secret-field .sc-sites { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.secret-field .sc-site, .secret-field .sc-cmd { display: flex; gap: var(--space-2); align-items: baseline; overflow-wrap: anywhere; }
+.secret-field :is(.sc-note, .sc-now, .sc-hint, .sc-remote) { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
+.secret-field .sc-note:empty, .secret-field .error-text:empty { display: none; }
+.secret-field .sc-done { margin: 0; }
+@media (max-width: 520px) { .secret-field .sc-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); } }
 /* the choice circle sits at the first line of an option, not centered on a two-line one (radio buttons align with
    the option's first line) */
 .opt { display: flex; gap: var(--space-2); align-items: flex-start; padding: 6px var(--space-2); border-radius: var(--radius); border: 1px solid var(--border); background: var(--card); cursor: pointer; }

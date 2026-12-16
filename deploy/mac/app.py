@@ -29,6 +29,8 @@ signature stays intact.
   app.py app-plist REPO STATE APP                  the downloaded app (installer S5): the agent runs APP's shell
                                                    (deploy/mac/appshell.py) with --serve
   app.py config STATE APP HUB_JSON                 hub.json of a hub from the app, if there is none yet
+  app.py associate STATE [LABEL]                   the agent's file of the hub at STATE gets the desktop app's identifier
+                                                   of STATE/desktop.json (or loses it); launchd is not asked
   app.py plist REPO STATE PYTHON [BUNDLE]          write ~/Library/LaunchAgents/com.hub-core.plist; without BUNDLE —
                                                    launchd starts Python directly (no bundle or the signature is wrong)
 """
@@ -177,9 +179,11 @@ def agent_plist(python, repo, state, bundle=None, label=LABEL, env=None):
              "ProcessType": "Interactive"}
     if bundle:
         agent["ProgramArguments"] = [executable(bundle)] + run
-        # "Login Items" (macOS 13+) show the agent under the app — with its name and icon from Info.plist;
-        # the agent and the bundle are signed by one command (tried: the hub icon shows)
-        agent["AssociatedBundleIdentifiers"] = [bundle_id(bundle) or LABEL]
+    # "Login Items" (macOS 13+) show the agent under the app — with its name and icon from Info.plist;
+    # the agent and the bundle are signed by one command (tried: the hub icon shows)
+    ids = with_desktop([bundle_id(bundle) or LABEL] if bundle else [], state, bundle)
+    if ids:
+        agent["AssociatedBundleIdentifiers"] = ids
     return agent
 
 
@@ -199,6 +203,152 @@ def bundle_id(bundle):
     return _info(bundle).get("CFBundleIdentifier")
 
 
+# The desktop app of the hub (spec of the Mac app §8): <state>/desktop.json {"bundle_id", "path"} (0600) — written by the
+# app, and by the line's setup.py when the app runs the install. Every write of the agent reads it: "Login Items" show the
+# service under the app's name and icon, and a run again of the line or a repair keeps it so. No file, or no such app
+# at its path any more — the agent as before.
+DESKTOP = "desktop.json"
+BUNDLE_ID = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\Z")
+
+
+def _app_bundle(path):
+    return isinstance(path, str) and os.path.isabs(path) and path.rstrip("/").endswith(".app") and os.path.isdir(path)
+
+
+def desktop_app(state):
+    """The identifier of the desktop app this hub is linked to: <state>/desktop.json names it, and its bundle is at the
+    path it names with that very identifier. None otherwise."""
+    try:
+        with open(os.path.join(state, DESKTOP), encoding="utf-8") as f:
+            data = json.loads(f.read(64 * 1024))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    bid, path = data.get("bundle_id"), data.get("path")
+    if not isinstance(bid, str) or not BUNDLE_ID.match(bid) or not _app_bundle(path):
+        return None
+    return bid if bundle_id(path) == bid else None
+
+
+def write_desktop(state, app):
+    """<state>/desktop.json (0600) for the app's bundle at `app`. -> its identifier; None — `app` is no app bundle
+    (nothing written)."""
+    bid = bundle_id(app) if _app_bundle(app) else None
+    if not bid or not BUNDLE_ID.match(bid):
+        return None
+    path = os.path.join(state, DESKTOP)
+    part = path + ".part"
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"bundle_id": bid, "path": os.path.normpath(app)}, f)
+    os.chmod(part, 0o600)   # a .part an earlier run left keeps its own mode through O_CREAT
+    os.replace(part, path)
+    return bid
+
+
+class Unknown(Exception):
+    """codesign could not say (it is missing, it failed, it timed out): not the same as "no Team ID"."""
+
+
+def team_of(bundle):
+    """The Team ID a bundle is signed by (codesign), "" — ad hoc or unsigned; Unknown — codesign could not say."""
+    try:
+        r = subprocess.run(["codesign", "-dv", bundle], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Unknown(str(e)) from None
+    m = re.search(r"^TeamIdentifier=(\S+)$", r.stderr or "", re.M)
+    if r.returncode and not m:
+        return ""   # "code object is not signed at all"
+    return m.group(1) if m and m.group(1) != "not set" else ""
+
+
+def paired(launcher, state):
+    """Do the agent's launcher (a bundle path) and the desktop app desktop.json names carry one Team ID? True, False, or
+    None — codesign could not say. Only a pair shares the service's entry in Login Items: an ad hoc pair (no Team ID —
+    a hub of a checkout, the open build) never gets an app named in it."""
+    try:
+        with open(os.path.join(state, DESKTOP), encoding="utf-8") as f:
+            path = json.loads(f.read(64 * 1024)).get("path")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not launcher or not _app_bundle(path):
+        return False
+    try:
+        mine = team_of(launcher)
+        return bool(mine) and team_of(path) == mine
+    except Unknown:
+        return None
+
+
+def with_desktop(ids, state, launcher=None, pair=...):
+    """The agent's AssociatedBundleIdentifiers: the desktop app's first (desktop_app) when it pairs with the agent's
+    launcher (paired: one Team ID; pair — that answer already asked), then the launcher's (ids)."""
+    app = desktop_app(state)
+    if app and (paired(launcher, state) if pair is ... else pair) is not True:
+        app = None
+    return ([app] if app and app not in ids else []) + list(ids)
+
+
+def launcher_bundle(agent):
+    """The bundle the agent runs (<bundle>/Contents/MacOS/<program>), or None: it runs Python itself."""
+    args = agent.get("ProgramArguments") if isinstance(agent, dict) else None
+    first = args[0] if isinstance(args, list) and args and isinstance(args[0], str) else ""
+    m = re.fullmatch(r"(/.+?\.app)/Contents/MacOS/[^/]+", first)
+    return m.group(1) if m else None
+
+
+def launcher_id(agent):
+    """The identifier of the bundle the agent runs (ProgramArguments[0] inside <bundle>/Contents/MacOS/), or None: the
+    agent runs Python itself."""
+    args = agent.get("ProgramArguments") if isinstance(agent, dict) else None
+    first = args[0] if isinstance(args, list) and args and isinstance(args[0], str) else ""
+    m = re.fullmatch(r"(/.+?\.app)/Contents/MacOS/[^/]+", first)
+    return (bundle_id(m.group(1)) or LABEL) if m else None
+
+
+def agent_path(label=LABEL, home=None):
+    return os.path.join(home or os.path.expanduser("~"), "Library", "LaunchAgents", label + ".plist")
+
+
+def associate(state, label=LABEL, home=None):
+    """The agent's file of this hub with the desktop app's identifier put in (or taken out: no app any more) and nothing
+    else of it changed; launchd is not asked — it reads the file at the next sign-in, the hub is not restarted for an
+    icon. Only a pair of one Team ID (paired) gets the app named; an app that no longer pairs (an ad hoc build since,
+    another team) is taken out; when codesign cannot say, nothing is written. -> "written", "same", "unpaired" (the app
+    does not pair and the file has nothing of it to take out), "unknown" (codesign could not say), "none" (no agent of
+    that label), "foreign" (the agent is another state folder's hub)."""
+    path = agent_path(label, home)
+    try:
+        with open(path, "rb") as f:
+            agent = plistlib.load(f)
+    except Exception:  # noqa: BLE001 — no file, or one launchd cannot read either: the line's own run writes it anew
+        return "none"
+    env = agent.get("EnvironmentVariables") if isinstance(agent, dict) else None
+    owner = env.get("HUB_STATE_DIR") if isinstance(env, dict) else None
+    if not isinstance(owner, str) or os.path.realpath(owner) != os.path.realpath(state):
+        return "foreign"
+    own = launcher_id(agent)
+    pair = paired(launcher_bundle(agent), state) if desktop_app(state) else False
+    if pair is None:
+        return "unknown"   # a slow or missing codesign is no "not a pair": the file stays as it is
+    unpaired = bool(desktop_app(state)) and not pair
+    # an app of another Team ID, or an ad hoc pair, never goes in; one that went in earlier (another app since, or one
+    # re-signed) comes out — the launcher's own entry stays
+    ids = with_desktop([own] if own else [], state, launcher_bundle(agent), pair=pair)
+    new = dict(agent)
+    if ids:
+        new["AssociatedBundleIdentifiers"] = ids
+    else:
+        new.pop("AssociatedBundleIdentifiers", None)
+    if new == agent:
+        return "unpaired" if unpaired else "same"
+    with open(path + ".part", "wb") as f:
+        plistlib.dump(new, f)
+    os.replace(path + ".part", path)
+    return "written"
+
+
 def app_agent_plist(repo, state, app):
     """The downloaded app (installer S5, deploy/mac/appshell.py): launchd runs the app's shell with --serve — it brings
     the code and the environment up and becomes hub-up; the app, not the code, knows where its Python is."""
@@ -207,7 +357,7 @@ def app_agent_plist(repo, state, app):
     # the state folder, not the code: launchd does not start a job whose folder is missing, and the shell is what
     # brings the code back from the seed (it goes into the code itself)
     agent["WorkingDirectory"] = state
-    agent["AssociatedBundleIdentifiers"] = [APP_ID]
+    agent["AssociatedBundleIdentifiers"] = with_desktop([APP_ID], state, app)
     env = agent["EnvironmentVariables"]
     env["PATH"] += ":/usr/sbin:/sbin"
     return agent
@@ -332,6 +482,11 @@ def main(argv):
             plistlib.dump(app_agent_plist(repo, state, app), f)
         # the app is not touched: no file icon (it would break the seal), LaunchServices knows an app it opened
         print(path)
+    elif argv[:1] == ["associate"] and len(argv) in (2, 3):
+        # the line's install.sh --from-app --associate: the agent's file of a hub that already stands
+        got = associate(argv[1], argv[2] if len(argv) == 3 else LABEL)
+        print(got)
+        sys.exit(1 if got == "foreign" else 0)
     elif argv[:1] == ["config"] and len(argv) == 4:
         state, app, path = argv[1:4]
         if not os.path.exists(path):

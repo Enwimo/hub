@@ -26,9 +26,14 @@ To the delivery server of the team build (app spec §4.1, deliver/server.py) —
 To the release of a tag on GitHub (the open build; installer spec S4, §18.2):
 
   python3 tools/package/upload.py <account>/<repo> <tag> <file>… [--send] [--notes FILE] [--remote URL]
+          [--prerelease]
 
 - the tag must already be on the repo (tags are made by the release, not here) — the release is made on it
   (--verify-tag), as a regular one, not a draft;
+- the desktop app's release (spec of the Mac app §10.2) is the tag desktop-v<X.Y.Z> — never v<…>, the tags hubs of git
+  take — with its files (tools/package/desktop.py: Hub-<X.Y.Z>-mac-<arch>.dmg, .zip, .feed.json) and --prerelease:
+  made as a pre-release that is never the repo's latest release (the core's packages find their own newer app by
+  releases/latest), titled "Hub.app <X.Y.Z> (alpha)"; such a tag without --prerelease is refused;
 - every file is named for the tag and gets a `<file>.sha256` next to it (per file: platforms are built on different
   machines and attached by separate runs);
 - a file already attached with the same bytes is left as is; with other bytes — refused (code 3): a published file is
@@ -49,9 +54,60 @@ from fetch import sha256  # noqa: E402
 LIMIT = 2 * 1024 ** 3 - 1   # GitHub: a release asset is under 2 GiB
 
 
+DESKTOP_TAG = re.compile(r"desktop-v(\d+\.\d+\.\d+)")
+
+
+def desktop_of(tag, prerelease):
+    """(the desktop app's tag match or None, a refusal or None): desktop-v<X.Y.Z>, numbers only, as a pre-release."""
+    desktop = DESKTOP_TAG.fullmatch(tag)
+    if tag.startswith("desktop-") and not desktop:
+        return None, f"{tag}: the desktop app's tag is desktop-v<X.Y.Z>, numbers only"
+    if desktop and not prerelease:
+        return desktop, (f"{tag} is the desktop app's: a pre-release (--prerelease), never the repo's latest release — "
+                         "the core's packages find their newer app there")
+    return desktop, None
+
+
+def checked(paths, tag):
+    """[(path, name, size, sha256)] of the files to attach, or what is wrong with them (a str)."""
+    files = []
+    for path in paths:
+        name = os.path.basename(path)
+        if not os.path.isfile(path):
+            return f"no file {path}"
+        if not of_release(name, tag):
+            return f"{name} is not a file of the release {tag} (the name has no tag)"
+        size = os.path.getsize(path)
+        if size > LIMIT:
+            return f"{name} is {size} bytes, GitHub takes less than 2 GiB"
+        files.append((path, name, size, sha256(path)))
+    if len({f[1] for f in files}) != len(files):
+        return "two files with one name"
+    return files
+
+
+def release_of(repo, tag, desktop):
+    """(exists, {attached name: digest}) of the tag's release on GitHub, or (code, what to say) — refused."""
+    view = gh("release", "view", tag, "-R", repo, "--json", "assets,isPrerelease", check=False)
+    if view.returncode != 0:
+        if "not found" in (view.stderr or "").lower():
+            return False, {}
+        return 4, f"gh release view: {(view.stderr or '').strip()[-300:]}"
+    try:
+        seen = json.loads(view.stdout or "{}")
+        attached = {x["name"]: str(x.get("digest") or "") for x in seen["assets"]}
+    except (ValueError, KeyError, TypeError):
+        return 4, "gh release view — an answer it does not understand"
+    if desktop and seen.get("isPrerelease") is not True:   # made by hand, or turned into a release on GitHub
+        return 3, (f"{tag} is on GitHub as a regular release, not a pre-release: files of the desktop app are never "
+                   "added to one (it could be the repo's latest) — make it a pre-release first")
+    return True, attached
+
+
 def of_release(name, tag):
-    """The file names this release: its version stands apart (v1.2.3 is not v1.2.30; .deb names it without v)."""
-    ver = re.escape(tag.removeprefix("v"))
+    """The file names this release: its version stands apart (v1.2.3 is not v1.2.30; .deb names it without v; the
+    desktop app's files name the version of desktop-v<version>)."""
+    ver = re.escape(re.sub(r"^(desktop-)?v", "", tag))
     return bool(re.search(rf"(?<![0-9A-Za-z.])v?{ver}(?![0-9A-Za-z~]|\.[0-9]|[-.](?i:rc|alpha|beta|pre|dev))", name))
 
 
@@ -91,42 +147,23 @@ def main(argv=None):
     ap.add_argument("--send", action="store_true", help="attach for real (on the owner's word to publish)")
     ap.add_argument("--notes", help="a file with the release text (when the release is made here)")
     ap.add_argument("--remote", help="where to look for the tag (default: the repo on GitHub)")
+    ap.add_argument("--prerelease", action="store_true", help="a pre-release, never the latest (the desktop app's)")
     a = ap.parse_args(argv)
     if a.repo.count("/") != 1:
         sys.exit("upload.py: the repo is <account>/<name>")
-    files = []
-    for path in a.files:
-        name = os.path.basename(path)
-        if not os.path.isfile(path):
-            print(f"upload.py: no file {path}", file=sys.stderr)
-            return 2
-        if not of_release(name, a.tag):
-            print(f"upload.py: {name} is not a file of the release {a.tag} (the name has no tag)", file=sys.stderr)
-            return 2
-        size = os.path.getsize(path)
-        if size > LIMIT:
-            print(f"upload.py: {name} is {size} bytes, GitHub takes less than 2 GiB", file=sys.stderr)
-            return 2
-        files.append((path, name, size, sha256(path)))
-    if len({f[1] for f in files}) != len(files):
-        print("upload.py: two files with one name", file=sys.stderr)
+    desktop, refused = desktop_of(a.tag, a.prerelease)
+    files = refused or checked(a.files, a.tag)
+    if isinstance(files, str):
+        print(f"upload.py: {files}", file=sys.stderr)
         return 2
     remote = a.remote or f"https://github.com/{a.repo}.git"
     if not tag_on_remote(remote, a.tag):
         print(f"upload.py: no tag {a.tag} in {remote} — a release with the tag first", file=sys.stderr)
         return 2
-    view = gh("release", "view", a.tag, "-R", a.repo, "--json", "assets", check=False)
-    exists = view.returncode == 0
-    attached = {}
-    if exists:
-        try:
-            attached = {x["name"]: str(x.get("digest") or "") for x in json.loads(view.stdout or "{}")["assets"]}
-        except (ValueError, KeyError, TypeError):
-            print("upload.py: gh release view — an answer it does not understand", file=sys.stderr)
-            return 4
-    elif "not found" not in (view.stderr or "").lower():
-        print(f"upload.py: gh release view: {(view.stderr or '').strip()[-300:]}", file=sys.stderr)
-        return 4
+    exists, attached = release_of(a.repo, a.tag, desktop)
+    if type(exists) is int:   # refused (not a bool): the code, and attached is what to say
+        print(f"upload.py: {attached}", file=sys.stderr)
+        return exists
     if exists is False and draft(a.repo, a.tag):
         print(f"upload.py: {a.tag} has a draft release (an interrupted send?) — publish or delete it on GitHub",
               file=sys.stderr)
@@ -161,7 +198,9 @@ def main(argv=None):
             send.append(item)
         if not exists:   # with files gh makes a draft, attaches them all and only then publishes: no empty "latest"
             notes = ["--notes-file", a.notes] if a.notes else ["--notes", a.tag]
-            gh("release", "create", a.tag, *send, "-R", a.repo, "--verify-tag", "--title", a.tag, *notes)
+            title = f"Hub.app {desktop.group(1)} (alpha)" if desktop else a.tag
+            pre = ["--prerelease", "--latest=false"] if a.prerelease else []
+            gh("release", "create", a.tag, *send, "-R", a.repo, "--verify-tag", "--title", title, *pre, *notes)
         elif send:
             gh("release", "upload", a.tag, "-R", a.repo, *send)
     print(f"attached: {', '.join(n for _, n in todo) or 'nothing new'}")

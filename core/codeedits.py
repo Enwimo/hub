@@ -29,7 +29,8 @@ ZONES = (
                 "core/pgpsig.py", "core/fetch.py", "core/wheels.py", "core/claudeinstall.py", "core/ownclaude.py", "core/codexinstall.py", "core/realclaude.py", "core/configwatch.py",
                 "core/specmode.py", "core/hubrun.py", "core/runjobs.py", "core/deputies.py", "core/deputyroute.py",
                 "core/critic.py", "core/criticflow.py",   # a critic reads only: its tools, its refusal of hub commands
-                "platforms/runwrap.py", "modules/secrets/", "modules/web/secretsweb.py", "core/secretpin.py")),
+                "platforms/runwrap.py", "modules/secrets/", "modules/web/secretsweb.py", "core/secretpin.py",
+                "core/secretcard.py", "core/secretfold.py", "modules/web/secretcardweb.py")),
     # ^ what a session may run or reach, who may answer for the owner, which plugins and programs are trusted, which
     # settings a session changed behind the owner's back, the vault of secrets and what hands its values out
     ("access", ("modules/tailnet/", "modules/cloudflare/", "modules/files/server.py", "core/remote.py", "core/jwt.py",
@@ -52,7 +53,7 @@ ZONES = (
                  "core/scrub.py", "core/pathmap.py", "core/archivefile.py", "core/archivepass.py",
                  "core/journalcli.py")),   # the record of facts and the state folded from it
     ("prompts", ("plugins/", "hosts/streamjson.py", "core/minihub.py", "core/modprompt.py", "core/execprofile.py",
-                 "core/profcap.py", "hub-home/")),   # what every session (or every executor) reads
+                 "core/profcap.py", "core/enginenote.py", "hub-home/")),   # what every session (or every executor) reads
     ("tests", ("tests/",)),   # a test of the release edited or deleted, or what the tests read (fakes, replays, helpers)
 )
 OWN_TEST = re.compile(r"tests/test_[^/]+\.py")   # a new top-level test module: the hub's own, it replaces none of the release

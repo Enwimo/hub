@@ -1252,7 +1252,8 @@ class Release(unittest.TestCase):
 
     def test_the_open_build_carries_no_key_and_its_plan_writes_its_pages(self):
         got = self.release(platforms=("linux-x64", "windows-x64"), flavor="open", forbid=("forbidden-word",),
-                           server="https://acme.example.test/agents-hub", github="acme/agents-hub")
+                           server="https://acme.example.test/agents-hub", github="acme/agents-hub",
+                           desktop="desktop-v0.4.2")
         self.assertEqual((got["flavor"], got["layer"]["flavor"]), ("open", "open"))
         for plat, p in got["platforms"].items():
             arc = os.path.join(self.out, f"agents-hub-v1.2.3-open-{plat}.tar.gz")
@@ -1267,6 +1268,9 @@ class Release(unittest.TestCase):
         self.assertIn("tools/package/pages.py", rows[0])
         self.assertIn("--base https://acme.example.test/agents-hub "
                       "--assets https://github.com/acme/agents-hub/releases/download/v1.2.3", rows[0])
+        self.assertIn("--desktop desktop-v0.4.2", rows[0])   # the front page's app release (or none)
+        self.assertIn("--desktop DESKTOP_RELEASE_TAG", self.factory.plan_open("https://x.example.test", "a/b", "v1.2.3",
+                                                                           self.out)[0])   # unnamed: pages.py refuses
         self.assertIn("tools/release_notes.py v1.2.3 --repo https://github.com/acme/agents-hub.git", rows[1])
         self.assertIn("upload.py acme/agents-hub v1.2.3 ", rows[2])
         self.assertIn("--notes", rows[2])
@@ -1298,6 +1302,40 @@ class Release(unittest.TestCase):
             self.release(platforms=("mac-x64",), parts=self.parts)
         self.assertFalse(os.path.exists(os.path.join(self.cache, "elsewhere")))
 
+    def test_the_install_screen_reads_gits_download_from_the_installers_lines(self):
+        """install.py's Course: envfetch's own lines of git as the desktop app's steps (its bytes from the size it
+        names and the share it says), nothing of another part, and a failure of no network said as such."""
+        spec = importlib.util.spec_from_file_location("hub_install_course", os.path.join(PKG, "install.py"))
+        inst = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(inst)
+        path = os.path.join(self.src, "course.jsonl")
+        c = inst.Course({"HUB_INSTALL_PROGRESS": path, "HUB_INSTALL_LOG": "/home/x/install.log"})
+        env = os.path.join(self.src, "env")
+        os.makedirs(env, exist_ok=True)
+        with open(os.path.join(env, "fetch.json"), "w") as f:
+            json.dump({"parts": {"git": {}}}, f)
+        c.begin(env)   # git to download: its step begins before its first line (a failure before it is git's)
+        for line in ("git 2.56.0: downloading 65 MB from https://example.test/dugite.tar.gz", "git: 30%", "git: 100%",
+                     "git: download 1 of 3 did not work out: x", "cryptography: 50%", "git: in place"):
+            c(line)
+        c.failed("the environment is not ready (OSError): <urlopen error [Errno -2] Name or service not known>")
+        c.failed("the environment is not ready (OSError): not the pinned 9 bytes")
+        # a certificate refused is no missing network: its own words stay
+        c.failed("the environment is not ready (OSError): <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] x>")
+        with open(path) as f:
+            got = [json.loads(x) for x in f]
+        self.assertEqual(got[:5], [{"step": "git"}, {"step": "git", "done": 0, "total": 65000000},
+                                   {"step": "git", "done": 19500000, "total": 65000000},
+                                   {"step": "git", "done": 65000000, "total": 65000000}, {"step": "git", "ok": True}])
+        self.assertEqual((got[5]["offline"], got[5]["log"]), (True, "/home/x/install.log"))
+        self.assertNotIn("offline", got[6])
+        self.assertNotIn("offline", got[7])
+        os.unlink(os.path.join(env, "fetch.json"))   # an environment with nothing to download: no git step
+        c.begin(env)
+        with open(path) as f:
+            self.assertEqual(len(f.readlines()), 8)
+        inst.Course({})("git: 30%")   # no file named: nothing written, nothing raised
+
     def test_a_mac_s_git_comes_from_its_builder_at_install(self):
         # owner 2026-12-04 («why carry its code and grow the package?»): a Mac's git (dugite-native) is no part of the
         # archive either; install.py prepare downloads it from its release, and the shell's map names it already
@@ -1319,9 +1357,13 @@ class Release(unittest.TestCase):
         inst = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(inst)
         fake = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", "")   # noqa: E731
+        course = os.path.join(self.src, "course.jsonl")   # the desktop app's install screen (HUB_INSTALL_PROGRESS)
         with mock.patch.object(inst, "WINDOWS", False), contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertIsNone(inst.prepare(top, run=fake))
+            self.assertIsNone(inst.prepare(top, run=fake, course=inst.Course({"HUB_INSTALL_PROGRESS": course})))
         self.assertIn("git: in place", err.getvalue())
+        with open(course) as f:
+            lines = [json.loads(x) for x in f]
+        self.assertEqual((lines[0], lines[1]["done"], lines[-1]), ({"step": "git"}, 0, {"step": "git", "ok": True}))
         self.assertTrue(os.access(os.path.join(top, "runtime", "git", "bin", "git"), os.X_OK))
         self.assertEqual(os.readlink(os.path.join(top, "runtime", "git", "libexec", "git-core", "git-upload-pack")),
                          "../../bin/git")                                        # dugite's own links stay
@@ -1498,6 +1540,47 @@ class Upload(unittest.TestCase):
         r = self.up("v1.2.3", self.file, "--send")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertFalse([c for c in self.gh_calls() if c[:2] in (["release", "upload"], ["release", "create"])])
+
+    def test_the_desktop_apps_release_is_a_pre_release_never_the_latest(self):
+        work = os.path.join(self.root, "w")
+        g(work, "tag", "desktop-v0.1.0")
+        g(work, "push", "-q", "origin", "desktop-v0.1.0")
+        files = []
+        for name in ("Hub-0.1.0-mac-arm64.dmg", "Hub-0.1.0-mac-arm64.zip", "Hub-0.1.0-mac-arm64.feed.json"):
+            files.append(os.path.join(self.root, name))
+            with open(files[-1], "wb") as f:
+                f.write(name.encode())
+        r = self.up("desktop-v0.1.0", *files, "--send")                    # without --prerelease: refused, nothing made
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("--prerelease", r.stderr)
+        self.assertFalse(self.gh_calls())
+        self.assertEqual(self.up("desktop-v0.1", *files, "--prerelease").returncode, 2)       # numbers X.Y.Z only
+        other = os.path.join(self.root, "Hub-0.1.1-mac-arm64.dmg")                          # another version's file
+        shutil.copy(files[0], other)
+        self.assertEqual(self.up("desktop-v0.1.0", other, "--prerelease").returncode, 2)
+        r = self.up("desktop-v0.1.0", *files, "--prerelease", "--send")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        create, = [c for c in self.gh_calls() if c[:2] == ["release", "create"]]
+        self.assertEqual(create[create.index("--title") + 1], "Hub.app 0.1.0 (alpha)")
+        self.assertIn("--prerelease", create)
+        self.assertIn("--latest=false", create)
+        self.assertEqual(len([a for a in create if a.endswith(".sha256")]), 3)
+        # a release of that tag already on GitHub as a regular one (made by hand): no file of the app goes there
+        with open(self.view, "w") as f:
+            json.dump({"assets": [], "isPrerelease": False}, f)
+        calls = len(self.gh_calls())
+        r = self.up("desktop-v0.1.0", *files, "--prerelease", "--send")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertFalse([c for c in self.gh_calls()[calls:] if c[:2] in (["release", "upload"], ["release", "create"])])
+        with open(self.view, "w") as f:
+            json.dump({"assets": [], "isPrerelease": True}, f)
+        self.assertEqual(self.up("desktop-v0.1.0", *files, "--prerelease", "--send").returncode, 0)
+        # a hub of git takes v* tags: desktop-v0.1.0 is not one (modules/update/update.py, core/version.release_number)
+        sys.path.insert(0, REPO)
+        from core import version
+        self.assertIsNone(version.release_number("desktop-v0.1.0"))
+        self.assertIsNone(version.release_number("v0.1.0-alpha"))
+        self.assertIsNone(version.release_number("v1.0.0-alpha"))
 
     def test_an_existing_release_gets_the_new_files_attached(self):
         with open(self.view, "w") as f:

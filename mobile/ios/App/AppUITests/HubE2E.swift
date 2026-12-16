@@ -537,8 +537,14 @@ final class HubE2E: XCTestCase {
         let all = app.buttons["All sessions"]
         XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
         all.tap()
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
-            .allElementsBoundByIndex.first { $0.isHittable }
+        // the first screen may be what the app's keeper of the stream kept from an earlier run (spec d3626933 §2.2),
+        // with no session long yet: its row comes with the hub's live snapshot
+        var row: XCUIElement?
+        for _ in 0..<60 where row == nil {
+            row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
+                .allElementsBoundByIndex.first { $0.isHittable }
+            if row == nil { Thread.sleep(forTimeInterval: 0.5) }
+        }
         try XCTUnwrap(row, "the session long in the list").tap()
         XCTAssertTrue(waitAddress("#/s/long", 15), "the chat opened")
         Thread.sleep(forTimeInterval: 3)
@@ -566,6 +572,55 @@ final class HubE2E: XCTestCase {
         XCTAssertTrue(value.contains("half a phrase about the pier"), "the draft in its field")
         XCTAssertGreaterThanOrEqual(Set(before).intersection(after).count, max(1, before.count / 2), "the place it was read at")
         self.back()
+    }
+
+    /// "Send" with no way to the hub, then the app killed (spec d3626933 §2.6: before, the words came back to the field and
+    /// nothing went by itself): the app keeps them on the phone, the page says they go once the hub answers, and the app
+    /// started again sends them itself (the stand's drop-sends mark cuts the sends while it is there).
+    func test4mSentWithNoHubGoesOnceTheHubAnswers() throws {
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        let log = "\(dir)/requests.log"
+        let sends = { ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.contains("POST /api/send ") } }
+        launch()
+        openHub()
+        let all = app.buttons["All sessions"]
+        XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
+        all.tap()
+        // the first screen may be what the app's keeper of the stream kept from an earlier run (spec d3626933 §2.2),
+        // with no session long yet: its row comes with the hub's live snapshot
+        var row: XCUIElement?
+        for _ in 0..<60 where row == nil {
+            row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
+                .allElementsBoundByIndex.first { $0.isHittable }
+            if row == nil { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        try XCTUnwrap(row, "the session long in the list").tap()
+        XCTAssertTrue(waitAddress("#/s/long", 15), "the chat opened")
+        let field = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Message to")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the field")
+        field.tap()
+        field.typeText("words with no hub")
+        FileManager.default.createFile(atPath: "\(dir)/drop-sends", contents: Data())   // no way to the hub for the words
+        defer { try? FileManager.default.removeItem(atPath: "\(dir)/drop-sends") }
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send")).firstMatch.tap()
+        // (the caption under the field is a wide screen's, the bubble is hidden from accessibility: read what they mean)
+        let t1 = Date()
+        while !sends().contains(where: { $0.contains(" dropped") }), Date().timeIntervalSince(t1) < 30 { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertTrue(sends().contains { $0.contains(" dropped") }, "the send was cut on its way")
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(String(describing: field.value ?? "").contains("words with no hub"), "the words are kept, not back in the field")
+        shot("kept-sent")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1)
+        app.terminate()
+        try? FileManager.default.removeItem(atPath: "\(dir)/drop-sends")   // the hub is back
+        Thread.sleep(forTimeInterval: 2)
+        launch()   // its only hub opens by itself: the app sends what it kept
+        let t0 = Date()
+        while !sends().contains(where: { $0.hasPrefix("2") }), Date().timeIntervalSince(t0) < 60 { Thread.sleep(forTimeInterval: 0.5) }
+        print("HUBE2E kept send: \(sends())")
+        XCTAssertTrue(sends().contains { $0.hasPrefix("2") }, "the kept words went once the hub answered")
+        back()
     }
 
     func waitAddress(_ suffix: String, _ seconds: TimeInterval) -> Bool {
@@ -958,6 +1013,35 @@ final class HubE2E: XCTestCase {
         print("HUBE2E back \(what): \(now) documents loaded: \(loads)")
         XCTAssertTrue(now.hasSuffix("#/sessions"), "\(what): back from Usage lands on the list: \(now)")
         XCTAssertEqual(loads, 0, "\(what): back from Usage loads no document anew")
+    }
+
+    /// A secret card (core/secretcard.py) in the hub's window: the stand's session "keyprobe" asks for a key, the value is
+    /// typed on the phone's keyboard into the card's field and saved by the card's own button; no system "save this
+    /// password?" after it. The orchestrator seeds the card and checks the vault, the journal and the logs.
+    func test50SecretCard() {
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the hub's page")
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "keyprobe")).firstMatch
+        if !row.waitForExistence(timeout: 5) { app.buttons["All sessions"].firstMatch.tap() }
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the session that asked, in the list")
+        row.tap()
+        let field = app.secureTextFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 60), "the card's value field")
+        field.tap()
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)   // (none with a hardware keyboard: typed all the same)
+        field.typeText(env["HUB_E2E_SECRET"] ?? "")
+        // the keyboard over the card's button: a tap beside the field puts it away first (a tap on the keyboard is a key)
+        let save = app.buttons["Save to Secrets"].firstMatch
+        app.staticTexts["Value"].firstMatch.tap()
+        let t0 = Date()
+        while app.keyboards.firstMatch.exists && Date().timeIntervalSince(t0) < 10 { Thread.sleep(forTimeInterval: 0.25) }
+        save.tap()
+        XCTAssertTrue(text("Saved to Secrets", 30), "the card says it is saved")
+        shot("secret-card-saved")
+        let offered = ["Save Password", "Not Now", "Never for This Website"].filter { app.buttons[$0].waitForExistence(timeout: 3) }
+        XCTAssertEqual(offered, [], "no system offer to keep the value")
+        back()
     }
 
     func test49BackFromUsage() throws {

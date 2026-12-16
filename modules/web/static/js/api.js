@@ -9,8 +9,14 @@ import { failedOnce, showWait } from "./backoff.js";
 import { applyPatch } from "./stream-delta.js";
 import { shareTextScale } from "./textscale.js";
 import { lead, leads, setLive } from "./tabs.js";
-import { on as appCache, live as cacheGone, saveSoon } from "./appcache.js";
+import { on as appCache, live as cacheGone, saveSoon, fromKeeper } from "./appcache.js";
+import { keeping, streamUrl, followKept } from "./appkept.js";
 import { markState } from "./appstate.js";
+import { on as appData, kept as keptByApp } from "./appdata.js";
+
+// the phone app with its own outbox (AgentsHubData/1): a request with a client_id says it in a header too, so the app's
+// proxy may keep the words until the hub answers (spec d3626933 §2.4); elsewhere nothing more is sent
+const withClientId = (headers, cid) => (appData && cid ? { ...headers, "X-Hub-Client-Id": cid } : headers);
 
 // the version of this page's own files (/static/v/<ver>/js/api.js): the phone app may start a page from its stored
 // document, an earlier copy — the snapshot's page_v says when it is behind (reloadIfUpdated)
@@ -105,6 +111,8 @@ export function account() {
   const b = $("conn");
   if (!b) return;
   const notes = [];
+  // the page's server stopped reading the journal (core/tail.py: it retries): the feed stands until it reads again
+  if (S.connOk && S.snap?.reader?.ok === false) notes.push(t("web.api.note_reader"));
   if (S.connOk && staleVersion()) notes.push(t("web.api.note_update"));
   const down = (S.snap?.browsers || []).filter((x) => !x.up && !x.idle).length;   // same as browsersDown() in browsers.js
   if (S.connOk && down) notes.push(down === 1 ? t("web.api.note_browser_down") : t("web.api.note_browsers_down", { count: down }));
@@ -206,7 +214,8 @@ function applyAll() {
   }
 }
 
-export function connect() {
+// fresh — the app's keeper is asked to drop what it kept (a kept frame did not apply, appkept.js)
+export function connect(fresh = false) {
   clearTimeout(wait.timer);
   wait.timer = null;
   wait.nextAt = 0;   // an attempt is under way: the status says so until it fails
@@ -216,7 +225,7 @@ export function connect() {
   if (S.connOk === false) setConn(false);
   dropNext();
   es?.close();
-  es = stream();
+  es = stream(fresh);
 }
 
 // The phone app's way to the hub changed (spec d3212826 §6: at home it went direct, or the network changed): the
@@ -235,6 +244,9 @@ function dropNext() {
 }
 export function reroute() {
   if (idle) return;   // a background tab without its stream gets one when it is shown, on the new way already
+  // the app's keeper of the stream moves its own connection; the page's stream is the phone's — unless it turned out to
+  // be the hub's (its first snapshot came with no `kept` before it: a window whose keeper is off sends it to the hub)
+  if (keeping && es && es.__keeper !== false) return;
   if (!es || es.readyState === EventSource.CLOSED || S.connOk === false) return connect();
   if (next) return;
   next = stream();
@@ -244,10 +256,10 @@ if (/\bAgentsHub\/[0-9.]+ \((iOS|Android)\)/.test(navigator.userAgent)) window._
 
 // one stream with its handlers: the one in use (`es`) applies what comes; the one opened beside it (`next`) becomes the
 // one in use with its first snapshot; any other — an old one already replaced — is silent
-function stream() {
+function stream(fresh = false) {
   // delta=2: a patch carries the changed items of a big section, not the section (stream-delta.js); a server without
-  // it ignores the parameter and sends whole sections
-  const me = new EventSource("/api/stream?delta=2");
+  // it ignores the parameter and sends whole sections. In the app with a keeper of the stream: kept=1 (appkept.js)
+  const me = new EventSource(streamUrl(fresh));
   // a request that neither answers nor fails (a phone that was locked and came back, a proxy that holds the connection)
   // raised no error, so nothing retried it and the status stayed grey for good (kick() repeats only after a failure).
   // No answer within OPEN_MS — the first byte, `onopen`, not the whole snapshot, so a big first snapshot on a slow link
@@ -257,6 +269,8 @@ function stream() {
   const quiet = setTimeout(() => me.onerror(), window.__hubStreamFirstMs || OPEN_MS * Math.min(3, 1 + (wait.fails || 0)));
   const take = () => {
     behind = false;
+    // the keeper's stream opens on the phone, with or without the hub: the hub is reached at its first live frame
+    if (keeping && S.connOk !== true) { wait.fails = 0; retryFailed(true); }
     cacheGone();   // the first screen kept on the phone (appcache.js) is replaced by the live one
     setConn(true);
     shareTextScale();   // "Files" learns the text size once the snapshot names its port
@@ -281,6 +295,7 @@ function stream() {
       wait.fails = 0;
     }
     if (me !== es) return;
+    if (keeping && me.__keeper === undefined) me.__keeper = false;   // no `kept` before it: the hub's own stream
     S.snap = JSON.parse(e.data);
     take();
   });
@@ -293,7 +308,23 @@ function stream() {
     S.snap = patched;
     take();
   });
-  me.onopen = () => { clearTimeout(quiet); if (me !== es) return; wait.fails = 0; setConn(true); retryFailed(true); };
+  // what the app's keeper kept (appkept.js): live — the connection still open, taken as any snapshot; else the hub as
+  // last seen, "connecting" until the next live snapshot (no feed asked meanwhile: S.fromCache)
+  if (keeping) followKept(me, {
+    kept: (snap, live, gen) => {
+      if (me !== es) return;
+      fromKeeper(snap, gen, live);
+      if (!snap) return;
+      if (live) return take();
+      setConn(undefined);
+      applyUnread();
+      adopt(S.snap);
+      renderLive();
+    },
+    fresh: () => { if (me === es) connect(true); },   // a kept frame did not apply: the keeper drops what it kept
+  });
+  // the keeper's stream opens on the phone: that is no sign of the hub (take() says it at the first live frame)
+  me.onopen = () => { clearTimeout(quiet); if (me !== es || keeping) return; wait.fails = 0; setConn(true); retryFailed(true); };
   me.onerror = () => {
     clearTimeout(quiet);
     if (me === next) return dropNext();   // the way beside did not work: the stream in use goes on
@@ -324,10 +355,14 @@ export function signinGone(status, data) {
 export const refusal = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 // with type, the body is sent as is with this Content-Type (an attachment file); without it, JSON
-export async function post(path, body, type) {
+// keep — the caller follows a request the phone app keeps (cards.js an answer, as composer.js a message): its client_id
+// goes in the header too, and the app's "kept" comes back as {kept: true}
+export async function post(path, body, type, keep = false) {
   try {
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": type ?? "application/json", "X-Hub": "1" },
+    const headers = { "Content-Type": type ?? "application/json", "X-Hub": "1" };
+    const r = await fetch(path, { method: "POST", headers: keep ? withClientId(headers, body?.client_id) : headers,
       body: type === undefined ? bare(JSON.stringify(body)) : body });
+    if (keep && r.status === 503 && keptByApp(r)) return { kept: true, status: r.status };
     const data = await r.json().catch(() => ({}));
     signinGone(r.status, data);
     return r.ok ? { data } : { error: data.error || t("web.api.rejected"), status: r.status, data };
@@ -348,14 +383,16 @@ export function newClientId() {
 // data.id are the number and the message id), refused (the hub or the core refused with a reason, status 4xx — no point
 // repeating), queued (API 1.29: in the hub's mailbox, the core did not decide within 3 s — the outcome comes later,
 // receiptOf), unknown (no answer, a drop or a server failure — it may or may not have arrived: a retry with the same
-// client_id is safe); status is the response code, 0 — no response. While it is on its way the tab does not reload itself
-// on a new page version: the reload would cut the send off
+// client_id is safe), kept (the phone app holds it and sends it when the hub answers: appsend.js follows it); status is
+// the response code, 0 — no response. While it is on its way the tab does not reload itself on a new page version: the
+// reload would cut the send off
 export async function sendMessage(body) {
   const cid = typeof body?.client_id === "string" && body.client_id ? body.client_id : newClientId();
   awaitingReceipt(1);
   try {
-    const r = await fetch("/api/send", { method: "POST", headers: { "Content-Type": "application/json", "X-Hub": "1" },
+    const r = await fetch("/api/send", { method: "POST", headers: withClientId({ "Content-Type": "application/json", "X-Hub": "1" }, cid),
       body: bare(JSON.stringify({ ...body, client_id: cid })) });
+    if (r.status === 503 && keptByApp(r)) return { ok: true, receipt: "kept", client_id: cid, status: r.status };
     const data = await r.json().catch(() => ({}));
     // a hub before 1.29 answered {ok} without receipt — that means "accepted"
     if (r.ok) return { ok: true, receipt: data?.receipt === "queued" ? "queued" : "accepted", client_id: cid, status: r.status, data };

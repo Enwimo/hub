@@ -1083,12 +1083,14 @@ class Telegram(unittest.TestCase):
         st = {"sessions": {"hub": {"asks": [{"id": "q5", "request_id": "repo:design:5", "input": form,
                                              "hubbus": {"kind": "repo", "session": "design"}}]},
                            "design": {"asks": []}}}
-        got = tg.Bot.repo_card(st, {"seq": 5})
-        self.assertEqual(got[0], "hub")
-        self.assertEqual((got[1]["request_id"], got[1]["input"], got[1]["interactive"]), ("repo:design:5", form, True))
-        self.assertIsNone(tg.Bot.repo_card(st, {"seq": 6}))                     # another fact: no card
+        bot = types.SimpleNamespace(st={"asks": {}})
+        card = lambda seq: tg.corecards.core_card(bot, st, "session.parallel_set", {}, {"seq": seq})  # noqa: E731
+        kind, name, data = card(5)
+        self.assertEqual((kind, name), ("permission.requested", "hub"))
+        self.assertEqual((data["request_id"], data["input"], data["interactive"]), ("repo:design:5", form, True))
+        self.assertIsNone(card(6))                                              # another fact: no card
         st["sessions"]["hub"]["asks"][0]["hubbus"]["kind"] = "out"
-        self.assertIsNone(tg.Bot.repo_card(st, {"seq": 5}))                     # a card of the bus is not this one
+        self.assertIsNone(card(5))                                              # a card of the bus is not this one
 
 
 if __name__ == "__main__":

@@ -10,8 +10,8 @@ import os
 import re
 import traceback
 
-from core import (appcode, appwatch, askexpired, backbone, board, budget, busstate, cardresults, catalog, chain, chats, codeedits, configwatch, coretext, corewrite, critic, criticflow, delegations, deputies, deputyroute, engines, executors, gitaccess, guards, hubrun, identity, journal, layout,
-                  langdata, i18n, lessons, liaison, forms, limitresume, mcpwatch, minihub, modelrule, modprompt, modrun, modstate, news, owner, parking, pathmap, profcap, questions, redact, refusals, repocard, restart, schedule, specmode, system,
+from core import (appcode, appwatch, askexpired, backbone, board, budget, busstate, cardresults, catalog, chain, chats, codeedits, configwatch, coretext, corewrite, critic, criticflow, delegations, deputies, deputyroute, enginenote, engines, executors, gitaccess, guards, hubrun, identity, journal, layout,
+                  langdata, i18n, lessons, liaison, forms, limitresume, mcpwatch, minihub, modelrule, modprompt, modrun, modstate, news, owner, parking, pathmap, profcap, questions, redact, refusals, repocard, restart, schedule, secretcard, secretfold, specmode, system,
                   tools)
 from core.coretext import T
 from core.dispatch import NEXT, Chain
@@ -1737,10 +1737,16 @@ def _mcp_and_catalog(st, ev, kind, data, actions, ctx):
     return NEXT
 
 
-@APPLY.on("browser.reset", "browser.status", "secret.requested", "secret.filled", "secret.failed", "secret.used",
-          "secret.copied", "secret.removed", "secret.denied", prefix="tools.")
+@APPLY.on(prefix="secret.")
+def _secrets(st, ev, kind, data, actions, ctx):
+    """"Secrets": the last hand-outs for the tab and the owner's secret cards (core/secretfold.py, core/secretcard.py)."""
+    if kind.startswith("secret."):   # every one of them (secretfold.KINDS): a new secret.* fact is that module's
+        return secretfold.apply(st, ev, kind, data, ctx)
+
+
+@APPLY.on("browser.reset", "browser.status", prefix="tools.")
 def _tools_browser_secrets(st, ev, kind, data, actions, ctx):
-    """A session's tools, the browser's state, the secrets' uses."""
+    """A session's tools, the browser's state."""
     if kind.startswith("tools."):
         name = identity.address(st, ev.get("entity")) or ev.get("entity")   # "hub" as in tools.apply
         sess = st["sessions"].get(name) or {}
@@ -1793,29 +1799,6 @@ def _tools_browser_secrets(st, ev, kind, data, actions, ctx):
             old = browsers.get(ev.get("entity")) or {}
             same = old and old.get("up") == data.get("up")   # a first status without up starts the count (no KeyError)
             browsers[ev.get("entity")] = {**data, "since": old.get("since", ev["ts"]) if same else ev["ts"]}
-        return
-    if kind in ("secret.requested", "secret.filled", "secret.failed", "secret.used", "secret.copied", "secret.removed",
-                "secret.denied"):
-        # "Secrets" (modules/secrets): the last hand-out of each secret for its tab — names, never values. A hand-out is
-        # recorded before the value leaves (requested) and after: one without an outcome stays "outcome unknown"
-        item = data.get("item")
-        if not (isinstance(item, str) and item):
-            return
-        last = st.setdefault("secrets_last", {})
-        if kind == "secret.removed":
-            last.pop(item, None)
-            return
-        if kind == "secret.denied":   # a refusal before any hand-out is no use; after one (the cursor moved) it ends it
-            was = last.get(item)
-            if was and was["outcome"] == "pending" and was["who"] == ev.get("entity"):
-                was["outcome"] = "failed"
-            return
-        how = "copy" if kind == "secret.copied" else "exec" if data.get("env") else "fill"
-        outcome = {"secret.requested": "pending", "secret.failed": "failed", "secret.copied": "ok"}.get(
-            kind, "ok" if kind == "secret.filled" or data.get("code") == 0 else "exit")
-        last[item] = {"ts": ev["ts"], "who": ev.get("entity"), "how": how, "outcome": outcome,
-                      "where": data.get("origin") or data.get("program") or "",
-                      **({"code": data["code"]} if isinstance(data.get("code"), int) else {})}
         return
     return NEXT
 
@@ -3301,7 +3284,7 @@ def _session_requested(st, ev, data, name, kind, ts, sess, current):
             for k in ("has_history", "tools", "role", "about", "icon", "own_icon", "profile", "mode", "project",
                       "context", "solo", "parallel", "bus", "here", "owner_talks", "raised_by", "board",
                       "handed_in", "spec", "refused",
-                      "engines_seen", "engine_log"):   # its conversations on each engine come back with it
+                      "engines_seen", "engine_log", "engine_log_from"):   # its conversations on each engine come back with it
                 if old.get(k) is not None:
                     sess[k] = old[k]
             lead = old.get("backlog")
@@ -6275,11 +6258,11 @@ def _drop_ask(st, sess, ask, who, note):
 ASK_EXPIRED = T("core.msg.ask_expired",
                 "Core: your questions to the owner have had no answer for longer than {hours} h — the cards have gone stale, "
                 "and nobody came back to the question after them:\n{lines}\nThe owner's decision is still needed to move on — "
-                "ask the question again through the AskUserQuestion form: the context in the question itself (they may not "
-                "have opened the old card, \"see above\" will not work), one decision per question. The question is already "
-                "settled (the owner answered otherwise, it settled by itself, the task is closed) or not needed — ask nothing "
-                "and answer with a single \"—\": such an answer goes to no one. The core will not remind you of this question "
-                "again.")
+                "ask the question again through the AskUserQuestion form (a key of a `hub secret ask` card — with that "
+                "command, never a form): the context in the question itself (they may not have opened the old card, \"see "
+                "above\" will not work), one decision per question. The question is already settled (the owner answered "
+                "otherwise, it settled by itself, the task is closed) or not needed — ask nothing and answer with a single "
+                "\"—\": such an answer goes to no one. The core will not remind you of this question again.")
 
 
 def _ask_expired(st, ev, data):
@@ -6295,9 +6278,8 @@ def _ask_expired(st, ev, data):
     cards = [(a, k) for a, k in askexpired.stale(sess, ev["ts"], st["delegations"]) if a["id"] in ids]
     if not cards:
         return
-    tz = st["owner"]["tz"]
-    rows = [STALE_LINE.format(id=a["id"], at=owner._local(a["since"], tz).strftime("%d.%m %H:%M"),
-                              question=owner.question_text(a)[:askexpired.TEXT]) for a, _ in cards]
+    rows = [STALE_LINE.format(id=a["id"], at=owner._local(a["since"], st["owner"]["tz"]).strftime("%d.%m %H:%M"),
+                              question=askexpired.question(a)) for a, _ in cards]
     lines = _lines(rows)
     new_message(st, f"m{ev['seq']}", sess["name"],
                 ASK_EXPIRED.format(hours=owner.ASK_TTL // 3600, lines=lines),
@@ -6614,15 +6596,15 @@ OWNERS_OWN = {"hub": T("core.reducer.own_hub", "the hub's own question"),
               "liaison": T("core.reducer.own_liaison", "the liaison's: out of the hub only by the owner's card"),
               "bus": T("core.reducer.own_bus", "a card of the hub bus"),
               "repo": T("core.minihub.repo_own", "a card that changes the owner's folder (a new git repository)"),
-              "budget": T("core.reducer.own_budget", "the budget card: money"),
+              "budget": T("core.reducer.own_budget", "the budget card: money"), "secret": secretcard.OWN,
               "urgent": T("core.reducer.own_urgent", "marked 🚨")}
 TRAIL_HUB_ANSWER = T("core.msg.trail_hub_answer", "the hub answered {id} for the owner: {answers}")
 
 
 def _owners_own(st, sess, ask):
     """Why card ask of sess is the owner's whatever the hub thinks (OWNERS_OWN), or None."""
-    if repocard.is_card(ask):   # it sits on the hub, but says what it is, not "the hub's own question"
-        return OWNERS_OWN["repo"]
+    if repocard.is_card(ask) or secretcard.is_card(ask):   # says what it is, not "the hub's own question" or "the bus"
+        return OWNERS_OWN[ask["hubbus"]["kind"]]
     if sess.get("kind") == "hub":
         return OWNERS_OWN["hub"]
     if liaison.is_liaison(st, sess["name"]):
@@ -7439,10 +7421,6 @@ def _engine_follows(st, sess, keep=False):
         sess["engine"] = main
 
 
-ENGINE_LOG = 5        # results of the last turns on an engine the note after a switch carries (_engine_log)
-ENGINE_LOG_TEXT = 300   # characters of each
-
-
 def _engine_log(st, ev, data):
     """A hub with two engines: the session's last turn results on its engine (the note after an engine switch tells the
     other engine's conversation what was done here); cleared at a switch. A hub with one engine keeps nothing."""
@@ -7457,8 +7435,7 @@ def _engine_log(st, ev, data):
     text = shown_text(str(data.get("text") or "")).strip()
     if not text or (sess.get("engine_note") and sess.get("turn_marker") == sess["engine_note"]):
         return   # the turn on the core's switch note is not a result of the session's work
-    sess["engine_log"] = [*(sess.get("engine_log") or []), {"seq": ev["seq"], "text": text[:ENGINE_LOG_TEXT]}][
-        -ENGINE_LOG:]
+    enginenote.log_result(sess, ev["seq"], ev["ts"], text)
 
 
 def _engine_switched(st, ev, sess, was):
@@ -7494,7 +7471,7 @@ def _engine_note(st, ev, sess, data):
     back = engine in (sess.get("engines_seen") or []) and data.get("conversation") != "lost"
     sess.pop("engine_switch")
     was, to = sw["from"], engine
-    log = sess.pop("engine_log", None) or []
+    log, log_from = sess.pop("engine_log", None) or [], sess.pop("engine_log_from", None)
     if not (sess.get("has_history") or log):
         # no turn ran in its conversation (every turn sets has_history at its start, and a folder change with a line typed
         # sets it ahead of that line's turn; the hub raised an agent and gave it
@@ -7502,27 +7479,10 @@ def _engine_note(st, ev, sess, data):
         # reading an empty record for minutes. A note of an earlier switch is not this one's
         sess.pop("engine_note", None)
         return
-    text = T("core.reducer.engine_note_head",
-             "Your engine changed: {old} -> {new}. ").format(old=engines.label(was), new=engines.label(to))
-    text += (T("core.reducer.engine_note_back", "This is your earlier conversation on {new}; it does not have what you did "
-                                                "on {old} since.") if back else
-             T("core.reducer.engine_note_new", "This is a new conversation on {new}: what you did on {old} is not in "
-                                               "it.")).format(old=engines.label(was), new=engines.label(to))
-    if sess.get("about"):
-        text += T("core.reducer.engine_note_about", " You are: {about}.").format(about=sess["about"])
-    did, _ = delegations.open_task(st, sess["name"])
-    if did:
-        text += T("core.reducer.engine_note_task", " Your open task: {id} (hub task show {id}).").format(id=did)
-    if log:
-        text += T("core.reducer.engine_note_log", " Your last results on {old}:").format(old=engines.label(was))
-        for row in log:
-            text += "\n- " + row["text"].replace("\n", " ")
-        text += "\n"
-    text += T("core.reducer.engine_note_record", " The whole record of this session, on both engines: hub show {name}. "
-                                                 "Go on with what you were doing.").format(name=sess["name"])
-    # first in the queue: before what waited for it while the old engine's turn ran (queue_key: older first)
-    first = min((m["created"] for m in _messages_of(st, sess["name"]) if m["state"] == "queued"), default=ev["ts"])
-    msg = new_message(st, f"m{ev['seq']}", sess["name"], text, min(first - 0.001, ev["ts"]), origin=forms.ORIGIN_CORE)
+    text = enginenote.text(st, sess, was, to, back, log, ev["ts"], st["messages"].get(sess.get("engine_note") or ""),
+                           log_from)
+    created, extra = enginenote.place([m for m in _messages_of(st, sess["name"]) if m["state"] == "queued"], ev["ts"])
+    msg = new_message(st, f"m{ev['seq']}", sess["name"], text, created, origin=forms.ORIGIN_CORE, **extra)
     sess["engine_note"] = msg["id"]
 
 
@@ -8927,10 +8887,11 @@ PUMPED = ("idle", "busy")
 
 
 def queue_key(m):
-    """The typing order in a session's queue: urgent first, then older, and on equal `created` by number (m9 before m10;
-    as strings it would be the other way round). The watchdog uses the same order: its "head of the queue" is what the core types first."""
+    """The typing order in a session's queue: urgent first (and the note after an engine switch, enginenote.AT: what
+    it is read with), then older, and on equal `created` by number (m9 before m10; as strings it would be the other way
+    round). The watchdog uses the same order: its "head of the queue" is what the core types first."""
     tail = re.match(r"m(\d+)", m["id"])
-    return not m.get("urgent"), m["created"], int(tail.group(1)) if tail else -1, m["id"]
+    return not (m.get("urgent") or enginenote.AT in m), m["created"], int(tail.group(1)) if tail else -1, m["id"]
 
 
 def _pumped(st):

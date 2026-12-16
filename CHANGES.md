@@ -58,12 +58,71 @@ attaches to each session's next message only what it has not seen yet; the page 
   `%APPDATA%\nvm`, fnm, Volta and `%ProgramFiles%\nodejs`), and if there is none they are skipped with "Node 22 or newer
   is needed for the page tests; found v20.19.2" (no node at all: "Node 22 or newer is needed for the page tests; no node
   found"). The README demo and the phone app's shot tools take the same Node. No restart needed — thanks: @visualpharm (PR #205)
+- On a hub with Codex next to Claude Code, a session moved to the other engine now picks up the conversation where it
+  was: the core's note carries what you and others wrote to it on the old engine and its replies (long ones keep their
+  start and end), its open cards to you and what it said it waits for, and how it can look up anything older. Going
+  back, only what came since the earlier move. The note is the first thing it reads even when a message marked urgent
+  came in during the move. Takes effect after `hub restart`
+- The page can show a system notification for each new question that waits for you: the session's name and the first
+  140 characters of the question; a click opens its card, an answered question takes its notification away, and a page
+  in front sends none. In a browser it is off: turn it on in Settings → Look → Notifications (the browser asks for
+  permission then; the choice is kept in that browser). Telegram notifies as before. No restart needed: reload the page
+- Ready for the Hub desktop app (coming for macOS): `hub open` opens the app's window of this hub when the app is
+  installed, and the browser as before when it is not or does not answer within 10 s. The page and "Files" can prove to
+  the app that they are this hub, so a program that takes the hub's port while it is down cannot pose as it. Nothing
+  changes for a browser. Takes effect after a restart
+- Phone app: a message sent with no connection to the hub no longer comes back to the box. It waits on the phone — its
+  bubble says "waiting for the hub" — and goes once the hub answers, even after the app was closed; it arrives once.
+  Ten minutes with no hub and the words come back to the box, asking to send them again. A card answered with no
+  connection does the same: the card says the answer is kept on the phone, stays answered after the page reloads, and
+  opens again with the reason only if the answer did not go out in ten minutes. Comes with the next app build and the
+  hub's update.
+- With a phone connected through the hub-connect server, the page's process no longer runs out of open files after a
+  day or two: every connection the server kept ready and closed with no phone left a waiting thread behind for good,
+  and then the page stopped getting the hub's events while still opening. The page also gets through a moment of too
+  many open files: it reads the journal again instead of freezing, and while it can't read it the ☰ light turns yellow
+  with "the page is not getting the hub's events, retrying" in the Settings row. `GET /api/health` says the same (and
+  how many files the process holds, on Linux) for a watchdog. Takes effect after `hub restart` — thanks: @GreatMedivack
+- For those who publish the open build: its pages can carry a front page that downloads the Mac app first (two
+  buttons, Apple silicon and Intel, then the one-line install), and the fixed addresses `download/mac-arm64/` and
+  `download/mac-x64/` that open the .dmg of the app's newest release. `tools/package/pages.py` now needs
+  `--desktop desktop-vX.Y.Z` (it checks both .dmg files are out) or `--desktop none` for no front page, as before;
+  `factory.py --desktop` writes it into the release plan. Nothing changes for a hub
+- A session opened with an unread answer no longer leaves the end of the feed when a later row comes (an effort change,
+  a new message) after you have seen the answer: the feed follows the new row. If what you had not reached yet no
+  longer fits the window, the "New" line stays in view instead. Reload the page after updating — thanks: @eniwito
+  (PR #197)
+- A long paste in the message field now becomes a text attachment (a small tile with the start of the text) from more
+  than 3000 characters or 60 lines, not from 20000 characters or 400 lines: an ordinary article or log no longer lands in
+  the field as a wall of text. What you type or dictate is never folded, a shorter paste stays as it is. In a linked
+  hub's chat a paste stays text up to the bus chat's text limit (8 KB) and only a longer one becomes a file. Reload the
+  page, no restart needed — thanks: @Eugenius-S (PR #193)
+- Settings, Plugins: the "Hide" button on the green notice after a plugin update and the "Update all" button no longer
+  blink under a still mouse while the hub works. The tab was put into a new container about once a second, and the "Update
+  all" button was built again with it, so the button under the mouse lost its hover colour and faded it in again. The
+  tab now stays in its own container, and the bands above the list change only when their text changes. Other tabs of
+  Settings that keep their state (Main, Accounts, Secrets, External hubs, Look) stay in their container too. Reload the
+  page after the update, no restart needed — thanks: @eniwito (PR #209)
+- A session that needs a key or a password you keep nowhere in the hub yet now asks for it with a card in its feed: you
+  type the value right into the card, it goes straight into Settings → Secrets, and the session gets only the secret's
+  name. For a new secret you see the sites and whether commands may have it, as the session asked, and can untick them;
+  for an existing one the card replaces only its value (the tab's PIN asks once, for this save). The field is there on
+  this computer, through the tailnet and in the Hub app; through Cloudflare and in Telegram the card says where to type
+  it and keeps «Won't give it». The value is never in the journal, the card's answer or the session's conversation.
+  Takes effect after the update's restart.
+- Phone app: opened again after the system closed it, or with no connection to the hub, the app shows the hub as of
+  the last moment the phone was connected — the whole session list and the open chat — saying it is connecting, not
+  "no connection", until the hub answers. The phone now keeps one connection to the hub for the page, so a page that
+  reloads picks up where it was. Comes with the next app build and the hub's update.
 
 ### For sessions
 - Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
   with `zgrep`, `zcat` or `rg -z`; in Python list them with `journal.archives(state_dir)` (the same names as before)
   and open them with `core.archivefile.open_archive(path)`. A plain `glob("journal-*.jsonl")` and `grep` see only the
   plain ones.
+- `hub secret ask <name> --why "<what for>" [--site S] [--commands]`: a password or an API key you lack — the owner
+  types it into a card, you get only the name in the core's message, then `hub secret fill`/`exec` as usual. Never ask
+  for a value in chat or in a question form.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
