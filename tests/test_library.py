@@ -70,6 +70,14 @@ class Paths(unittest.TestCase):
         text = "Done.\nThe comparison before and after: /home/x/cmp.png. Next I compress."
         self.assertEqual(library.caption_of(text, "/home/x/cmp.png"), "The comparison before and after")
 
+    def test_a_path_inside_the_words_is_its_name(self):
+        # a real answer: "the sample is in `<path>`, the draft is in `<path>`" read "the sample is in, the draft is in"
+        text = "The event sample is in `/home/x/r7/ev.jsonl`, the draft is in `/home/x/r7/draft_v2.md`."
+        self.assertEqual(library.caption_of(text, "/home/x/r7/ev.jsonl"), "The event sample is in ev.jsonl, the draft is in draft_v2.md")
+        self.assertEqual(library.caption_of(text, "/home/x/r7/draft_v2.md"), "The event sample is in ev.jsonl, the draft is in draft_v2.md")
+        self.assertEqual(library.caption_of("Saved the logs to /home/x/run/, the chart: /home/x/c.png", "/home/x/c.png"),
+                         "Saved the logs to run, the chart")
+
     def test_a_path_alone_takes_the_line_before(self):
         text = "## Tile load times\n\n`/home/x/load.csv`"
         self.assertEqual(library.caption_of(text, "/home/x/load.csv"), "Tile load times")

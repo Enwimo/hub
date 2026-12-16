@@ -38,7 +38,7 @@ from core import history, journal, views
 
 SIDE = ".library.json"
 LIVE = os.path.join("cache", "library-live.json")
-VERSION = 1
+VERSION = 2   # what an appearance holds; a new one makes the sides again (2: a path inside a caption is its name)
 ORDER = ("sent", "attached", "member", "linked", "written")   # the strongest label of a file first
 CAPTION = 140
 HOOK_MAX = 50000   # Write steps held while running; beyond — the oldest go (a step whose end never comes)
@@ -86,16 +86,33 @@ def _cut(text):
     return text if len(text) <= CAPTION else text[:CAPTION - 1].rstrip() + "…"
 
 
+def _named(sentence, path):
+    """The sentence with its paths as words: a path the words lead into ("the draft is in X") becomes its file or folder
+    name — cut out, it left "the draft is in"; one standing alone (at the start, after "Before and after:") goes. Cleaned
+    as words (_clean), the names stay as written ("tile_cache.py" keeps its "_")."""
+    names = []
+
+    def word(m):
+        before = re.sub(r"[\s`*_\"'«“(\[]+$", "", m.string[:m.start()])
+        name = re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1]
+        if not (before and re.match(r"\w", before[-1]) and re.search(r"\w", name)):
+            return " "
+        names.append(name)
+        return f" \0{len(names) - 1}\0 "
+    said = _clean(re.sub(f"{re.escape(path)}|{ANY_PATH.pattern}", word, sentence))
+    return re.sub(r"\0(\d+)\0", lambda m: names[int(m.group(1))], said)
+
+
 def caption_of(text, path):
-    """Why the file is there, in the session's words: the sentence that names it, without the path; nothing else in it —
-    the line before (a heading, "the comparison is below")."""
+    """Why the file is there, in the session's words: the sentence that names it, its paths as names (_named); nothing
+    else in it — the line before (a heading, "the comparison is below")."""
     lines = str(text or "").splitlines()
     for i, line in enumerate(lines):
         if path not in line:
             continue
         for sentence in re.split(r"(?<=[.!?])\s+", line):
             if path in sentence:
-                said = _clean(ANY_PATH.sub(" ", sentence.replace(path, " ")))
+                said = _named(sentence, path)
                 if len(re.sub(r"\W", "", said)) >= 3:
                     return _cut(said)
         before = next((_clean(x) for x in reversed(lines[:i]) if _clean(x)), "")
