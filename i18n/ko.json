@@ -8063,9 +8063,9 @@
  "mobile.shell.close": "닫기",
  "sitedemo.nora": "노라의 허브",
  "sitedemo.nora_built": "노라의 허브 · Hub {version}",
- "sitedemo.nora_frame": "노라의 허브, 가상 데이터로 만든 라이브 데모",
- "sitedemo.theo": "테오의 휴대폰 · Hub 앱",
- "sitedemo.theo_frame": "테오의 휴대폰 Hub 앱 속 테오의 허브, 가상 데이터로 만든 라이브 데모",
+ "sitedemo.nora_frame": "노라의 허브, 라이브 데모",
+ "sitedemo.theo": "테오의 휴대폰",
+ "sitedemo.theo_frame": "테오의 휴대폰 Hub 앱 속 테오의 허브, 라이브 데모",
  "sitedemo.install": "Hub 설치",
  "sitedemo.github": "GitHub",
  "sitedemo.refusal": "데모에서는 에이전트가 정해진 시나리오대로 움직입니다. 내 에이전트와 대화하려면 Hub를 설치하세요."

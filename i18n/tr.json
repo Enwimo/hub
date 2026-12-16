@@ -8199,9 +8199,9 @@
  "mobile.shell.close": "Kapat",
  "sitedemo.nora": "Nora'nın hub'ı",
  "sitedemo.nora_built": "Nora'nın hub'ı · Hub {version}",
- "sitedemo.nora_frame": "Nora'nın hub'ı, uydurma verilerle canlı demo",
- "sitedemo.theo": "Theo'nun telefonu · Hub uygulaması",
- "sitedemo.theo_frame": "Theo'nun telefonundaki Hub uygulamasında hub'ı, uydurma verilerle canlı demo",
+ "sitedemo.nora_frame": "Nora'nın hub'ı, canlı demo",
+ "sitedemo.theo": "Theo'nun telefonu",
+ "sitedemo.theo_frame": "Theo'nun telefonundaki Hub uygulamasında hub'ı, canlı demo",
  "sitedemo.install": "Hub'ı kur",
  "sitedemo.github": "GitHub",
  "sitedemo.refusal": "Bu bir demo: burada ajanlar bir senaryoyu izliyor. Kendi ajanlarınızla konuşmak için Hub'ı kurun."

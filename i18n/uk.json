@@ -8471,9 +8471,9 @@
  "mobile.shell.close": "Закрити",
  "sitedemo.nora": "Хаб Нори",
  "sitedemo.nora_built": "Хаб Нори · Hub {version}",
- "sitedemo.nora_frame": "Хаб Нори, живе демо на вигаданих даних",
- "sitedemo.theo": "Телефон Тео · застосунок Hub",
- "sitedemo.theo_frame": "Хаб Тео в застосунку Hub на його телефоні, живе демо на вигаданих даних",
+ "sitedemo.nora_frame": "Хаб Нори, живе демо",
+ "sitedemo.theo": "Телефон Тео",
+ "sitedemo.theo_frame": "Хаб Тео в застосунку Hub на його телефоні, живе демо",
  "sitedemo.install": "Установити Hub",
  "sitedemo.github": "GitHub",
  "sitedemo.refusal": "Це демо: тут агенти діють за сценарієм. Установіть Hub, щоб говорити зі своїми."

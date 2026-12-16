@@ -8199,9 +8199,9 @@
  "mobile.shell.close": "Schließen",
  "sitedemo.nora": "Noras Hub",
  "sitedemo.nora_built": "Noras Hub · Hub {version}",
- "sitedemo.nora_frame": "Noras Hub, eine Live-Demo mit erfundenen Daten",
- "sitedemo.theo": "Theos Handy · Hub-App",
- "sitedemo.theo_frame": "Theos Hub in der Hub-App auf seinem Handy, eine Live-Demo mit erfundenen Daten",
+ "sitedemo.nora_frame": "Noras Hub, eine Live-Demo",
+ "sitedemo.theo": "Theos Handy",
+ "sitedemo.theo_frame": "Theos Hub in der Hub-App auf seinem Handy, eine Live-Demo",
  "sitedemo.install": "Hub installieren",
  "sitedemo.github": "GitHub",
  "sitedemo.refusal": "Das ist eine Demo: Hier folgen die Agenten einem Skript. Installieren Sie Hub, um mit Ihren eigenen zu sprechen."

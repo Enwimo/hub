@@ -8248,9 +8248,9 @@
  "mobile.shell.close": "Fermer",
  "sitedemo.nora": "Le hub de Nora",
  "sitedemo.nora_built": "Le hub de Nora · Hub {version}",
- "sitedemo.nora_frame": "Le hub de Nora, une démo en direct sur des données fictives",
- "sitedemo.theo": "Téléphone de Theo · app Hub",
- "sitedemo.theo_frame": "Le hub de Theo dans l'app Hub sur son téléphone, une démo en direct sur des données fictives",
+ "sitedemo.nora_frame": "Le hub de Nora, une démo en direct",
+ "sitedemo.theo": "Téléphone de Theo",
+ "sitedemo.theo_frame": "Le hub de Theo dans l'app Hub sur son téléphone, une démo en direct",
  "sitedemo.install": "Installer Hub",
  "sitedemo.github": "GitHub",
  "sitedemo.refusal": "Ceci est une démo : ici, les agents suivent un scénario. Installez Hub pour parler aux vôtres."

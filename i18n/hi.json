@@ -8199,9 +8199,9 @@
  "mobile.shell.close": "बंद करें",
  "sitedemo.nora": "नोरा का हब",
  "sitedemo.nora_built": "नोरा का हब · Hub {version}",
- "sitedemo.nora_frame": "नोरा का हब, काल्पनिक डेटा पर लाइव डेमो",
- "sitedemo.theo": "थियो का फ़ोन · Hub ऐप",
- "sitedemo.theo_frame": "थियो के फ़ोन पर Hub ऐप में उनका हब, काल्पनिक डेटा पर लाइव डेमो",
+ "sitedemo.nora_frame": "नोरा का हब, लाइव डेमो",
+ "sitedemo.theo": "थियो का फ़ोन",
+ "sitedemo.theo_frame": "थियो के फ़ोन पर Hub ऐप में उनका हब, लाइव डेमो",
  "sitedemo.install": "Hub इंस्टॉल करें",
  "sitedemo.github": "GitHub",
  "sitedemo.refusal": "यह डेमो है: यहाँ एजेंट स्क्रिप्ट पर चलते हैं। अपने एजेंटों से बात करने के लिए Hub इंस्टॉल करें।"
