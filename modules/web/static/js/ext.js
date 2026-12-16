@@ -198,7 +198,7 @@ const views = new Map();      // id -> {title, subtitle, render, root, ext}
 const settings = new Map();   // id -> {title, hint, render, root, ext}
 const slots = new Map();      // slot -> [{id, order, render, ext, roots: Map(key -> root)}]
 const sessionActs = [];       // the items plugins put at the top of a chat's "More" menu (1.48), in registration order
-let asideFront = null;        // "<plugin>:<id>" of the session.aside element whose ctx.open() came last (1.48)
+const asideFront = new Map(); // session -> "<plugin>:<id>" of its session.aside element that opened itself last (1.48)
 
 // the plugins' items of a chat's "More" menu, as menu.js draws them; a failing one is left out and named in Settings
 export function sessionActions(s) {
@@ -613,7 +613,9 @@ export function slotNodes(slot, ctx = {}) {
     }
     const front = `${it.ext}:${it.id}`;
     // 1.48: an element that opens the panel itself comes to its front (asideFront), the others step behind it
-    const own = aside && ctx.open ? { ...ctx, open: () => { asideFront = front; ctx.open(); ctx.redraw?.(); } } : ctx;
+    // only an actual opening moves the front: the panel was closed, or this element stood behind another one
+    const lift = () => { if (!ctx.isOpen?.() || root.dataset.behind === "1") asideFront.set(key, front); ctx.open(); ctx.redraw?.(); };
+    const own = aside && ctx.open ? { ...ctx, open: lift } : ctx;
     draw(it.ext, t("web.ext.slot_failed", { slot }), () => {
       it.render(root, S.snap, own);
       if (it.title) root.dataset.title = typeof it.title === "function" ? it.title(S.snap, own) || "" : it.title;
@@ -623,7 +625,7 @@ export function slotNodes(slot, ctx = {}) {
     return root;
   });
   if (aside) {   // the front one hides the others while it has content; an empty front lets them show again
-    const lead = nodes.find((n) => n.dataset.front === asideFront && n.childNodes.length);
+    const lead = nodes.find((n) => n.dataset.front === asideFront.get(key) && n.childNodes.length);
     for (const n of nodes) if (lead && n !== lead) n.dataset.behind = "1"; else delete n.dataset.behind;
   }
   return nodes;

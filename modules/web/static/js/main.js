@@ -1328,7 +1328,7 @@ function renderSide(s) {
   $("app").classList.toggle("with-side", open);
   if (side.parentNode !== $("app")) $("app").append(side);
   // a panel whose plugin has its own button in the header (opener: false, 1.44) gets no "open" button from the core
-  const titled = live.filter((n) => n.dataset.opener !== "0");
+  const titled = live.filter((n) => n.dataset.opener !== "0" && n.dataset.behind !== "1");   // not one behind another (1.48)
   sideNow = { title: titled.length ? titled[0].dataset.title || t("web.main.panel") : "", open, name: s?.name, any: !!live.length };
   for (const g of Object.values(grips)) if (g.parentNode !== $("app")) $("app").append(g);
   grips.left.hidden = narrow.matches;
