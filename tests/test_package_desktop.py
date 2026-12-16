@@ -73,6 +73,7 @@ def fake_app(root, version="1.0.0"):
     put(os.path.join(c, "Resources", "install", "install.sh"), b"#!/bin/bash\nHUB_INSTALL_SERVER='https://x'\n")
     for name in m.LICENSES:
         put(os.path.join(c, "Resources", name), b"Copyright (c) Electron contributors\n" * 10)
+    put(os.path.join(c, "Resources", m.FFMPEG_NOTE), b"the free-codec libffmpeg of Electron\n")
     fw = os.path.join(c, "Frameworks", "Electron Framework.framework")
     put(os.path.join(fw, "Versions", "A", "Electron Framework"), THIN)
     put(os.path.join(fw, "Versions", "A", "Libraries", "libffmpeg.dylib"), THIN)
@@ -528,6 +529,47 @@ class Settings(unittest.TestCase):
             self.m.electron_zip(staged, "arm64", os.path.join(self.root, "cache"), opener=down)
         self.assertIn("no route to host", str(e.exception))
 
+    def test_the_apps_libffmpeg_is_electrons_free_codec_build_checked_by_its_sum(self):
+        """DMG spec §3, S3: the libffmpeg inside Electron Framework (built with H.264 and AAC) is replaced by the one
+        Electron's release builds without patented codecs — its zip checked by the locked package's sum — and its note
+        (origin, LGPL-2.1, source, how to replace it) goes beside the licenses."""
+        import hashlib
+        import zipfile
+        z = io.BytesIO()
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("libffmpeg.dylib", THIN + b"free codecs")
+        data = z.getvalue()
+        staged = os.path.join(self.root, "stage")
+        put(os.path.join(staged, "package.json"), json.dumps({"devDependencies": {"electron": "45.7.0"}}).encode())
+        put(os.path.join(staged, "node_modules", "electron", "package.json"), b'{"version": "45.7.0"}')
+        sums = {"ffmpeg-v45.7.0-darwin-arm64.zip": hashlib.sha256(data).hexdigest()}
+        put(os.path.join(staged, "node_modules", "electron", "checksums.json"), json.dumps(sums).encode())
+        asked = []
+
+        def opener(url, timeout):
+            asked.append(url)
+            return contextlib.closing(io.BytesIO(data))
+        app = fake_app(self.root)
+        with mock.patch("urllib.request.urlopen", opener):
+            got = self.m.swap_ffmpeg(app, staged, "arm64", os.path.join(self.root, "cache"), "156.0.1")
+        self.assertEqual(asked, ["https://github.com/electron/electron/releases/download/v45.7.0/"
+                                 "ffmpeg-v45.7.0-darwin-arm64.zip"])
+        with open(os.path.join(app, self.m.FFMPEG), "rb") as f:
+            self.assertEqual(f.read(), THIN + b"free codecs")
+        self.assertEqual(got["zip"], "ffmpeg-v45.7.0-darwin-arm64.zip")
+        with open(os.path.join(app, "Contents", "Resources", self.m.FFMPEG_NOTE), encoding="utf-8") as f:
+            note = f.read()
+        for words in ("Lesser General Public License version 2.1", "Chromium 156.0.1", "codesign --force --deep --sign -"):
+            self.assertIn(words, note)
+        sums["ffmpeg-v45.7.0-darwin-arm64.zip"] = "0" * 64   # another file than the release's: refused
+        put(os.path.join(staged, "node_modules", "electron", "checksums.json"), json.dumps(sums).encode())
+        platforms.current.rmtree(os.path.join(self.root, "cache"))
+        with mock.patch("urllib.request.urlopen", opener), self.assertRaises(self.m.Refused):
+            self.m.swap_ffmpeg(app, staged, "arm64", os.path.join(self.root, "cache"))
+        os.unlink(os.path.join(app, "Contents", "Resources", self.m.FFMPEG_NOTE))
+        self.assertTrue([b for b in self.m.check_bundle(app, {"min_macos": "13.5", "scheme": "icons8-hub"}, "1.0.0")
+                         if self.m.FFMPEG_NOTE in b])
+
     def test_the_cli_refuses_with_code_2_and_builds_nothing(self):
         out = os.path.join(self.root, "out")
         err = io.StringIO()
@@ -720,7 +762,9 @@ class DeveloperID(unittest.TestCase):
                             ("electron_zip", lambda s, a, c: c), ("assemble", assemble),
                             ("fuses_of", lambda s, a: dict(PLAN["fuses"])), ("make_dmg", make_dmg),
                             ("chromium_of", lambda s, v: {"chromium": "156", "node": "24"}),
-                            ("commit", lambda: "c" * 40), ("dirty", lambda: [])):
+                            ("commit", lambda: "c" * 40), ("dirty", lambda: []),
+                            ("free_ffmpeg", lambda s, a, c: (put(os.path.join(self.root, f"free-{a}.dylib"), THIN + b"free"),
+                                                             f"ffmpeg-v45.6.0-darwin-{a}.zip"))):
             p = mock.patch.object(self.m, name, value)
             p.start()
             self.addCleanup(p.stop)

@@ -472,19 +472,27 @@ def electron_of(staged):
         return got, json.load(f)
 
 
-def electron_zip(staged, arch, cache, opener=urllib.request.urlopen, os_name="darwin"):
+def electron_zip(staged, arch, cache, opener=None, os_name="darwin"):
     """The folder holding electron-v<V>-<os>-<arch>.zip, checked by its sha256 (the locked package's checksums).
     os_name: darwin for the app; linux only for the test that runs the e2e on a packaged app."""
+    version, _ = electron_of(staged)
+    folder = os.path.join(cache, "electron", version, arch if os_name == "darwin" else f"{os_name}-{arch}")
+    release_asset(staged, f"electron-v{version}-{os_name}-{arch}.zip", folder, opener)
+    return folder
+
+
+def release_asset(staged, name, folder, opener=None):
+    """A file of the locked Electron's GitHub release into folder, checked by its sha256 (the locked package's
+    checksums: nothing unchecked goes in); its path."""
+    opener = opener or urllib.request.urlopen
     version, sums = electron_of(staged)
-    name = f"electron-v{version}-{os_name}-{arch}.zip"
     digest = sums.get(name)
     if not digest or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise Refused(f"the electron package names no sum for {name}")
-    folder = os.path.join(cache, "electron", version, arch if os_name == "darwin" else f"{os_name}-{arch}")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name)
     if os.path.exists(path) and fetch.sha256(path) == digest:
-        return folder
+        return path
     url = f"https://github.com/electron/electron/releases/download/v{version}/{name}"
     tmp = path + ".part"
     try:
@@ -503,7 +511,60 @@ def electron_zip(staged, arch, cache, opener=urllib.request.urlopen, os_name="da
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-    return folder
+    return path
+
+
+# Electron's libffmpeg as its release builds it for apps that must not carry patented codecs: the free ones only
+# (VP8/VP9, Opus, Vorbis, Theora, FLAC, WebM/Ogg — no H.264, no AAC), LGPL-2.1, in place of the one inside
+# Electron Framework (built with proprietary_codecs). DMG spec §3, S3
+FFMPEG = os.path.join("Contents", "Frameworks", "Electron Framework.framework", "Versions", "A", "Libraries",
+                      "libffmpeg.dylib")
+FFMPEG_NOTE = "LICENSE.ffmpeg.txt"
+
+
+def free_ffmpeg(staged, arch, cache):
+    """(libffmpeg.dylib of Electron's ffmpeg-v<V>-darwin-<arch>.zip, checked by the locked package's sum; its zip's name)."""
+    import zipfile
+    version, _ = electron_of(staged)
+    name = f"ffmpeg-v{version}-darwin-{arch}.zip"
+    z = release_asset(staged, name, os.path.join(cache, "electron", version, arch))
+    out = os.path.join(os.path.dirname(z), f"libffmpeg-{arch}.dylib")
+    try:
+        with zipfile.ZipFile(z) as f:
+            data = f.read("libffmpeg.dylib")
+    except (zipfile.BadZipFile, KeyError) as e:
+        raise Refused(f"{name}: no libffmpeg.dylib inside ({e})") from None
+    with open(out, "wb") as f:
+        f.write(data)
+    return out, name
+
+
+def swap_ffmpeg(app, staged, arch, cache, chromium=None):
+    """The app's libffmpeg replaced by the free-codec build of its Electron, and its note beside the licenses: where it
+    comes from, its license, where its source is and how a person replaces it. {zip, sha256} for the sheet."""
+    lib, name = free_ffmpeg(staged, arch, cache)
+    target = os.path.join(app, FFMPEG)
+    if not os.path.isfile(target):
+        raise Refused(f"no {FFMPEG} in the app: not Electron's layout")
+    shutil.copy2(lib, target)
+    version, _ = electron_of(staged)
+    with open(os.path.join(app, "Contents", "Resources", FFMPEG_NOTE), "w", encoding="utf-8") as f:
+        f.write(FFMPEG_TEXT.format(name=name, version=version, chromium=chromium or "of this Electron"))
+    return {"zip": name, "sha256": fetch.sha256(target)}
+
+
+FFMPEG_TEXT = """libffmpeg.dylib (Contents/Frameworks/Electron Framework.framework/Libraries)
+
+This app carries FFmpeg as Electron builds it for apps without patented codecs: {name} of the Electron v{version}
+release (https://github.com/electron/electron/releases/tag/v{version}) — the free codecs only (no H.264, no AAC).
+FFmpeg is licensed under the GNU Lesser General Public License version 2.1; its notice is in LICENSES.chromium.html.
+
+Source: the FFmpeg of Chromium {chromium} that Electron v{version} is built on —
+https://chromium.googlesource.com/chromium/third_party/ffmpeg (the revision Chromium's DEPS names for that version).
+
+To use a library of your own: put your libffmpeg.dylib in place of this one and sign the app again ad hoc, without
+the hardened runtime: codesign --force --deep --sign - /Applications/Hub.app
+"""
 
 
 def node_json(staged, *args, timeout=600):
@@ -651,6 +712,8 @@ def check_bundle(app, want, version, bound=False, check=False):
         p = os.path.join(res, name)
         if not os.path.isfile(p) or os.path.getsize(p) < 200:
             bad.append(f"no Contents/Resources/{name}: Electron's and Chromium's licenses go inside the app")
+    if not os.path.isfile(os.path.join(res, FFMPEG_NOTE)):   # the free libffmpeg's origin, license and source
+        bad.append(f"no Contents/Resources/{FFMPEG_NOTE}: the app's libffmpeg is not the free-codec build")
     if os.path.isdir(os.path.join(res, SEED)):
         bad += check_seed(res)
     return bad + check_carried(res, bound)
@@ -757,9 +820,10 @@ def build_one(a, arch, staged, want, s, keychain, work):
         desktop_dmg.make_icon(icon)
     check = bool(a.only_hub)
     app = assemble(staged, out, arch, a.version, a.mode, zip_dir, icon, a.script, check=check, sign=a.sign)
+    ffmpeg = swap_ffmpeg(app, staged, arch, a.cache, getattr(a, "chromium", None))   # before any signature
     got = fuses_of(staged, app)
     bad = check_bundle(app, want, a.version, a.bound, check=check) + check_fuses(got, want["fuses"])
-    part = {"platform": platform_of(arch), "fuses": got}
+    part = {"platform": platform_of(arch), "fuses": got, "ffmpeg": ffmpeg}
     if bad:
         raise Refused(f"{platform_of(arch)}: " + "; ".join(bad))
     seeded = with_seed(a, arch, app, work, part) if a.seed_from else None
@@ -898,6 +962,7 @@ def build(a):
         if s:
             keychain = Keychain(s, work)
         sheet = new_sheet(a, s, want, staged, version)
+        a.chromium = sheet.get("chromium")   # named in the note of the free libffmpeg (its source)
         for arch in a.arch:
             sheet["builds"][platform_of(arch)] = build_one(a, arch, staged, want, s, keychain, work)
         if a.kit:
