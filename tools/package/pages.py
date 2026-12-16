@@ -4,7 +4,7 @@ folders; it publishes nothing — the pages go out as one commit of their branch
 `tools/package/upload.py <account>/<repo> <tag> <files>`, on the owner's word.
 
   python3 tools/package/pages.py <the factory's out of an open tag> --out DIR --base URL --assets URL
-        --relay FILE|none --privacy FILE|none [--notes FILE] [--min FILE]
+        --relay FILE|none --privacy FILE|none --desktop desktop-vX.Y.Z|none [--notes FILE] [--min FILE]
 
 --base — the pages' address (https://<account>.github.io/<repo>); --assets — where the release's files are downloaded
 from (https://github.com/<account>/<repo>/releases/download/<tag>). In the factory's out (`factory.py <tag> --flavor
@@ -30,6 +30,11 @@ DIR/pages/:
                             of plain HTML the operator keeps — it carries the company's contacts, which the open tree
                             does not; mobile/store/privacy.md is its text). Every release names it or says `none`: the
                             pages are written whole, a release without it would drop the stores' policy address
+  index.html, download/mac-arm64/, download/mac-x64/
+                            the front page (tools/package/pages_site.py): the Mac app's download first, the line under
+                            it; download/mac-<arch>/ sends to the .dmg of --desktop, the app's newest release — README
+                            links it, so a new app release changes no text. Every release names it or says `none` (no
+                            front page): the pages are written whole
   min.json                  the open build's minimum (--min: a file of {"open": {...}}, as upload.py min writes it), else {}
   .nojekyll                 the pages are served as they are
 DIR/release/<the environment archives>   the files of the GitHub release of the tag (hard links where it can)
@@ -50,6 +55,8 @@ import time
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pages_site  # noqa: E402 — the front page and the Mac app's download (--desktop)
 SCRIPTS = ("install.sh", "install.ps1")
 RELAY_SCRIPT = "relay.sh"   # relay/install.sh of the layer, on the pages
 RELAY_MARKS = (b"@@HUB_RELAY_REPO@@", b"@@HUB_RELAY_TAG@@")
@@ -264,10 +271,25 @@ def privacy_page(path):
     return data
 
 
-def write(release_dir, out, base, assets, notes="", minimum=None, now=None, relay=None, privacy=None):
+def min_of(minimum):
+    """min.json of --min: the file's {"open": {...}}, or {} without one."""
+    if minimum is None:
+        return {}
+    try:
+        with open(minimum, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Refused(f"--min {minimum}: {e}") from None
+    if not (isinstance(doc, dict) and set(doc) <= {"open"}):
+        raise Refused("--min: {\"open\": {...}} — the pages are the open build's only")
+    return doc
+
+
+def write(release_dir, out, base, assets, notes="", minimum=None, now=None, relay=None, privacy=None, desktop=None):
     """The pages and the release's files of the factory's out of an open tag into out/pages and out/release (relay —
-    relay_doc's {"invite"} for v1/relay.json, None — none; privacy — privacy_page's bytes, None — none). -> the summary: {version, tag, pages: [relative paths],
-    release: [names]}."""
+    relay_doc's {"invite"} for v1/relay.json, None — none; privacy — privacy_page's bytes, None — none; desktop —
+    pages_site.desktop_tag's (tag, version) of the Mac app's release for the front page, None — none). -> the summary:
+    {version, tag, pages: [relative paths], release: [names]}."""
     base, assets = address(base, "--base"), address(assets, "--assets")
     try:
         with open(os.path.join(release_dir, "release.json"), encoding="utf-8") as f:
@@ -305,16 +327,11 @@ def write(release_dir, out, base, assets, notes="", minimum=None, now=None, rela
         raise Refused(f"release.json: the environments' runtime {summary.get('runtime')!r} is below the layer's "
                       f"{need}")
     texts = scripts(layer_file)
-    if minimum is None:
-        min_doc = {}
-    else:
-        try:
-            with open(minimum, encoding="utf-8") as f:
-                min_doc = json.load(f)
-        except (OSError, ValueError) as e:
-            raise Refused(f"--min {minimum}: {e}") from None
-        if not (isinstance(min_doc, dict) and set(min_doc) <= {"open"}):
-            raise Refused("--min: {\"open\": {...}} — the pages are the open build's only")
+    min_doc = min_of(minimum)
+    try:
+        front = pages_site.site(desktop, assets, base)
+    except pages_site.Refused as e:
+        raise Refused(str(e)) from None
     pages, release = os.path.join(out, "pages"), os.path.join(out, "release")
     for folder in (pages, release):
         if os.path.isdir(folder):
@@ -330,7 +347,9 @@ def write(release_dir, out, base, assets, notes="", minimum=None, now=None, rela
     if relay:
         _write(os.path.join(pages, "v1", "relay.json"), json.dumps(relay, indent=1).encode() + b"\n")
     if privacy:
-        _write(os.path.join(pages, "privacy", "index.html"), privacy)
+        front["privacy/index.html"] = privacy
+    for rel, data in front.items():
+        _write(os.path.join(pages, *rel.split("/")), data)
     os.makedirs(os.path.join(pages, "v1", "layer"))
     _place(layer_file, os.path.join(pages, "v1", "layer", arc["name"]))
     _write(os.path.join(pages, "min.json"), json.dumps(min_doc, ensure_ascii=False, indent=1).encode() + b"\n")
@@ -354,6 +373,8 @@ def main(argv=None):
     ap.add_argument("--min", help="a file with the open build's minimum: {\"open\": {...}}")
     ap.add_argument("--relay", required=True, help="a file with the public relay's line (relay/server.py open), or none")
     ap.add_argument("--privacy", required=True, help="the phone app's privacy policy, a page of plain HTML, or none")
+    ap.add_argument("--desktop", required=True,
+                    help="the Mac app's newest release desktop-v<X.Y.Z> for the front page's download, or none")
     a = ap.parse_args(argv)
     try:
         notes = ""
@@ -361,8 +382,8 @@ def main(argv=None):
             with open(a.notes, encoding="utf-8") as f:
                 notes = f.read().strip()
         got = write(a.release, a.out, a.base, a.assets, notes, a.min, relay=relay_doc(a.relay),
-                    privacy=privacy_page(a.privacy))
-    except (Refused, OSError) as e:
+                    privacy=privacy_page(a.privacy), desktop=pages_site.desktop_tag(a.desktop))
+    except (Refused, pages_site.Refused, OSError) as e:
         print(f"pages.py: {e}", file=sys.stderr)
         return 1
     print(f"{got['version']}: the pages in {os.path.join(a.out, 'pages')} ({len(got['pages'])} files), the release's "
