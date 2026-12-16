@@ -386,7 +386,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let self, self.isLive(e), e.asking == ask else { return }
             // (a failure the screen says already, a page that was on the screen, a hub that answered a hello asked again:
             // nothing — HelloLimit)
-            let l = e.window.loading
+            let l: LoadingView = e.window.loading
             guard let why = beside ? e.limit.due(covering: l.covering, failed: l.stage == .failed, seen: l.seen)
                     : "unreachable" else {
                 // after an early failure the open was answered already: the hello is over (its asking again too)
