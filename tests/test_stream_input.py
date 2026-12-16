@@ -118,7 +118,10 @@ class DeafEngine(unittest.TestCase):
         t.start()
 
         def end():
+            # the ticks end first: a process killed under a running tick is brought up again by it, and the test would
+            # go on with that new process (its writer not started yet) instead of the one that does not read
             stop.set()
+            t.join(5)
             if t.is_alive():   # the old code: the tick is stuck in the write until that process dies
                 for p in list(self.hub.host.procs.values()):
                     if p.popen.poll() is None:
@@ -153,7 +156,8 @@ class DeafEngine(unittest.TestCase):
         self.cli("message.received", to="b", text="second")
         self.assertTrue(self.wait(lambda: any(m["state"] == "delivered" for m in self.mine("b", "second"))),
                         "session b got nothing while a does not read")
-        self.assertGreater(ticks[0] - before, 3)
+        # the ticks go on while a does not read (b may be delivered within the first of them: they are counted on)
+        self.assertTrue(self.wait(lambda: ticks[0] - before > 3), "the tick stood")
         end()
         # a stop does not wait for the stuck write: the process ends, and its writer with it
         proc, said = self.hub.host.procs["a"], []
