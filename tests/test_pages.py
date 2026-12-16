@@ -8,6 +8,7 @@ import tests  # noqa: F401 - keeps the machine's settings out
 import base64
 import hashlib
 import importlib.util
+import contextlib
 import io
 import json
 import os
@@ -15,7 +16,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 import platforms
 
@@ -310,14 +313,25 @@ class Write(unittest.TestCase):
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, stdin=quiet)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("--desktop", r.stderr)
-            r = subprocess.run(cmd + ["--desktop", "desktop-v0.4.2"], capture_output=True, text=True, timeout=200,
-                               stdin=quiet)   # no such release on GitHub (or no network here): nothing written
-            self.assertEqual(r.returncode, 1, r.stderr)
-            self.assertIn("is not published", r.stderr)
-            self.assertFalse(os.path.exists(os.path.join(self.out, "pages", "download")))
             r = subprocess.run(cmd + ["--desktop", "v0.4.2"], capture_output=True, text=True, timeout=60, stdin=quiet)
             self.assertEqual(r.returncode, 1)
             self.assertIn("desktop-v<X.Y.Z>", r.stderr)
+        # in this process, GitHub answered by a stand-in: no request leaves the machine
+        args = cmd[2:] + ["--desktop", "desktop-v0.4.2"]
+        for out_there, code in ((False, 1), (True, 0)):
+            def urlopen(req, timeout, out_there=out_there):
+                if not out_there:
+                    raise OSError("HTTP Error 404: Not Found")
+                return contextlib.nullcontext(types.SimpleNamespace(status=200))
+            err = io.StringIO()
+            with mock.patch("urllib.request.urlopen", urlopen), contextlib.redirect_stderr(err), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.pages.main(args), code, err.getvalue())
+            written = os.path.join(self.out, "pages", "download", "mac-x64", "index.html")
+            self.assertEqual(os.path.isfile(written), out_there)
+            self.assertEqual(os.path.isfile(os.path.join(self.out, "pages", "index.html")), out_there)
+            if not out_there:
+                self.assertIn("is not published", err.getvalue())
 
     def test_a_release_names_the_privacy_page_or_none(self):
         with open(os.devnull, "w") as quiet:

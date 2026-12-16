@@ -1216,8 +1216,12 @@ def git_rev(what):
 
 def claimed_elsewhere(sha):
     """kit --commit names the core's commit of an archive's one-commit repo (the Mac bridge's), which has no such
-    commit. A checkout that has it is built of HEAD: there --commit must be HEAD. -> a refusal, or None."""
+    commit. A checkout that has it is built of HEAD: there --commit must be HEAD; one without it must be such an
+    archive — a single commit of no parent (else a mistyped or unfetched commit would be named). -> a refusal, or None."""
     if not git_rev(f"{sha}^{{commit}}"):
+        if git_rev("HEAD^"):
+            return (f"--commit {sha[:12]}: no such commit here, and this checkout is no archive of one (its HEAD has a "
+                    "parent) — the build would name a commit it is not made of")
         return None
     head = commit()
     if head == sha:
