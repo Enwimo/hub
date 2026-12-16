@@ -57,10 +57,15 @@ function later(ms) {
 }
 
 // -> the status of the app's answer, 0 — none
+// every write is numbered, later ones higher (by the clock: a page started later numbers higher still): on the way out
+// two writes of a name may be on their way at once, and the app lets the older one go if it comes last (X-Hub-Order)
+let order = 0;
+export const nextOrder = () => (order = Math.max(order + 1, Date.now() * 1000));
 function send(name, text, keepalive) {
   const url = `${KV}/${encodeURIComponent(name)}`;
-  const init = text == null ? { method: "DELETE", headers: HEADERS, keepalive }
-    : { method: "PUT", headers: { ...HEADERS, "Content-Type": "text/plain;charset=utf-8" }, body: text, keepalive };
+  const headers = { ...HEADERS, "X-Hub-Order": String(nextOrder()) };
+  const init = text == null ? { method: "DELETE", headers, keepalive }
+    : { method: "PUT", headers: { ...headers, "Content-Type": "text/plain;charset=utf-8" }, body: text, keepalive };
   return fetch(url, init).then((r) => r.status, () => 0);
 }
 

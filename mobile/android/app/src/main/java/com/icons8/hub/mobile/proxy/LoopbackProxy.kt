@@ -175,7 +175,8 @@ class LoopbackProxy(
         val a = when {
             !to.web -> AppRoutes.Answer(404, "{\"error\":\"not_found\"}".toByteArray())   // Files' origin keeps nothing
             req.stream != null -> AppRoutes.Answer(413, "{\"error\":\"too_big\"}".toByteArray())
-            else -> AppRoutes.answer(data, null, req.method, req.target, req.body, req.header("X-Hub") != null)
+            else -> AppRoutes.answer(data, null, req.method, req.target, req.body, req.header("X-Hub") != null,
+                AppRoutes.order(req.header(AppRoutes.ORDER)))
         }
         val h = mutableListOf("Content-Length" to a.body.size.toString(), "Cache-Control" to "no-store")
         a.type?.let { h += "Content-Type" to it }

@@ -41,7 +41,8 @@ const tab = async (cur = 'a') => {
   t.addEventListener = (e, fn) => { (t.on[e] ||= []).push(fn); };
   t.dispatchEvent = (e) => { t.events.push(e.type); };
   t.appData = app.on;
-  t.appLoad = async (names) => Object.fromEntries(names.filter((n) => app.kept.has(n)).map((n) => [n, app.kept.get(n)]));
+  // app.gate — a promise the app's answer waits for (a slow start: the page writes before the copy comes)
+  t.appLoad = async (names) => { await app.gate; return Object.fromEntries(names.filter((n) => app.kept.has(n)).map((n) => [n, app.kept.get(n)])); };
   t.appPut = (name, text, delay) => { app.puts.push([name, text, delay]); if (text == null) app.kept.delete(name); else app.kept.set(name, text); };
   tabs.push(t);
   globalThis.__tab = t;
@@ -331,6 +332,27 @@ assert.deepEqual(t.m.unsent.get('a'), {sig: 's', client_id: 'c1'});
 assert.equal(t.m.sending.left().c2.text, 'on its way');
 assert.ok(t.events.includes('hub-sending'), 'the composer is told to ask the core about it');
 assert.equal(stored('hub.drafts').a.text, 'typed before the app was killed');   // back in the storage as well
+""")
+
+    def test_in_the_app_a_lost_storage_written_before_the_apps_copy_came_still_gets_it_back_without_the_removed(self):
+        # review of 16.12: the page wrote before the app's copy came (typed a new draft, sent one) — the storage looked
+        # kept, the copy was not taken and the page's few changes overwrote the app's whole map: the other drafts lost
+        self.js(r"""
+app.on = true;
+let t = await tab();
+t.set('a', 'kept draft'); t.set('b', 'goes out'); t.set('c', 'stays too'); tick(500);
+store.clear();                                             // WebView's storage of the page lost
+let open;
+app.gate = new Promise((r) => { open = r; });              // the app answers late
+t = await tab();
+t.set('d', 'typed at the start'); tick(500);               // a new draft before the copy came
+t.set('b', 'typed in b anew'); tick(500); t.set('b', '');  // and b's field written and sent meanwhile
+assert.equal(JSON.parse(app.kept.get('hub.drafts')).a.text, 'kept draft', 'nothing went to the app before its copy was read');
+open();
+for (let i = 0; i < 6; i++) await new Promise((r) => queueMicrotask(r));   // the copy's answer reaches the page
+assert.deepEqual(Object.keys(stored('hub.drafts')).sort(), ['a', 'c', 'd']);   // the copy under this page's changes, b not back
+assert.deepEqual(Object.keys(JSON.parse(app.kept.get('hub.drafts'))).sort(), ['a', 'c', 'd']);
+assert.equal(t.S.drafts.a, 'kept draft');
 """)
 
     def test_in_the_app_a_draft_removed_in_the_storage_never_comes_back_from_the_apps_copy(self):

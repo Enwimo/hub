@@ -423,7 +423,7 @@ final class LoopbackProxy {
             a = AppRoutes.Answer(status: 413, body: Data(#"{"error":"too_big"}"#.utf8))
         } else {
             a = AppRoutes.answer(data, nil, method: req.method, target: req.target, body: req.body,
-                                 marked: req.header("X-Hub") != nil)
+                                 marked: req.header("X-Hub") != nil, order: AppRoutes.order(req.header(AppRoutes.orderHeader)))
         }
         var h: [Header] = [("Content-Length", String(a.body.count)), ("Cache-Control", "no-store")]
         if let t = a.type { h.append(("Content-Type", t)) }

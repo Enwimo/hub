@@ -46,12 +46,21 @@ public final class DataStore {
         return out
     }
 
-    /// Kept, on the disk, before it returns; the earlier value of the name goes.
-    public func put(_ name: String, _ value: Data) throws {
+    // the order of the latest change of each name (the page numbers its writes): two writes of a name on their way at
+    // once — on the page's way out the newer one does not wait for the older — may come in either order; the older one
+    // coming last changes nothing. In memory: a new window is a new page, its numbers (by its clock) are higher
+    private var orders: [String: Int64] = [:]
+
+    private func late(_ name: String, _ order: Int64) -> Bool { order > 0 && order < (orders[name] ?? 0) }
+
+    /// Kept, on the disk, before it returns; the earlier value of the name goes. `order` — the change's number from the
+    /// page (0: none): one older than the name's latest change is let go, as done.
+    public func put(_ name: String, _ value: Data, order: Int64 = 0) throws {
         lock.lock()
         defer { lock.unlock() }
         guard Self.valid(name) else { throw Failure.badName }
         guard value.count <= Self.valueMax else { throw Failure.tooBig }
+        if late(name, order) { return }
         let others = kept().filter { $0 != name }.reduce(0) { $0 + max(0, size(file($1)) - Self.overhead) }
         guard others + value.count <= Self.totalMax else { throw Failure.full }
         do {
@@ -62,18 +71,21 @@ public final class DataStore {
         } catch {
             throw Failure.disk
         }
+        if order > 0 { orders[name] = order }
     }
 
-    public func delete(_ name: String) throws {
+    public func delete(_ name: String, order: Int64 = 0) throws {
         lock.lock()
         defer { lock.unlock() }
         guard Self.valid(name) else { throw Failure.badName }
+        if late(name, order) { return }
         do {
             try FileManager.default.removeItem(at: file(name))
             syncDir()
         } catch {
             if FileManager.default.fileExists(atPath: file(name).path) { throw Failure.disk }   // still there: say so
         }
+        if order > 0 { orders[name] = order }
     }
 
     /// Every value of the hub (its key is the caller's to drop first).

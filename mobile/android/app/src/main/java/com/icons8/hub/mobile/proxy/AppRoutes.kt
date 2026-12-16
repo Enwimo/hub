@@ -24,6 +24,11 @@ object AppRoutes {
     const val PREFIX = "/__app/"
     /** The names one GET may ask for. */
     const val MOST_NAMES = 200
+    /** The page's number of a change (appdata.js): the older of two writes of a name never lands over the newer. */
+    const val ORDER = "X-Hub-Order"
+
+    /** A request's order (its X-Hub-Order), 0 when it has none or it is not a number. */
+    fun order(header: String?): Long = header?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
 
     class Answer(val status: Int, val body: ByteArray = ByteArray(0), val headers: List<Pair<String, String>> = emptyList()) {
         val type get() = if (body.isEmpty()) null else "application/json"
@@ -37,16 +42,18 @@ object AppRoutes {
         listOf(Outbox.KEPT_HEADER to "kept"))
 
     /** `marked`: the request carries X-Hub, as the hub wants of every change (a form or a link of another origin cannot
-     *  set it): a change without it is refused, 403. */
-    fun answer(store: DataStore?, outbox: Outbox?, method: String, target: String, body: ByteArray?, marked: Boolean): Answer {
+     *  set it): a change without it is refused, 403. `order` — X-Hub-Order of a change of /__app/kv (DataStore.put),
+     *  0 when there is none. */
+    fun answer(store: DataStore?, outbox: Outbox?, method: String, target: String, body: ByteArray?, marked: Boolean,
+               order: Long = 0): Answer {
         val path = target.substringBefore('?')
         if (method != "GET" && !marked) return error(403, "x_hub")
-        if (path == "/__app/kv" || path.startsWith("/__app/kv/")) return store?.let { kv(it, method, path, target, body) } ?: error(404, "not_found")
+        if (path == "/__app/kv" || path.startsWith("/__app/kv/")) return store?.let { kv(it, method, path, target, body, order) } ?: error(404, "not_found")
         if (path == "/__app/outbox" || path.startsWith("/__app/outbox/")) return outbox?.let { outbox(it, method, path) } ?: error(404, "not_found")
         return error(404, "not_found")
     }
 
-    private fun kv(store: DataStore, method: String, path: String, target: String, body: ByteArray?): Answer {
+    private fun kv(store: DataStore, method: String, path: String, target: String, body: ByteArray?, order: Long): Answer {
         if (path == "/__app/kv") {
             if (method != "GET") return error(405, "method")
             val q = target.substringAfter('?', "").split('&').map { it.split('=', limit = 2) }
@@ -61,8 +68,8 @@ object AppRoutes {
         if (method in setOf("PUT", "DELETE") && !pageName(name)) return error(400, "bad_name")
         return try {
             when (method) {
-                "PUT" -> { store.put(name, body ?: ByteArray(0)); Answer(204) }
-                "DELETE" -> { store.delete(name); Answer(204) }
+                "PUT" -> { store.put(name, body ?: ByteArray(0), order); Answer(204) }
+                "DELETE" -> { store.delete(name, order); Answer(204) }
                 else -> error(405, "method")
             }
         } catch (e: DataStore.BadName) {
