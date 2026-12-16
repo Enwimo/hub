@@ -415,6 +415,45 @@ class Run:
         left = [os.path.join(d, n) for d, _, fs in os.walk(downloads) for n in fs]
         self.check("download from Files: no file left after the share sheet", not left, str(left)[:500])
 
+    def vault_py(self, code):
+        """Python of the stand's hub (its state, settings and pylib) — the vault as its page process opens it."""
+        env = {**os.environ, "HUB_STATE_DIR": os.path.join(self.tmp, "state"), "HUB_CONFIG_DIR": os.path.join(self.tmp, "cfg"),
+               "PYTHONPATH": os.pathsep.join(p for p in (os.environ.get("PYTHONPATH"), CORE) if p)}
+        return subprocess.run([PY, "-c", code], cwd=CORE, env=env, capture_output=True, text=True, timeout=120)
+
+    def secret_card(self):
+        """A secret card in the window (core/secretcard.py): the stand's session asks, the value typed on the phone goes
+        into the stand's vault, and the journal and the stand's logs hold no trace of it. A Mac account the vault cannot
+        keep a key in (no login Keychain) skips it, said."""
+        state = os.path.join(self.tmp, "state")
+        if os.path.isdir(self.pylib) and not os.path.exists(os.path.join(state, "pylib")):
+            shutil.copytree(self.pylib, os.path.join(state, "pylib"))   # the vault looks for its library there
+        ready = self.vault_py("from modules.secrets import vault; import os; d = os.environ['HUB_STATE_DIR']; "
+                              "vault.save(d, 'probe-key', password='probe-1234'); vault.remove(d, 'probe-key'); print('ok')")
+        if ready.stdout.strip() != "ok":
+            self.log("secret card: skipped — the vault keeps no key here:", (ready.stderr or ready.stdout)[-300:])
+            return
+        sys.path.insert(0, CORE)
+        from core import journal
+        j = journal.Journal(os.path.join(state, "journal.jsonl"))
+        # a name of its own (the seed's sessions are maps-NN): the UI test finds its row by it
+        j.append("session.requested", "keyprobe", {"session_id": "s-kp", "cwd": "/w", "channel": "cli", "owner": True})
+        j.append("session.started", "keyprobe", {"session_id": "s-kp"})
+        j.append("secret.asked", "keyprobe", {"item": "maps-key", "why": "call the maps API", "sites": [], "commands": True,
+                                             "channel": "session", "owner": False, "sender": "keyprobe"})
+        value = "zq" + "7" * 14 + "probe"
+        self.env_extra = {"TEST_RUNNER_HUB_E2E_SECRET": value}
+        try:
+            self.ui("test50SecretCard")
+        finally:
+            self.env_extra = {}
+        got = self.vault_py("from modules.secrets import vault; import os; "
+                            "print(vault.value(os.environ['HUB_STATE_DIR'], 'maps-key', 'password'))")
+        self.check("secret card: the typed value in the vault", got.stdout.strip() == value, got.stderr[-300:])
+        holders = [os.path.join(d, n) for d, _, fs in os.walk(self.tmp) for n in fs
+                   if n.endswith((".log", ".jsonl")) and value in open(os.path.join(d, n), errors="replace").read()]
+        self.check("secret card: no log or journal holds the value", not holders, str(holders)[:500])
+
     def window_probe(self):
         """The hub's window as the page sees it: no bridge, a secure context, Files on the proxy's second port, the
         launch secret, the microphone without the camera, the app's User-Agent mark."""
@@ -473,6 +512,7 @@ class Run:
         self.ui("test49bBackFromUsageAfterThePageCameBack")
 
         self.window_probe()
+        self.secret_card()
 
         open(os.path.join(self.tmp, "requests.log"), "w").close()
         self.ui("test3WindowPage")
