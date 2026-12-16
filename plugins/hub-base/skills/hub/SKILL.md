@@ -61,7 +61,9 @@ hub send-file <path>… "<caption>"               # files to the owner (several 
 
 Need a browser — `hub tools request browser:<name> "<why>"` (name — in `hub tools list`; the hub gives such work to a
 session); don't start Chrome yourself or touch its profile. Risky tools (money, prod, outside sending, their mail) need
-their yes — the core asks them with a card, not you; meanwhile do what you can.
+their yes — the core asks them with a card, not you; meanwhile do what you can. A skill or plugin the hub has (the owner
+named it, you found its files) — `hub tools request` it, don't read its SKILL.md from the disk instead or ask with your
+own card; a Claude/Codex plugin only through the hub, never `codex plugin add` / `claude plugin install`.
 
 **A new repo — get acquainted first**. Before the first edit or command that changes anything: read its `CLAUDE.md` and
 `AGENTS.md` in full and what they point to (`docs/`, `.harness/`, README), `.claude/rules` and the project's skills
