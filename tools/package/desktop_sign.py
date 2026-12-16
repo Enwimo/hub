@@ -43,7 +43,7 @@ BUNDLE_ID = "com.icons8.hub.desktop"   # the one app this signer signs (a check 
 LAUNCHERS = {"com.hub-core": "Agents Hub"}
 SEED = "seed"
 # a release's .dmg (desktop.py base_name): what --dmg takes
-DMG_NAME = re.compile(r"Hub-\d+\.\d+\.\d+-mac-(arm64|x64)\.dmg")
+DMG_NAME = re.compile(r"Hub-(\d+\.\d+\.\d+)-mac-(arm64|x64)\.dmg")
 NOTARY_WAIT = "2h"
 # the Mach-O magic numbers, kept here (as core/appcode.MACHO): this file is copied alone to the Mac that signs
 MAGIC = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbf"}
@@ -314,7 +314,10 @@ def kit_shape(doc):
         return False
     if not kit_launchers(doc.get("launchers", [])):
         return False
-    return isinstance(doc.get("apps"), list) and bool(doc["apps"]) and all(kit_app(x) for x in doc["apps"])
+    if not isinstance(doc.get("apps"), list) or not doc["apps"] or not all(kit_app(x) for x in doc["apps"]):
+        return False
+    names = [x["name"] for x in doc["apps"] + doc.get("launchers", [])]
+    return len(names) == len(set(names))   # each unpacks into a folder of its name
 
 
 def kit_launchers(launchers):
@@ -399,8 +402,8 @@ def sign_one(item, bundle, signed_with, reasons, team, identity, profile, out, w
 
 def sign_kit(kit, profile, identity_name=None, keep=False, team=None):
     """Sign, notarize, staple and check every app of the kit; signed.json's document. profile: notarytool's sign-in
-    (auth_of); team: the Team ID this signer signs for — the kit must name the same (the signing pipeline passes its
-    own; a Mac with the certificate may leave it to the kit). Every app is checked before the certificate is touched."""
+    (auth_of); team: the Team ID this signer signs for — the kit must name the same (sign.py's --team, required there;
+    None only for a caller that already holds the kit's team). Every app is checked before the certificate is touched."""
     doc = read_kit(kit)
     if team and doc["team"] != team:
         raise BadKit(f"{kit}: kit.json names the team {doc['team']}, this signer signs for {team}")
@@ -446,20 +449,44 @@ def app_of_team(app, team):
 def dmg_problems(dmg, team, work):
     """[problem] of a .dmg given to sign: a release's name, and inside it nothing but one Hub.app of the team (an
     Applications link and hidden files of the image's look beside it)."""
-    if not DMG_NAME.fullmatch(os.path.basename(dmg)):
+    named = DMG_NAME.fullmatch(os.path.basename(dmg))
+    if not named:
         return [f"{os.path.basename(dmg)}: not the name of a release's .dmg"]
     mount = tempfile.mkdtemp(prefix="dmg-", dir=work)
     run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noverify", "-mountpoint", mount, dmg])
     try:
-        names = [n for n in os.listdir(mount) if not n.startswith(".")]
-        stray = [n for n in names if n not in (NAME + ".app", "Applications")]
-        if NAME + ".app" not in names or stray:
-            return [f"{os.path.basename(dmg)}: holds {sorted(names)}, not one {NAME}.app"]
-        if "Applications" in names and not os.path.islink(os.path.join(mount, "Applications")):
-            return [f"{os.path.basename(dmg)}: Applications is not a link"]
-        return [f"{os.path.basename(dmg)}: {b}" for b in app_of_team(os.path.join(mount, NAME + ".app"), team)]
+        bad = dmg_layout(mount)
+        app = os.path.join(mount, NAME + ".app")
+        if not bad and app_version(app) != named.group(1):
+            bad = [f"the app inside is {app_version(app)!r}, the image is named {named.group(1)}"]
+        bad = bad or app_of_team(app, team)
+        return [f"{os.path.basename(dmg)}: {b}" for b in bad]
     finally:
         run(["hdiutil", "detach", mount], check=False)
+
+
+# what a release image holds beside Hub.app (dmgbuild's look and what macOS keeps of a volume): nothing else, hidden or not
+DMG_HIDDEN = (".background", ".DS_Store", ".VolumeIcon.icns", ".fseventsd", ".Trashes")
+
+
+def dmg_layout(mount):
+    """[problem] of a mounted image's top: one Hub.app, the link to /Applications, the hidden files of DMG_HIDDEN."""
+    names = sorted(os.listdir(mount))
+    stray = [n for n in names if n not in (NAME + ".app", "Applications") + DMG_HIDDEN]
+    if NAME + ".app" not in names or stray:
+        return [f"holds {names}, not one {NAME}.app"]
+    link = os.path.join(mount, "Applications")
+    if os.path.lexists(link) and (not os.path.islink(link) or os.readlink(link) != "/Applications"):
+        return ["Applications is not the link to /Applications"]
+    return []
+
+
+def app_version(app):
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            return plistlib.load(f).get("CFBundleShortVersionString")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
 
 
 def sign_dmgs(folder, profile, team, identity_name=None, keep=False):
@@ -482,6 +509,9 @@ def sign_dmgs(folder, profile, team, identity_name=None, keep=False):
             dmg = os.path.join(out, name)
             shutil.copy2(src, dmg)
             run(["codesign", "--force", "--sign", identity, "--timestamp", dmg], timeout=600)
+            got = codesign_info(dmg)   # an --identity of another team would sign it so: never notarized then
+            if got["signature"] != "developer-id" or got["team"] != team:
+                raise Refused(f"{name}: signed {got['signature']} of team {got['team']}, not the Developer ID of {team}")
             sid = notarize(dmg, auth_of(profile), out, name)
             run(["xcrun", "stapler", "staple", dmg])
             done["dmgs"].append({"name": name, "size": os.path.getsize(dmg), "sha256": sha256(dmg), "notarized": sid,
@@ -522,8 +552,7 @@ def notary_auth(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="sign.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("kit", help="the kit's folder, or with --dmg a folder of release .dmg files")
-    ap.add_argument("--team", help="the Team ID this signer signs for (the pipeline's own): a kit naming another is "
-                                   "refused; required with --dmg")
+    ap.add_argument("--team", help="the Team ID this signer signs for (required): a kit naming another is refused")
     ap.add_argument("--dmg", action="store_true", help="sign the release's .dmg files of the folder")
     ap.add_argument("--notary-profile", help="the profile `xcrun notarytool store-credentials` made")
     ap.add_argument("--notary-key", help="an App Store Connect API key (.p8) instead of a profile")
@@ -537,8 +566,9 @@ def main(argv=None):
         print("sign.py: only a Mac signs (codesign, notarytool, ditto)", file=sys.stderr)
         return 2
     try:
-        if a.dmg and not re.fullmatch(r"[A-Z0-9]{10}", a.team or ""):
-            raise BadKit("--dmg needs --team, the Team ID (10 letters and digits)")
+        if not re.fullmatch(r"[A-Z0-9]{10}", a.team or ""):
+            raise BadKit("--team: the Team ID this signer signs for (10 letters and digits) — a kit naming another is "
+                         "refused")
         auth = notary_auth(a)
         if a.dmg:
             done = sign_dmgs(os.path.abspath(a.kit), auth, a.team, a.identity, a.keep_work)

@@ -1085,6 +1085,13 @@ class DeveloperID(unittest.TestCase):
             self.signer(kit).sign_kit(kit, "hub-notary", team=TEAM)
         self.assertIn("not the file kit.json names", str(e.exception))
         self.assertEqual(self.signing_calls(), [])   # the first app was not signed either
+        with open(os.path.join(kit, "kit.json")) as f:
+            doc = json.load(f)
+        doc["launchers"] = [{**doc["apps"][0], "bundle_id": "com.hub-core"}]   # two entries of one name
+        with open(os.path.join(kit, "kit.json"), "w") as f:
+            json.dump(doc, f)
+        with self.assertRaises(signer.BadKit):
+            signer.read_kit(kit)
 
     def test_an_app_of_another_identifier_in_a_kit_is_not_signed(self):
         import tarfile
@@ -1162,6 +1169,25 @@ class DeveloperID(unittest.TestCase):
                 signer.sign_dmgs(folder, "hub-notary", TEAM)
             self.assertIn("evil.sh", str(e.exception))
             self.assertEqual(self.signing_calls(), [c for c in self.signing_calls() if c[0] == "xcrun"])   # no codesign
+        for extra in (".payload.sh", "Applications"):   # hidden or not, only Hub.app, the link and the image's look
+            with mock.patch.dict(os.environ, {"FAKE_DMG_APP": os.path.join(app, "Hub.app"), "FAKE_DMG_EXTRA": extra}):
+                with self.assertRaises(signer.Refused):   # (Applications here is a file, not the link)
+                    signer.sign_dmgs(folder, "hub-notary", TEAM)
+        other = os.path.join(self.root, "dmgs-other")
+        put(os.path.join(other, "Hub-1.2.0-mac-arm64.dmg"), b"an image")   # named for another version than inside
+        with mock.patch.dict(os.environ, {"FAKE_DMG_APP": os.path.join(app, "Hub.app")}):
+            with self.assertRaises(signer.Refused) as e:
+                signer.sign_dmgs(other, "hub-notary", TEAM)
+        self.assertIn("named 1.2.0", str(e.exception))
+        real = signer.codesign_info   # an identity of another team signs the image: refused before notarization
+        with mock.patch.dict(os.environ, {"FAKE_DMG_APP": os.path.join(app, "Hub.app")}), \
+                mock.patch.object(signer, "codesign_info", lambda p: {**real(p), "team": "ZZZZZ99999"}
+                                  if p.endswith(".dmg") else real(p)):
+            os.unlink(self.state)
+            with self.assertRaises(signer.Refused) as e:
+                signer.sign_dmgs(folder, "hub-notary", TEAM)
+            self.assertIn("ZZZZZ99999", str(e.exception))
+            self.assertFalse([c for c in self.signing_calls() if c[:3] == ["xcrun", "notarytool", "submit"]])
         with mock.patch.dict(os.environ, {"FAKE_DMG_APP": os.path.join(app, "Hub.app")}):
             done = signer.sign_dmgs(folder, "hub-notary", TEAM)
         self.assertEqual([x["name"] for x in done["dmgs"]], ["Hub-1.0.0-mac-arm64.dmg"])

@@ -7,13 +7,15 @@ open hub's (the owner, 06.12): it carries no key and no address of a delivery se
         [--signing FILE] [--version V] [--cache DIR] [--pages URL] [--seed-from DIR] [--repo ACCOUNT/NAME]
         [--no-dmg] [--no-notarize] [--assemble-only] [--only-hub NAMES [--update-api URL]]
   python3 tools/package/desktop.py kit --out DIR --team TEAM --pages URL --seed-from DIR [--arch …] [--version V]
+        [--launcher]
   python3 tools/package/desktop.py finish <kit> --team TEAM --out DIR [--cache DIR]
   python3 tools/package/desktop.py check <Hub.app> [--mode …] [--sign …] [--signing FILE] [--version V]
 
 The release people get is signed with the Developer ID of the Mac that holds the certificate (the owner's own, by his
 word on its card): `kit` makes the apps there is to sign — built for the Developer ID (its fuses, its update), unsigned
-— and puts desktop_sign.py beside them as sign.py; that Mac runs `python3 sign.py <kit> --notary-profile <profile>`
-and gives back <kit>/signed/; `finish` checks every signed app against the receipt of the kit that stayed here
+— and puts desktop_sign.py beside them as sign.py (--launcher: the team's launcher of the hub's service too, built anew
+by deploy/mac/app.py); that Mac runs `python3 sign.py <kit> --team TEAM --notary-profile <profile>` and gives back
+<kit>/signed/; `finish` checks every signed app against the receipt of the kit that stayed here
 (<kit>.receipt.json: kit.json must be those bytes) — every file the same but what a signature adds, the fuses and the
 entitlements of this source, the Developer ID of --team on every program, the hardened runtime, Gatekeeper's
 "Notarized Developer ID", the stapled ticket — and makes of them the .dmg, the zip and its feed. A build people get
@@ -950,7 +952,10 @@ def launcher_kit(a, work):
     the certificate signs it with the kit's apps. Its kit entry (with the manifest finish checks it against)."""
     bundle = os.path.join(work, "launcher", LAUNCHER + ".app")
     os.makedirs(os.path.dirname(bundle), exist_ok=True)
-    desktop_dmg.mac_app().build(bundle, "-", LAUNCHER_ID)
+    try:
+        desktop_dmg.mac_app().build(bundle, "-", LAUNCHER_ID)
+    except (subprocess.CalledProcessError, OSError, SystemExit) as e:   # clang, sips, iconutil, codesign
+        raise Refused(f"{LAUNCHER}.app: deploy/mac/app.py build failed: {e}") from None
     if desktop_sign.bundle_id_of(bundle) != LAUNCHER_ID:
         raise Refused(f"{LAUNCHER}.app: built as {desktop_sign.bundle_id_of(bundle)!r}, not {LAUNCHER_ID}")
     z = make_zip(bundle, os.path.join(a.out, f"{LAUNCHER_KIT}.unsigned.zip"))
@@ -1023,17 +1028,20 @@ def finish(a):
         # what a release must carry is this source's own (build/fuses.mjs), not the kit's word
         staged = stage(work, a.version)
         want = plan(staged, "release", "developer-id")
-        for plat, (arch, lean, seeded) in parts.items():
-            part = sheet["builds"][plat]
-            apps = {label: take_signed(kit, item, got.get(item["name"]), work, staged, want, a, part, label)
-                    for label, item in (("lean", lean), ("seeded", seeded))}
-            part["notarized"]["app"] = part["notarized"]["app-lean"]
-            part.pop("kit")
-            pack(a, arch, apps["lean"], apps["seeded"], part)
+        # every signed bundle of the kit is taken and checked before any release file is written into a.out
+        taken = {plat: {label: take_signed(kit, item, got.get(item["name"]), work, staged, want, a,
+                                           sheet["builds"][plat], label)
+                        for label, item in (("lean", lean), ("seeded", seeded))}
+                 for plat, (arch, lean, seeded) in parts.items()}
         if sheet.get("launcher"):   # the team's launcher signed with the kit: a file for the embed, not of the release
             back = launcher_back(kit, sheet, signed if isinstance(signed, dict) else {}, a.team, work, a.out)
             sheet["launcher"] = {"name": back["name"] + ".signed.zip", "size": back["size"], "sha256": back["sha256"],
                                  "notarized": back.get("notarized")}
+        for plat, (arch, _, _) in parts.items():
+            part, apps = sheet["builds"][plat], taken[plat]
+            part["notarized"]["app"] = part["notarized"]["app-lean"]
+            part.pop("kit")
+            pack(a, arch, apps["lean"], apps["seeded"], part)
         sheet.update({"sign": "developer-id", "team": a.team, "signed_at": datetime.datetime.now(
             datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "dmg_signed": False})
         with open(os.path.join(a.out, sheet_name(a.version)), "w") as f:
