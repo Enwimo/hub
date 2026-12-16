@@ -30,6 +30,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   now get a notice "sign in to conduit again: /mcp in Claude Code", and `hub conduit` and the conduit row of
   `hub accounts` say so instead of showing the old token's figures as an ordinary limit. The notice goes away by itself
   after you sign in again. Takes effect after the update's restart — thanks: @GreatMedivack
+- Tests only: the supervised-browser test no longer depends on the Chrome installed on the machine (a newer one made it
+  red), and the message-menu page test opens its second menu on a fresh page. Nothing changes for a running hub
+  — thanks: @visualpharm (PR #203)
 - Phone app: a hub that does not answer no longer holds its window. With two hubs, the window of the one that took the
   connection and stayed silent showed its loading skeleton with no button for up to 45 seconds, so you could not switch to
   the other hub or add one. Now "Back to hubs" comes after a few seconds of waiting, and after 30 seconds the window says
