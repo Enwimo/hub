@@ -2972,13 +2972,14 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual([e for e in self.spooled() if e["type"] == "permission.answered"], [])
 
     # over APP_OUTBOX: __hub5xx — the hub answers 502 while the app keeps the answer waiting (the proxy passes the hub's
-    # status, the entry stays: it sends it itself); __listFails — the app's outbox list does not come (500); __posts —
-    # the answers the page sent
+    # status, the entry stays: it sends it itself); __listFails — the app's outbox list does not come (500); __listSlow —
+    # it comes after so many ms; __posts — the answers the page sent
     HUB_FLAKY = (
         "{ const prev = window.fetch; window.__posts = 0;"
         "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href), cid = init.headers?.['X-Hub-Client-Id'];"
         "    if (p.pathname === '/api/answer' && cid) window.__posts++;"
         "    if (p.pathname === '/__app/outbox' && window.__listFails) return new Response('{}', { status: 500 });"
+        "    if (p.pathname === '/__app/outbox' && window.__listSlow) await new Promise((r) => setTimeout(r, window.__listSlow));"
         "    if (p.pathname === '/api/answer' && cid && window.__hub5xx) { const b = JSON.parse(localStorage.getItem('test.box') || '{}');"
         "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: p.pathname, body: init.body, answer: '' };"
         "      localStorage.setItem('test.box', JSON.stringify(b)); return new Response('{\"error\":\"bad gateway\"}', { status: 502 }); }"
@@ -3006,6 +3007,41 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(got[1]["until"], got)
         self.assertEqual([e["data"].get("answers") for e in journal.read(self.j.path) if e["type"] == "permission.answered"],
                          [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_a_tap_before_the_outbox_is_read_after_a_reload_does_not_send_a_second_answer(self):
+        # review: after a reload the card was open until the app's outbox answered — a tap on another option then went with
+        # a new client_id while the app still held the first answer: two answers to one question. The tap waits for it
+        self.one_question()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        slow = {**app, "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__listSlow = 2500;"}
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, slow, {"wait": "Only one?"},
+                        {"eval": "(() => { const o = document.querySelectorAll('.ask-card label.opt input'); o[1].click();"
+                                 " document.querySelector('.ask-card').requestSubmit(); return 1; })()"},
+                        {"until": f"{line}.includes('kept on the phone') && {line}.includes('Yes')", "ms": 8000}, {"sleep": 1000},
+                        {"eval": "[window.__posts, Object.keys(JSON.parse(localStorage.getItem('test.box'))).length]"})
+        self.assertTrue(got[5]["until"] and got[10]["until"], got)
+        self.assertEqual(got[-1]["eval"], [0, 1], "the held answer is followed, the tap sent nothing")
+
+    def test_in_the_phone_app_an_answer_gone_stale_while_the_page_was_away_opens_the_card_with_the_reason(self):
+        # review: a card's answer the app kept went stale while the page was not there (closed 15 minutes): the reloaded card
+        # opened as a fresh question with no reason, and the entry stayed a day. Now the reason, and the entry goes
+        self.one_question()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/missing"}, {"eval": stale},
+                        {"go": "about:blank"}, app,
+                        {"until": "(document.querySelector('.feed .ask-card .error-text')?.textContent || '').includes('did not go out in 10 minutes')"
+                                  " && localStorage.getItem('test.box') === '{}'", "ms": 8000})
+        self.assertTrue(got[5]["until"] and got[-1]["until"], got)
 
     def test_in_the_phone_app_an_answer_the_hub_fails_while_the_app_holds_it_does_not_open_not_sent(self):
         # review: the hub answered 502 to every try (the proxy passed it on, the entry stayed waiting): the card opened "not

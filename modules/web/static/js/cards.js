@@ -492,6 +492,8 @@ export function askCard(s, req) {
   // cid0 — an answer the phone app already holds (below): followed, not sent again
   const send = (answers, lost = null, marks = null, cid0 = null) => {
     if (f.dataset.sending || f.dataset.frozen) return;   // an answer already on its way keeps its own lost (and its picks)
+    // a tap before the app's outbox was looked at (below) waits for it: an answer the app holds wins, this one is not sent
+    if (!cid0 && !boxRead) { boxReading.then(() => send(answers, lost, marks)); return; }
     f.__done?.();   // the session's field is no longer aimed at it (dock.js)
     const rid = req.request_id;
     picked.delete(rid);
@@ -505,9 +507,12 @@ export function askCard(s, req) {
         if (instant) for (const x of f.querySelectorAll("input[type=radio]:checked")) x.checked = false;
       }, true, cid0);
   };
-  // the phone app still holds an answer to this card, sent before this page was loaded (a reload, the app brought back,
-  // spec d3626933 §2.4): the card shows it kept and follows it as its own — not open as unanswered meanwhile
-  heldAnswer(asker, req.request_id).then((e) => e && send(e.answers, null, null, e.cid));
+  // the phone app has an answer to this card, sent before this page was loaded (a reload, the app brought back, spec
+  // d3626933 §2.4): the card shows it kept and follows it as its own — not open as unanswered meanwhile; one already
+  // settled gives its outcome (stale: open again with the reason). Outside the app nothing is asked
+  let boxRead = false;
+  const boxReading = heldAnswer(asker, req.request_id).then((e) => { boxRead = true; if (e) send(e.answers, null, null, e.cid); },
+    () => { boxRead = true; });
   more.addEventListener("click", () => {
     if (uploading()) { err.textContent = t("web.composer.wait_upload"); return; }
     send(Object.fromEntries(qs.map((q, i) => [q.question, withFiles(t("web.cards.more_context"), filesOf(i))])));

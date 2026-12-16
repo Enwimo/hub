@@ -59,6 +59,16 @@ assert.deepEqual(dropped, ['outbox.q', 'outbox.r', 'outbox.s', 'outbox.p']);
 assert.equal(m.held({state: 'waiting'}) && !m.held({state: 'paused'}) && !m.held({state: 'answered'}) && !m.held(null), true);
 """)
 
+    def test_two_followers_of_one_answer_read_one_outcome(self):
+        # review of the cards slice: a question's card in its session and in the hub's chat both follow one kept answer;
+        # the first read "stale" and dropped the entry, the second saw "gone" and sent the stale answer anew
+        self.js(r"""
+entry('two', 'stale');
+const [a, b] = await Promise.all([m.keptOutcome('two'), m.keptOutcome('two')]);
+assert.deepEqual([a, b], [{receipt: 'stale'}, {receipt: 'stale'}]);
+assert.deepEqual(dropped, ['outbox.two']);
+""")
+
     def test_outside_the_app_nothing_is_asked(self):
         self.js(r"""
 entry('c1', 'waiting');

@@ -19,15 +19,17 @@ export async function entryOf(cid) {
 // a send the app still holds and sends by itself: its outcome is not the hub's to tell yet
 export const held = (e) => !!e && e.state === "waiting";
 
-// a card's answer the app still holds for this question — sent before this page was loaded (a reload, the app brought
-// back): {cid, answers}, or null; the card follows it as its own (cards.js)
+// a card's answer the app has for this question — sent before this page was loaded (a reload, the app brought back):
+// {cid, answers} of the latest, in any state (a waiting one is followed; a settled one gives its outcome — stale says
+// why the card is open again, and the entry goes), or null; the card follows it as its own (cards.js)
 export async function heldAnswer(session, rid) {
   if (!appData) return null;
-  for (const e of await outbox()) {
-    const b = held(e) && String(e.target).split("?")[0] === "/api/answer" ? parse(e.body) : null;
-    if (b?.session === session && b.request_id === rid && b.answers && b.client_id) return { cid: b.client_id, answers: b.answers };
+  let found = null;
+  for (const e of await outbox()) {   // oldest first: the last match is the latest
+    const b = String(e.target).split("?")[0] === "/api/answer" ? parse(e.body) : null;
+    if (b?.session === session && b.request_id === rid && b.answers && b.client_id) found = { cid: b.client_id, answers: b.answers };
   }
-  return null;
+  return found;
 }
 
 // the entry of a send whose outcome the page has taken otherwise (the hub's receipt): it goes
@@ -36,8 +38,22 @@ export const dropEntry = (e) => (e ? drop(e.id) : Promise.resolve(false));
 // The outcome of a kept send, once the app has one: {receipt: accepted (seq) | queued | refused (error) | stale | paused
 // | gone}. gone — the entry is not there (another tab took it, the app's store went, its list did not come): the hub is
 // asked as for any send. The entry is removed once its outcome is read. stale — 10 minutes with no hub; paused — the hub
-// asked for the page's sign-in again (nothing goes by itself until then): the person decides, the words go back
-export async function keptOutcome(cid, wait = (ms) => new Promise((r) => setTimeout(r, ms))) {
+// asked for the page's sign-in again (nothing goes by itself until then): the person decides, the words go back.
+// One outcome a client_id at a time on this page: two followers of one answer (a question's card in its session and in
+// the hub's chat) read the same one — the second does not see "gone" because the first dropped the entry, and send a
+// stale answer anew. Kept one look more after it came (a follower that found the entry just then); not kept after: the
+// same client_id kept again later (sent again, the hub gone again) is followed anew. "gone" is not shared
+const outcomes = new Map();
+export function keptOutcome(cid, wait = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  if (!outcomes.has(cid)) {
+    const p = follow(cid, wait);
+    outcomes.set(cid, p);
+    p.then((r) => setTimeout(() => outcomes.get(cid) === p && outcomes.delete(cid), r.receipt === "gone" ? 0 : EVERY));
+  }
+  return outcomes.get(cid);
+}
+
+async function follow(cid, wait) {
   for (;;) {
     const e = await entryOf(cid);
     if (!e) return { receipt: "gone" };

@@ -68,7 +68,10 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
             !old
         }.map {
             if (it.state != WAITING || now() - it.at < RETRY_MS) it
-            else Entry(it.id, now(), it.target, it.type, it.body, STALE, it.status, it.answer).also { s -> write(s) }
+            // its new time only once on the disk: a failing write does not move it in the order at every read
+            else Entry(it.id, now(), it.target, it.type, it.body, STALE, it.status, it.answer).let { s ->
+                if (write(s)) s else Entry(it.id, it.at, it.target, it.type, it.body, STALE, it.status, it.answer)
+            }
         }.sortedWith(compareBy({ it.at }, { it.id }))
     }
 

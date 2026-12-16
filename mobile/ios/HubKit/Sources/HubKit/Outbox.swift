@@ -104,8 +104,8 @@ public final class Outbox {
         }.map { e in
             guard e.state == Self.waiting, now() - e.at >= Self.retryFor else { return e }
             let s = Entry(id: e.id, at: now(), target: e.target, type: e.type, body: e.body, state: Self.stale, status: e.status, answer: e.answer)
-            write(s)
-            return s
+            // its new time only once on the disk: a failing write does not move it in the order at every read
+            return write(s) ? s : Entry(id: e.id, at: e.at, target: e.target, type: e.type, body: e.body, state: Self.stale, status: e.status, answer: e.answer)
         }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
     }
 

@@ -575,7 +575,8 @@ export function buildComposer(props) {
       if (box?.receipt === "stale" || box?.receipt === "paused") {
         settled(body.client_id);
         unsent.set(key, { sig: sendSig(body), client_id: body.client_id });
-        return giveBack(words, files, t("web.composer.send_kept_stale"), true, body, way);
+        // paused: the hub asked for the page's sign-in again — said so, as on a card
+        return giveBack(words, files, t(box.receipt === "paused" ? "web.pass.err_signin" : "web.composer.send_kept_stale"), true, body, way);
       }
       const got = box && ["accepted", "refused"].includes(box.receipt) ? box : await awaitDecision(body.session, body.client_id);
       if (got.receipt === "accepted") sent(body.client_id, got.seq); else settled(body.client_id);
