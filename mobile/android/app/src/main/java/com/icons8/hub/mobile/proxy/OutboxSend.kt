@@ -20,9 +20,12 @@ class OutboxSend(
     private val execute: (Request) -> Response,
     /** where a pass runs (the proxy's pool) */
     private val run: (Runnable) -> Unit,
+    /** a kick later, after this many ms (the end of the pause) */
+    private val after: (Long, Runnable) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val busy = AtomicBoolean()
+    private val planned = AtomicBoolean()   // a kick at the end of the pause is set
     @Volatile private var maybe = true   // something may wait (unknown at the start: the entries of an earlier run)
     @Volatile private var notBefore = 0L   // after a pass the hub did not take: the next one waits PAUSE_MS (it answers
                                            // every request of the page meanwhile, each would start one)
@@ -32,9 +35,16 @@ class OutboxSend(
         maybe = true
     }
 
-    /** The hub answered: what waits goes, unless nothing may wait or a pass is on its way. */
+    /** The hub answered: what waits goes, unless nothing may wait or a pass is on its way. In the pause after a pass
+     *  the hub did not take, it goes at the pause's end (a quiet page asks the hub nothing more that would start it). */
     fun kick() {
-        if (!maybe || clock() < notBefore || !busy.compareAndSet(false, true)) return
+        if (!maybe) return
+        val wait = notBefore - clock()
+        if (wait > 0) {
+            if (planned.compareAndSet(false, true)) after(wait, Runnable { planned.set(false); kick() })
+            return
+        }
+        if (!busy.compareAndSet(false, true)) return
         run(Runnable { try { pass() } finally { busy.set(false) } })
     }
 

@@ -82,18 +82,15 @@ public final class Outbox {
         return write(next) ? next : nil   // not on the disk: it stays there as it was
     }
 
-    /// The entries to send again now, oldest first; a waiting one past retryFor turns stale here.
+    /// The entries to send again now, oldest first (list() turns one past retryFor stale).
     public func due() -> [Entry] {
         lock.lock()
         defer { lock.unlock() }
-        return list().filter { $0.state == Self.waiting }.compactMap { e in
-            if now() - e.at < Self.retryFor { return e }
-            write(Entry(id: e.id, at: e.at, target: e.target, type: e.type, body: e.body, state: Self.stale, status: e.status, answer: e.answer))
-            return nil
-        }
+        return list().filter { $0.state == Self.waiting }
     }
 
-    /// Every entry, oldest first (an answered one older than a day goes: the core keeps a client_id for a day).
+    /// Every entry, oldest first (an answered one older than a day goes: the core keeps a client_id for a day); a waiting
+    /// one past retryFor turns stale here — the page reads it so with no answer of the hub.
     public func list() -> [Entry] {
         lock.lock()
         defer { lock.unlock() }
@@ -101,6 +98,11 @@ public final class Outbox {
             let old = e.state == Self.answered && now() - e.at > Self.day
             if old { try? store.delete(e.id) }
             return !old
+        }.map { e in
+            guard e.state == Self.waiting, now() - e.at >= Self.retryFor else { return e }
+            let s = Entry(id: e.id, at: e.at, target: e.target, type: e.type, body: e.body, state: Self.stale, status: e.status, answer: e.answer)
+            write(s)
+            return s
         }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
     }
 

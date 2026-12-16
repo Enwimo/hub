@@ -31,7 +31,8 @@ class OutboxSendTest {
         sent += "${r.method} ${r.url.encodedPath} ${r.header(Outbox.HEADER)} ${r.header("X-Hub")} $body"
         Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(answer(r)).message("-")
             .body("{\"ok\":true,\"receipt\":\"accepted\",\"seq\":7}".toResponseBody()).build()
-    }, { it.run() }, { clock })
+    }, { it.run() }, { ms, r -> planned += ms to r }, { clock })
+    private val planned = mutableListOf<Pair<Long, Runnable>>()
 
     @After fun clean() { dir.deleteRecursively() }
 
@@ -63,9 +64,12 @@ class OutboxSendTest {
         assertEquals(1, sent.size)                         // the second waits behind the first: the order holds
         answer = { 202 }
         send.kick()                                        // the hub answered again at once: the pause holds it
-        assertEquals(1, sent.size)
-        clock += OutboxSend.PAUSE_MS
         send.kick()
+        assertEquals(1, sent.size)
+        assertEquals(1, planned.size)                      // one kick set for the pause's end, however many came
+        assertEquals(OutboxSend.PAUSE_MS, planned[0].first)
+        clock += OutboxSend.PAUSE_MS
+        planned.removeAt(0).second.run()                   // the pause ends: it goes with no other answer of the hub
         assertEquals(listOf("answered", "answered"), outbox.list().map { it.state })
     }
 

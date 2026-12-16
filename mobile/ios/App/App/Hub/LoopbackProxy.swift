@@ -679,8 +679,14 @@ final class LoopbackProxy {
         let body = try BodyReader(hubReader, head: answer, method: req.method)
         let text = try body.all(limit: OutboxSend.answerMax)
         if answer.status == 403, ProxyAnswer.revoked(text), isOpen { events?.revoked() }
-        _ = outbox?.settle(entry.id, status: answer.status, answer: text)
-        if answer.status >= 500 || answer.status == 408 || answer.status == 429 { resend?.waiting() }
+        // the page reads its outcome from this answer right here, so the entry goes (one the hub did not take — 5xx,
+        // 408, 429 — stays waiting for the outbox's next pass)
+        if answer.status >= 500 || answer.status == 408 || answer.status == 429 {
+            _ = outbox?.settle(entry.id, status: answer.status, answer: text)
+            resend?.waiting()
+        } else {
+            _ = outbox?.drop(entry.id)
+        }
         resend?.kick()
         var h = rules.downstreamHeaders(answer.headers)
         h.append(("Content-Length", String(text.count)))

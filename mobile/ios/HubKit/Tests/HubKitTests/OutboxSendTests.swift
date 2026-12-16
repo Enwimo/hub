@@ -17,6 +17,7 @@ final class OutboxSendTests: XCTestCase {
     var answer: (Data) -> Int = { _ in 202 }
     var down = false
     var send: OutboxSend!
+    var planned: [(Int64, () -> Void)] = []
 
     override func setUp() {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("hub-outbox-send-\(UUID().uuidString)")
@@ -30,7 +31,7 @@ final class OutboxSendTests: XCTestCase {
             let h = Dictionary(headers, uniquingKeysWith: { a, _ in a })
             self.sent.append("POST \(target) \(h[Outbox.header] ?? "") \(h["X-Hub"] ?? "") \(String(decoding: body, as: UTF8.self))")
             return (self.answer(body), Data(#"{"ok":true,"receipt":"accepted","seq":7}"#.utf8))
-        }, run: { $0() }, clock: { [unowned self] in self.clock })
+        }, run: { $0() }, after: { [unowned self] ms, work in self.planned.append((ms, work)) }, clock: { [unowned self] in self.clock })
     }
 
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
@@ -66,10 +67,26 @@ final class OutboxSendTests: XCTestCase {
         XCTAssertEqual(sent.count, 1)   // the second waits behind the first: the order holds
         answer = { _ in 202 }
         send.kick()   // the hub answered again at once: the pause holds it
-        XCTAssertEqual(sent.count, 1)
-        clock += OutboxSend.pauseMs
         send.kick()
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(planned.count, 1, "one kick set for the pause's end, however many came")
+        XCTAssertEqual(planned.first?.0, OutboxSend.pauseMs)
+        clock += OutboxSend.pauseMs
+        planned.removeFirst().1()   // the pause ends: it goes with no other answer of the hub
         XCTAssertEqual(outbox.list().map(\.state), ["answered", "answered"])
+    }
+
+    func testTheBackgroundTimeOfAKickDuringAPassEndsWithThatPass() {
+        admit("eeeeeeee01", "first")
+        var ends: [String] = []
+        var resume: (() -> Void)?
+        let slow = OutboxSend(outbox: outbox, execute: { _, _, _ in (202, Data()) }, run: { work in resume = work },
+                              after: { _, _ in }, clock: { [unowned self] in self.clock })
+        slow.kick { ends.append("first") }
+        slow.kick { ends.append("second") }   // the pass is on its way: its end is this one's too
+        XCTAssertEqual(ends, [])
+        resume?()
+        XCTAssertEqual(ends, ["first", "second"])
     }
 
     func testARefusalIsKeptForThePageAndTheRestGoOn() {

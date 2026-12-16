@@ -11,9 +11,12 @@ public final class OutboxSend {
     private let outbox: Outbox
     private let execute: Execute
     private let run: (@escaping () -> Void) -> Void
+    private let after: (Int64, @escaping () -> Void) -> Void
     private let clock: () -> Int64
     private let lock = NSLock()
     private var busy = false
+    private var planned = false   // a kick at the end of the pause is set
+    private var ends: [() -> Void] = []   // who waits for the pass on its way to end (iOS's background time)
     private var maybe = true   // something may wait (unknown at the start: the entries of an earlier run)
     // after a pass the hub did not take: the next one waits pauseMs (it answers every request of the page meanwhile,
     // each would start one)
@@ -23,10 +26,14 @@ public final class OutboxSend {
     public static let pauseMs: Int64 = 3000
 
     public init(outbox: Outbox, execute: @escaping Execute, run: @escaping (@escaping () -> Void) -> Void,
+                after: @escaping (Int64, @escaping () -> Void) -> Void = { ms, work in
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(Int(ms)), execute: work)
+                },
                 clock: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
         self.outbox = outbox
         self.execute = execute
         self.run = run
+        self.after = after
         self.clock = clock
     }
 
@@ -39,18 +46,31 @@ public final class OutboxSend {
 
     /// The hub answered: what waits goes, unless nothing may wait or a pass is on its way. `done` — the pass ended (or
     /// none was needed): iOS ends its background time with it.
+    /// A pass on its way: `done` waits for its end. In the pause after a pass the hub did not take, what waits goes at the
+    /// pause's end (a quiet page asks the hub nothing more that would start it).
     public func kick(done: @escaping () -> Void = {}) {
         lock.lock()
-        let go = maybe && !busy && clock() >= notBefore
-        if go { busy = true }
+        if busy {   // the pass on its way sends what waits: its end is this caller's too
+            ends.append(done)
+            lock.unlock()
+            return
+        }
+        let wait = notBefore - clock()
+        let plan = maybe && wait > 0 && !planned
+        if plan { planned = true }
+        let go = maybe && wait <= 0
+        if go { busy = true; ends.append(done) }
         lock.unlock()
+        if plan { after(wait) { [self] in lock.lock(); planned = false; lock.unlock(); kick() } }
         guard go else { return done() }
         run { [self] in
             _ = pass()
             lock.lock()
             busy = false
+            let all = ends
+            ends = []
             lock.unlock()
-            done()
+            for d in all { d() }
         }
     }
 

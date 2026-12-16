@@ -15,19 +15,23 @@ export async function entryOf(cid) {
   return (await outbox()).find((e) => e.id === id(cid)) || null;
 }
 
-// a send the app still holds (waiting, or paused for the sign-in): its outcome is not the hub's to tell yet
-export const held = (e) => !!e && (e.state === "waiting" || e.state === "paused");
+// a send the app still holds and sends by itself: its outcome is not the hub's to tell yet
+export const held = (e) => !!e && e.state === "waiting";
+
+// the entry of a send whose outcome the page has taken otherwise (the hub's receipt): it goes
+export const dropEntry = (e) => (e ? drop(e.id) : Promise.resolve(false));
 
 // The outcome of a kept send, once the app has one: {receipt: accepted (seq) | queued | refused (error) | stale | gone}.
 // gone — the entry is not there (another tab took it, the app's store went): the hub is asked as for any send. The
-// entry is removed once its outcome is read (stale too: the words go back to the field, the person sends them again)
+// entry is removed once its outcome is read. stale — 10 minutes with no hub, or the hub asked for the sign-in again
+// (paused: nothing goes by itself until then): the words go back to the field, the person sends them again
 export async function keptOutcome(cid, wait = (ms) => new Promise((r) => setTimeout(r, ms))) {
   for (;;) {
     const e = await entryOf(cid);
     if (!e) return { receipt: "gone" };
     if (held(e)) { await wait(EVERY); continue; }
     await drop(e.id);
-    if (e.state === "stale") return { receipt: "stale" };
+    if (e.state === "stale" || e.state === "paused") return { receipt: "stale" };
     const data = parse(e.answer) || {};
     if (e.state === "refused") return { receipt: "refused", error: data.error };
     return data.receipt === "queued" ? { receipt: "queued" } : { receipt: "accepted", seq: data.seq };

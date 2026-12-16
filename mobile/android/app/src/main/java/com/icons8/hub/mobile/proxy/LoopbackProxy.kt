@@ -40,8 +40,11 @@ class LoopbackProxy(
     /** the owner's words kept until the hub answers them (spec d3626933 §2.4), in the same store */
     private val outbox = data?.let { Outbox(it) }
     private val resend = outbox?.let { o ->
-        OutboxSend(o, hubWeb, { r -> paths?.execute(false, r) ?: client.newCall(r).execute() }, {
-            try { if (open) pool.execute(it) } catch (e: java.util.concurrent.RejectedExecutionException) { /* stopped */ }
+        val onPool = { r: Runnable ->
+            try { if (open) pool.execute(r) } catch (e: java.util.concurrent.RejectedExecutionException) { /* stopped */ }
+        }
+        OutboxSend(o, hubWeb, { r -> paths?.execute(false, r) ?: client.newCall(r).execute() }, onPool, { ms, r ->
+            onPool(Runnable { try { Thread.sleep(ms); r.run() } catch (e: InterruptedException) { /* the window closed */ } })
         })
     }
     interface Events {
@@ -246,8 +249,8 @@ class LoopbackProxy(
             val down = rules.downstreamHeaders(r.headers.map { it.first to it.second })
             val h = rules.withPolicy(down, port, dest) + ("Connection" to if (req.keepAlive) "keep-alive" else "close")
             if (Answer.signedOut(port == webPort, req.method, req.target, r.code)) data?.wipe()   // its kept data and outbox go
-            resend?.kick()   // the hub answers: what waits in the outbox goes
             if (kept != null) return answered(kept, r, h, req, out)
+            resend?.kick()   // the hub answers: what waits in the outbox goes
             // the document or the strings: whole (a copy for the next start), or the copy goes (a refusal, a sign-in)
             if (a.copy == Answer.CopyAct.KEEP && keepCopy(to.kept!!, r, down, h, lang, out)) return req.keepAlive
             if (a.copy != Answer.CopyAct.NONE) store!!.remove(to.kept!!)
@@ -256,12 +259,15 @@ class LoopbackProxy(
         }
     }
 
-    /** The hub's answer to words the outbox keeps: their entry settled by its status, the answer passed whole. */
+    /** The hub's answer to words the outbox keeps, passed whole: the page reads its outcome from it right here, so the
+     *  entry goes (one the hub did not take — 5xx, 408, 429 — stays waiting for the outbox's next pass). */
     private fun answered(kept: Outbox.Entry, r: okhttp3.Response, h: List<Pair<String, String>>, req: Request,
                          out: java.io.OutputStream): Boolean {
         val body = OutboxSend.answerOf(r)
-        outbox!!.settle(kept.id, r.code, body)
-        if (r.code >= 500 || r.code == 408 || r.code == 429) resend?.waiting()
+        val o = outbox!!
+        if (r.code >= 500 || r.code == 408 || r.code == 429) { o.settle(kept.id, r.code, body); resend?.waiting() }
+        else o.drop(kept.id)
+        resend?.kick()   // the hub answers: what else waits goes (after this entry's own outcome)
         Http.writeHead(out, r.code, r.message, h + ("Content-Length" to body.size.toString()))
         out.write(body)
         out.flush()

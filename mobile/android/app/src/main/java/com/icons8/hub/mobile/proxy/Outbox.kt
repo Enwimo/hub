@@ -53,19 +53,18 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
     }
 
     /** The entries to send again now, oldest first; a waiting one past RETRY_MS turns stale here. */
-    fun due(): List<Entry> = synchronized(lock) {
-        list().filter { it.state == WAITING }.mapNotNull {
-            if (now() - it.at < RETRY_MS) it
-            else { write(Entry(it.id, it.at, it.target, it.type, it.body, STALE, it.status, it.answer)); null }
-        }
-    }
+    fun due(): List<Entry> = synchronized(lock) { list().filter { it.state == WAITING } }
 
-    /** Every entry, oldest first (an answered one older than a day goes: the core keeps a client_id for a day). */
+    /** Every entry, oldest first (an answered one older than a day goes: the core keeps a client_id for a day); a waiting
+     *  one past RETRY_MS turns stale here — the page reads it so with no answer of the hub. */
     fun list(): List<Entry> = synchronized(lock) {
         store.get(listOf("$PREFIX.*")).mapNotNull { (k, v) -> read(k, v) }.filter {
             val old = it.state == ANSWERED && now() - it.at > DAY_MS
             if (old) store.delete(it.id)
             !old
+        }.map {
+            if (it.state != WAITING || now() - it.at < RETRY_MS) it
+            else Entry(it.id, it.at, it.target, it.type, it.body, STALE, it.status, it.answer).also { s -> write(s) }
         }.sortedWith(compareBy({ it.at }, { it.id }))
     }
 

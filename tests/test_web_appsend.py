@@ -36,7 +36,7 @@ const steps = (...fns) => async () => { (fns.shift() || (() => {}))(); };
     def test_a_held_send_is_followed_until_the_hub_answers_and_its_entry_goes(self):
         self.js(r"""
 entry('c1', 'waiting');
-const got = await m.keptOutcome('c1', steps(() => entry('c1', 'paused'), () => entry('c1', 'answered', '{"ok":true,"receipt":"accepted","seq":42}')));
+const got = await m.keptOutcome('c1', steps(() => entry('c1', 'waiting'), () => entry('c1', 'answered', '{"ok":true,"receipt":"accepted","seq":42}')));
 assert.deepEqual(got, {receipt: 'accepted', seq: 42});
 assert.equal(looks, 3);
 assert.deepEqual(dropped, ['outbox.c1']);
@@ -50,9 +50,12 @@ entry('r', 'refused', '{"error":"no such session"}');
 assert.deepEqual(await m.keptOutcome('r'), {receipt: 'refused', error: 'no such session'});
 entry('s', 'stale');
 assert.deepEqual(await m.keptOutcome('s'), {receipt: 'stale'});
+// the hub asked for the sign-in again: nothing goes by itself until then — given back as stale, not followed forever
+entry('p', 'paused');
+assert.deepEqual(await m.keptOutcome('p'), {receipt: 'stale'});
 assert.deepEqual(await m.keptOutcome('nothing'), {receipt: 'gone'});
-assert.deepEqual(dropped, ['outbox.q', 'outbox.r', 'outbox.s']);
-assert.equal(m.held({state: 'waiting'}) && m.held({state: 'paused'}) && !m.held({state: 'answered'}) && !m.held(null), true);
+assert.deepEqual(dropped, ['outbox.q', 'outbox.r', 'outbox.s', 'outbox.p']);
+assert.equal(m.held({state: 'waiting'}) && !m.held({state: 'paused'}) && !m.held({state: 'answered'}) && !m.held(null), true);
 """)
 
     def test_outside_the_app_nothing_is_asked(self):

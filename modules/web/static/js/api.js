@@ -331,8 +331,8 @@ export const refusal = (status) => status >= 400 && status < 500 && status !== 4
 // with type, the body is sent as is with this Content-Type (an attachment file); without it, JSON
 export async function post(path, body, type) {
   try {
-    const r = await fetch(path, { method: "POST",
-      headers: withClientId({ "Content-Type": type ?? "application/json", "X-Hub": "1" }, type === undefined ? body?.client_id : null),
+    // (no X-Hub-Client-Id here: a card's answer kept by the app would need cards.js to follow it, as composer.js does)
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": type ?? "application/json", "X-Hub": "1" },
       body: type === undefined ? bare(JSON.stringify(body)) : body });
     const data = await r.json().catch(() => ({}));
     signinGone(r.status, data);

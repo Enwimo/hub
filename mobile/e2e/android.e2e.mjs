@@ -592,7 +592,7 @@ test("sent with no hub and killed: the app sends the words itself once the hub a
     .filter((e) => e?.data?.text === "words with no hub").map((e) => e.data.client_id));
   console.log(`HUBE2E kept send: ${JSON.stringify({ went, ids: [...ids], sends: sends() })}`);
   assert.ok(went, "the kept words went once the hub answered");
-  assert.ok(ids.size <= 1, `one message: ${[...ids]}`);
+  assert.equal(ids.size, 1, `one message, the one kept: ${[...ids]}`);
   await until("back in the list", async () => {
     if (await windowPage()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
     await sleep(800);
