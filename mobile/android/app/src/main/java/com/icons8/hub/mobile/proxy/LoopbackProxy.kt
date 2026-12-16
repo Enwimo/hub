@@ -183,7 +183,8 @@ class LoopbackProxy(
         val a = when {
             !to.web -> AppRoutes.Answer(404, "{\"error\":\"not_found\"}".toByteArray())   // Files' origin keeps nothing
             req.stream != null -> AppRoutes.Answer(413, "{\"error\":\"too_big\"}".toByteArray())
-            else -> AppRoutes.answer(data, outbox, req.method, req.target, req.body, req.header("X-Hub") != null)
+            else -> AppRoutes.answer(data, outbox, req.method, req.target, req.body, req.header("X-Hub") != null,
+                AppRoutes.order(req.header(AppRoutes.ORDER)))
         }
         if (a.status == 200 && req.method == "POST") resend?.waiting()   // "send again": it goes at the hub's next answer
         return writeApp(a, req, out)

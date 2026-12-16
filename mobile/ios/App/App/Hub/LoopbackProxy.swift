@@ -435,7 +435,7 @@ final class LoopbackProxy {
             a = AppRoutes.Answer(status: 413, body: Data(#"{"error":"too_big"}"#.utf8))
         } else {
             a = AppRoutes.answer(data, outbox, method: req.method, target: req.target, body: req.body,
-                                 marked: req.header("X-Hub") != nil)
+                                 marked: req.header("X-Hub") != nil, order: AppRoutes.order(req.header(AppRoutes.orderHeader)))
         }
         if a.status == 200, req.method == "POST" { resend?.waiting() }   // "send again": it goes at the hub's next answer
         return try writeApp(a, req, to: s)
