@@ -155,8 +155,15 @@ class PageUnderPolicy(unittest.TestCase):
         self.assertEqual(got["reports"], [])
 
 
+# the checks of the main process's Mac code: POSIX paths of the Mac (~/.local/bin, /Applications), 0600 files, the
+# system's bash, the source read line by line — the app is built for macOS only, Windows has none of them
+POSIX_ONLY = {"hubcmd", "install", "settings", "ui"}
+
+
 def _check(path):
     def test(self):
+        if os.name == "nt" and path.name.removesuffix(".test.mjs") in POSIX_ONLY:
+            self.skipTest("the Mac app's own code: POSIX paths, modes and bash (the app is built for macOS only)")
         self.run_file(path)
     test.__doc__ = f"node --test desktop/test/{path.name}"
     return test
