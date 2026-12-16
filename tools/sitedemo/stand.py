@@ -77,9 +77,11 @@ def projects(root, hub):
 
 
 def on_disk(value, work):
-    """An event's value with the story's folders (/work/…) at their place on the stand."""
+    """An event's value with the story's folders (/work/…) at their place on the stand: a value that is a path, and a
+    path inside an agent's words (a link the page resolves)."""
     if isinstance(value, str):
-        return work + value[len(STORY) - 1:] if value.startswith(STORY) else value
+        import re
+        return re.sub(r"(?<![\w./-])" + re.escape(STORY), lambda m: work + "/", value)
     if isinstance(value, list):
         return [on_disk(v, work) for v in value]
     if isinstance(value, dict):

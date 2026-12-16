@@ -4,7 +4,8 @@
     <out>/ru/index.html           the same in Russian (when recorded)
     <out>/static/…, /static/v/<ver>/…, /vendor/…, /vendor/v/<ver>/…   the page's own files of this tree
     <out>/demo/pack-<hub>-<lang>.js   the recording: window.__demoPack (a script, so it is there before the page's code)
-    <out>/demo/player.js, tour.js, tour.css
+    <out>/demo/player.js, files-player.js, stage.js, stage.css, stage-text.js
+    <out>/try/index.html          the stage: Nora's hub, Theo's phone beside it on a wide screen
 
 The CSP is in index.html itself (a <meta>), with the hashes of the page's inline scripts: the folder needs no server
 settings to keep the page from reaching anything but its own files."""
@@ -106,12 +107,12 @@ def words(lang):
     return {**en, **mine}
 
 
-def tour_text(langs):
-    """/demo/tour-text.js: the tour's words in every language of the catalogs; `pages` marks a language the folder has
-    the hub's page in (the tour opens the page of its language, else English)."""
+def stage_text(langs):
+    """/demo/stage-text.js: the stage's words in every language of the catalogs; `pages` marks a language the folder
+    has the hub's page in (the stage opens the page of its language, else English)."""
     from core import i18n
     out = {lang: {**words(lang), "pages": lang in langs} for lang in sorted(set(i18n.LANGS) | set(langs))}
-    return "window.__tourText = " + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n"
+    return "window.__stageText = " + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n"
 
 
 def version():
@@ -174,7 +175,7 @@ def where_of(out, hub, lang):
 
 def write(out, packs, pages):
     """The whole folder: packs {(hub, lang): pack}, pages {(hub, lang): the recording whose index.html it is}; the
-    stage with the tour at /try/."""
+    stage at /try/."""
     os.makedirs(os.path.join(out, "demo"), exist_ok=True)
     os.makedirs(os.path.join(out, "try"), exist_ok=True)
     files(out)
@@ -183,16 +184,14 @@ def write(out, packs, pages):
             shutil.copy(os.path.join(WEB, name), os.path.join(out, "try", "index.html"))
         else:
             shutil.copy(os.path.join(WEB, name), os.path.join(out, "demo", name))
-    # the same card in Telegram, from the README's frames (an invented fleet, checked when they were shot)
-    shutil.copy(os.path.join(ROOT, "media", "telegram.png"), os.path.join(out, "demo", "telegram.png"))
     for (hub, lang), p in packs.items():
         with open(os.path.join(out, "demo", f"pack-{hub}-{lang}.js"), "w", encoding="utf-8") as f:
             f.write("window.__demoPack = " + json.dumps(p, ensure_ascii=False, separators=(",", ":")) + ";\n")
         if lang == "en":   # index.html announces /i18n.json in <head>; the player answers the page's own request
             with open(os.path.join(out, "i18n.json"), "w", encoding="utf-8") as f:
                 json.dump(p["i18n"], f, ensure_ascii=False, separators=(",", ":"))
-    with open(os.path.join(out, "demo", "tour-text.js"), "w", encoding="utf-8") as f:
-        f.write(tour_text(sorted({lang for _, lang in pages})))
+    with open(os.path.join(out, "demo", "stage-text.js"), "w", encoding="utf-8") as f:
+        f.write(stage_text(sorted({lang for _, lang in pages})))
     for (hub, lang), rec in pages.items():
         where = where_of(out, hub, lang)
         os.makedirs(where, exist_ok=True)

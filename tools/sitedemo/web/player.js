@@ -149,12 +149,25 @@
     return json({ items: items.map((item) => pathsKnown.get(JSON.stringify(item)) || {}) });
   }
 
-  function recorded(method, path) {
-    const hit = recordedRaw(method, path);
+  function recorded(method, path, body) {
+    const hit = recordedRaw(method, path, body);
     return hit ? new Response(hit[5], { status: hit[3], headers: { "Content-Type": hit[4] || "application/json" } }) : null;
   }
 
-  function recordedRaw(method, path) {
+  // what a recorded action and the visitor's must share for the recorded answer to be theirs: the words sent and the
+  // answer to a card (the client's own id differs on every send). Other words to these addresses were never sent in
+  // the recording — the page gets the demo's refusal, not an "accepted" for text nobody will read
+  const SAME = { "/api/send": ["session", "text", "attachments"], "/api/answer": ["session", "request_id", "answers"] };
+  function sameBody(path, sent, recordedBody) {
+    const keys = SAME[path.split("?")[0]];
+    if (!keys) return true;
+    try {
+      const a = JSON.parse(sent || "{}"), b = JSON.parse(recordedBody || "{}");
+      return keys.every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
+    } catch { return false; }
+  }
+
+  function recordedRaw(method, path, body = "") {
     const bare = path.split("?")[0];
     const scenes = passes[pass].scenes;
     const upto = playing ?? pos;
@@ -165,7 +178,8 @@
     if (method === "GET") for (let i = scenes.length - 1; i >= 0; i--) if (!order.includes(i)) order.push(i);
     for (const exact of [true, false]) {
       for (const i of order) {
-        const hit = scenes[i].http.find(([m, p]) => m === method && (exact ? p === path : p.split("?")[0] === bare));
+        const hit = scenes[i].http.find(([m, p, sent]) => m === method && (exact ? p === path : p.split("?")[0] === bare)
+          && (method === "GET" || sameBody(p, body, sent)));
         if (hit) return hit;
       }
     }
@@ -187,8 +201,26 @@
     return json({ ...full, epoch, rev: Math.max(want, since), full: whole, items });
   }
 
-  // the next scene that has a story of its own (a trigger)
-  const nextScene = () => ids.findIndex((id, i) => i > pos && triggers[id]);
+  // the scene the page's request starts: a later one whose trigger it is (the request, the session, the words). The
+  // visitor goes in any order, so it need not be the next one
+  function triggered(method, path, body) {
+    let sent = {};
+    try { sent = JSON.parse(body || "{}"); } catch { /* not JSON */ }
+    return ids.findIndex((id, i) => {
+      const t = triggers[id];
+      return i > pos && t && !t.external && t.method === method && t.path === path.split("?")[0] &&
+        (!t.has || body.includes(t.has)) && (!t.session || sent.session === t.session);
+    });
+  }
+
+  // the scenes before `target` the visitor passed by (a card left unanswered): the recording holds whole sections, so a
+  // later scene carries what the earlier ones did — caught up at once, on the branch of this pass, without animation
+  function catchUp(target) {
+    if (target <= pos + 1) return;
+    pos = target - 1;
+    live = passes[pass].scenes[pos].state;
+    emit("snapshot", JSON.stringify(live));
+  }
 
   // a scene starts: the pass of the branch the visitor chose, then the scene's stream
   function start(next, key) {
@@ -208,30 +240,34 @@
   }
 
   function trigger(method, path, body) {
-    const next = nextScene();
-    if (next < 0 || playing != null) return null;
+    if (playing != null) return null;
+    const next = triggered(method, path, body);
+    if (next < 0) return null;
     const t = triggers[ids[next]];
-    if (t.external || t.method !== method || t.path !== path.split("?")[0]) return null;
-    if (t.has && !body.includes(t.has)) return null;   // other words to that address: not this scene
+    catchUp(next);
     start(next, branchOf(ids[next], body));
     const hit = passes[pass].scenes[next].http.find(([m, p]) => m === method && p.split("?")[0] === t.path);
     return hit ? new Response(hit[5], { status: hit[3], headers: { "Content-Type": hit[4] } }) : json({ ok: true }, 202);
   }
 
-  // a scene the stage starts (the other hub's scene led to it): `key` is the branch the visitor chose there. The
-  // recording holds whole sections, so a later scene carries what the earlier ones did: a scene the visitor passed by
-  // (a card left unanswered) is caught up first, on the branch of this pass, at once and without its animation
+  // a scene started from outside the page's requests: the other hub's scene led to it (the stage), or the visitor's
+  // link "restart the hub" in the feed; `key` is the branch the visitor chose there
   function external(id, key) {
     const target = ids.indexOf(id);
     if (target <= pos || !triggers[id]?.external || playing != null) return false;
-    if (target > pos + 1) {
-      pos = target - 1;
-      live = passes[pass].scenes[pos].state;
-      emit("snapshot", JSON.stringify(live));
-    }
+    catchUp(target);
     start(target, key);
     return true;
   }
+
+  // the restart: the link of the hub's answer in the feed, or the page's own restart (the /restart command)
+  addEventListener("click", (e) => {
+    const a = e.target.closest?.('a[href="#demo-restart"]');
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    external("restart");
+  }, true);
 
   function respond(method, url, body) {
     const path = url.pathname + url.search;
@@ -240,9 +276,10 @@
     if (url.pathname === "/api/voice" && method === "POST" && P.voice_text) return json({ text: P.voice_text });
     if (url.pathname === "/api/timeline" && method === "GET") return timeline(url.searchParams);
     if (url.pathname === "/api/paths" && method === "POST") return paths(body);
+    if (url.pathname === "/api/restart" && method === "POST" && external("restart")) return json({ ok: true }, 202);
     const started = trigger(method, path, body);
     if (started) return started;
-    const got = recorded(method, path);
+    const got = recorded(method, path, body);
     if (got) return got;
     return method === "GET" ? json({}, 404) : json({ error: DEMO_REFUSAL, code: "demo" }, 403);
   }
@@ -354,12 +391,13 @@
     };
   }
 
-  // for the tour and the tests: where the story is, without reaching into the page
+  // for the stage and the tests: where the story is, without reaching into the page
   window.__demo = {
     get scene() { return ids[pos]; },
     get playing() { return playing == null ? null : ids[playing]; },
     get pass() { return pass; },
     choice: (id) => choices(pass)[id],
+    past: (id) => ids.includes(id) && ids.indexOf(id) <= pos,
     play: external,
     log,
     refusal: DEMO_REFUSAL,

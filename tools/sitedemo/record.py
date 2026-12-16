@@ -252,14 +252,28 @@ class Pass:
 def plans(scene_list):
     """The passes that cover every branch once: the first pass takes the first branch of every scene, each other pass
     one other branch of one scene (and the first ones elsewhere). The story's branches touch different sessions, so a
-    pass per combination would only repeat what is already recorded (the player keeps the latest choice)."""
-    def step(s, b):
-        return (s["id"], s["page"], *b)
-    first = [step(s, s["branches"][0]) for s in scene_list]
-    out = [first]
-    for i, s in enumerate(scene_list):
-        for b in s["branches"][1:]:
-            out.append([*first[:i], step(s, b), *first[i + 1:]])
+    pass per combination would only repeat what is already recorded (the player keeps the latest choice). A scene that
+    `needs` a branch of an earlier one is empty in a pass without that branch, and its own branches take it."""
+    ids = [s["id"] for s in scene_list]
+
+    def plan(chosen):
+        out = []
+        for s in scene_list:
+            need = s.get("needs")
+            if need and chosen.get(need[0]) != need[1]:
+                out.append((s["id"], s["page"], "", [], []))
+                continue
+            key = chosen.get(s["id"], s["branches"][0][0])
+            out.append((s["id"], s["page"], *next(b for b in s["branches"] if b[0] == key)))
+        return out
+    out = [plan({})]
+    for s in scene_list:
+        for b in s["branches"][1:] if not s.get("needs") else s["branches"]:
+            chosen = {s["id"]: b[0], **({s["needs"][0]: s["needs"][1]} if s.get("needs") else {})}
+            got = plan(chosen)
+            if got not in out:
+                out.append(got)
+    assert all(len(p) == len(ids) for p in out)
     return out
 
 

@@ -3,8 +3,13 @@ from a folder of plain files. Built once from this tree, served as a static host
 
 - the page draws the recorded hub and asks nothing of any server: no request leaves the folder, none reaches /api/,
   the CSP of index.html is never violated, no JS error;
-- every answer to the card plays its own recorded branch (what the agent did after that answer);
-- the visitor's own text is refused in the demo's words, not swallowed;
+- the first screen of the stage, with no click, on a wide screen and a phone, in English and Russian: Nora's hub with
+  the copy from Theo's hub and her card, the report with its table and diagram, the executors; no tour over it, the
+  install link in its corner, nothing wider than the screen; Theo's phone only on the wide screen;
+- every answer to the card plays its own recorded branch (what the agents did after that answer), Theo's answer on his
+  phone lands at Nora's — tapped by the visitor, or by itself on a phone;
+- the visitor's own text is refused in the demo's words, not swallowed — after the story's own voice message too;
+- a task by voice and a restart from the link in the feed: the voice message is in docs's feed once;
 - a file's link opens Nora's "Files" on an address of its own: the invented folders, a comment thread, a picture — all
   from the recording, nothing on the network;
 - the account pool is nowhere: not in the pack, not on the page (the owner keeps it out of the demo).
@@ -44,9 +49,6 @@ FILES_OUTSIDE = ("JSON.stringify({outside: performance.getEntriesByType('resourc
 # the windows of the stage: Nora's hub, Theo's phone
 NORA = "document.getElementById('nora').contentWindow"
 THEO = "document.getElementById('theo').contentWindow"
-# both hubs at rest: no scene playing, and Theo's answer (once played) already carried on at Nora's
-SETTLED = (f"!{NORA}.__demo.playing && !{THEO}.__demo.playing && "
-           f"({THEO}.__demo.scene !== 'theo-card' || {NORA}.__demo.scene === 'theo-card')")
 # what sticks out of the window on the right (the reason of a page wider than the screen)
 WIDER = ("JSON.stringify([innerWidth, [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect()"
          ".right > innerWidth + 1).map((e) => `${e.tagName}#${e.id}.${e.className} ${Math.round(e.getBoundingClientRect()"
@@ -106,28 +108,45 @@ class SiteDemo(unittest.TestCase):
         self.assertEqual(got, {"outside": [], "api": [], "csp": []})
 
     def test_the_page_draws_the_recorded_hub_and_asks_nothing_outside(self):
-        self.open("/#/sessions")
-        self.assertTrue(self.page(self.shows("waiting for you"))[-1]["until"], "the list has no line that waits")
+        # Nora's hub on its own feed: the report with a table and a drawn diagram, a link to the plan in "Files", the
+        # copy from Theo's hub in the thread, her card; the executors in the list
+        self.open("/#/s/hub", expect=scenes.QUESTION)
+        got = self.page({"until": "!!document.querySelector('main .mermaid-box svg')", "ms": WAIT},
+                        {"eval": "JSON.stringify([!!document.querySelector('main table'), "
+                                 "!!document.querySelector('main .row.hubth'), "
+                                 "[...document.querySelectorAll('main a[href]')].some((a) => "
+                                 "a.textContent.includes('checkout-launch.md') && a.href.startsWith("
+                                 f"{json.dumps(self.files)})), document.body.innerText])"})
+        self.assertTrue(got[0]["until"], "the report's diagram is not drawn")
+        table, thread, plan, text = json.loads(got[-1]["eval"])
+        self.assertEqual((table, thread, plan), (True, True, True))
+        for words in ("Theo approved", "Checkout, in one breath", *[e[0] for e in scenes.EXECUTORS]):
+            self.assertIn(words, text)
         self.quiet()
         self.assertEqual(self.page({"errors": 4000})[0]["errors"], [])
 
     def test_every_answer_to_the_card_plays_its_own_branch(self):
-        said = {scenes.ANSWERS[0]: "Index is live on prod", scenes.ANSWERS[1]: "Scheduled for 03:00",
-                scenes.ANSWERS[2]: "Applied on staging"}
+        said = {scenes.ANSWERS[0]: "puts the copy Theo approved on the checkout",
+                scenes.ANSWERS[1]: "Asked Theo's studio for a shorter headline"}
         for label, words in said.items():
             with self.subTest(label):
-                self.open("/#/s/api")
-                self.page({"wait": scenes.QUESTION, "ms": WAIT}, *scenes.answer(label), {"wait": words, "ms": WAIT},
-                          {"gone": "waiting for your answer", "ms": WAIT})
+                self.open("/#/s/hub", expect=scenes.QUESTION)
+                self.page(*scenes.answer(label), self.shows(words, WAIT), {"gone": "waiting for your answer", "ms": WAIT})
                 for other in set(said.values()) - {words}:
                     self.assertNotIn(other, self.page({"eval": "document.body.innerText"})[0]["eval"])
                 self.quiet()
 
+    def own_text(self, where=""):
+        """Steps of the visitor's own words in the open session's field, sent by Enter (in a frame of the stage: where)."""
+        w = f"{where}." if where else ""
+        return [{"until": f"!!{w}document.querySelector('main .composer textarea')", "ms": WAIT},
+                {"eval": f"(() => {{ const t = {w}document.querySelector('main .composer textarea'); t.focus(); "
+                         "t.value = 'hello there'; t.dispatchEvent(new Event('input', {bubbles: true})); "
+                         "t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return 1; })()"}]
+
     def test_the_visitors_own_text_is_refused_in_the_demos_words(self):
         self.open("/#/s/docs")
-        self.page({"until": "!!document.querySelector('textarea')", "ms": 10000},
-                  {"eval": "document.querySelector('textarea').focus(), 1"}, {"typed": "hello there"},
-                  {"key": "Enter"})
+        self.page(*self.own_text())
         self.assertTrue(self.page(self.shows("This is a demo"))[-1]["until"], "no refusal in the demo's words")
         self.quiet()
 
@@ -135,73 +154,123 @@ class SiteDemo(unittest.TestCase):
         """A fresh load of the stage (/try/) with both hubs' windows ready."""
         SiteDemo.loads += 1
         # the mark on the page before: "go" returns before the next page is there (cdp.mjs)
-        self.page({"eval": "window.__before = 1"},
-                  {"go": f"/try/?load={self.loads}{query}", "look": None, "feed": None},
-                  {"until": f"!window.__before && !!window.__tour && !!{NORA}.__demo && !!{THEO}.__demo", "ms": WAIT},
-                  {"sleep": 1500})
+        got = self.page({"eval": "window.__before = 1"},
+                        {"go": f"/try/?load={self.loads}{query}", "look": None, "feed": None},
+                        {"until": f"!window.__before && !!window.__stage && !!{NORA}.__demo && !!{THEO}.__demo",
+                         "ms": WAIT},
+                        {"until": f"{NORA}.document.body.innerText.includes({json.dumps(scenes.QUESTION)})", "ms": WAIT},
+                        {"sleep": 1500})
+        self.assertTrue(got[-2]["until"], "Nora's hub did not show her card")
 
-    def test_the_tour_walks_to_its_end_on_a_wide_screen_and_a_phone_in_both_languages(self):
-        # "Next" alone takes the visitor through: each step's action is done by the tour when they do not click; the
-        # card's answer plays at Nora's, Theo's answer on his phone plays at his hub and lands at Nora's over the bus;
-        # the end shows the install link
+    def nora_shows(self, words):
+        return {"until": f"{NORA}.document.body.innerText.includes({json.dumps(words)})", "ms": WAIT}
+
+    def nora_answers(self, label):
+        """The visitor's tap on an answer of Nora's card, in her window."""
+        return {"eval": f"[...{NORA}.document.querySelectorAll('form.ask-card label.opt')].find((o) => "
+                        f"o.innerText.trim().startsWith({json.dumps(label)})).click(), 1"}
+
+    def test_the_first_screen_on_a_wide_screen_and_a_phone_in_both_languages(self):
+        # no click: Nora's hub with the copy from Theo's hub and her card, the report; no tour over it, the install link
+        # in the corner, nothing wider than the screen; Theo's phone beside it only on the wide screen
         for width, height in ((1440, 900), (390, 844)):
             for lang in ("en", "ru"):
                 with self.subTest(width=width, lang=lang):
                     self.window = [width, height]
                     self.addCleanup(setattr, self, "window", None)
                     self.stage(f"&lang={lang}")
-                    # list, card, the bus (there, then on), the phone, Nora's: six presses; a slow first load may ask one
-                    # more (a press before the page answered goes nowhere), so the presses go on until the end shows
-                    for _ in range(10):
-                        if self.page({"eval": "!document.getElementById('end').hidden"})[-1]["eval"]:
-                            break
-                        self.page({"eval": "window.__tour.next(), 1"}, {"sleep": 2500}, {"until": SETTLED, "ms": WAIT})
                     # the window was the browser's own between two runs of cdp.mjs: the stage lays out anew first
                     got = self.page({"sleep": 1000},
-                                    {"eval": f"JSON.stringify([{NORA}.__demo.scene, {THEO}.__demo.scene, "
-                                             f"{NORA}.__demo.log.some((r) => r[1] === '/api/answer'), "
-                                             "document.documentElement.scrollWidth])"},
-                                    {"eval": WIDER},
-                                    {"eval": "!document.getElementById('end').hidden && "
-                                             "document.getElementById('end-install').href"})
-                    nora, theo, answered, scroll = json.loads(got[1]["eval"])
-                    self.assertEqual((nora, theo, answered), ("restart", "theo-card", True))
+                                    {"eval": "JSON.stringify([document.documentElement.scrollWidth, "
+                                             "document.getElementById('install').href, "
+                                             "!!document.querySelector('#tip, #veil, #end, #skip, #next'), "
+                                             "getComputedStyle(document.getElementById('win-theo')).display, "
+                                             f"{NORA}.document.querySelector('main').innerText, "
+                                             f"{NORA}.document.documentElement.className, "
+                                             f"{NORA}.document.documentElement.lang])"},
+                                    {"eval": WIDER})
+                    scroll, install, tour, theo, feed, look, page_lang = json.loads(got[1]["eval"])
                     self.assertLessEqual(scroll, width, got[2]["eval"])
-                    self.assertEqual(got[-1]["eval"], "https://github.com/icons8/hub#quick-start")
+                    self.assertEqual(install, "https://github.com/icons8/hub#quick-start")
+                    self.assertFalse(tour, "the tour's elements are still on the stage")
+                    self.assertEqual(theo == "none", width < 1100, theo)
+                    self.assertIn("th-clean-dark", look)
+                    self.assertEqual(page_lang, lang)
+                    for words in (scenes.QUESTION, "Theo approved", "Checkout, in one breath"):
+                        self.assertIn(words, feed)
+
+    def test_a_shorter_headline_goes_to_theos_phone_and_his_answer_lands_at_noras(self):
+        # Nora asks for a shorter headline: Theo's phone gets the card, the visitor taps his other answer there; his
+        # hub plays that branch, Nora's hub its own of it
+        self.window = [1440, 900]
+        self.addCleanup(setattr, self, "window", None)
+        self.stage()
+        got = self.page(self.nora_answers(scenes.ANSWERS[1]),
+                        {"until": f"!!{THEO}.document.querySelector('form.ask-card label.opt')", "ms": WAIT},
+                        {"eval": f"{THEO}.document.body.innerText.includes({json.dumps(scenes.THEO_QUESTION)})"},
+                        {"eval": f"[...{THEO}.document.querySelectorAll('form.ask-card label.opt')].find((o) => "
+                                 f"o.innerText.startsWith({json.dumps(scenes.THEO_ANSWERS[1])})).click(), 1"},
+                        {"until": f"{NORA}.__demo.past('theo-card') && !{NORA}.__demo.playing", "ms": WAIT},
+                        self.nora_shows("Theo answered with"))
+        self.assertTrue(got[1]["until"], "Theo's phone did not get the card")
+        self.assertTrue(got[2]["eval"], "Theo's card is not the shorter headline's")
+        self.assertTrue(got[-1]["until"], "Nora's hub did not get Theo's answer")
+        feed = self.page({"eval": f"{NORA}.document.querySelector('main').innerText"})[0]["eval"]
+        self.assertNotIn("One tap to yours", feed)
+        self.assertEqual(json.loads(self.page({"eval": f"JSON.stringify([{NORA}.__demo.choice('theo-card'), "
+                                                       f"{THEO}.__demo.choice('theo-card')])"})[0]["eval"]),
+                         [scenes.THEO_ANSWERS[1]] * 2)
+
+    def test_on_a_phone_theos_answer_comes_by_itself(self):
+        # Theo's window is not shown on a phone: a few seconds after his card, his answer comes to Nora's hub alone
+        self.window = [390, 844]
+        self.addCleanup(setattr, self, "window", None)
+        self.stage()
+        got = self.page(self.nora_answers(scenes.ANSWERS[1]), self.nora_shows("One tap to yours"))
+        self.assertTrue(got[-1]["until"], "Theo's shorter headline did not come to Nora's hub")
+
+    def press_mic(self, where=""):
+        """The visitor's tap on the microphone of the open session's field and "stop and send" after (the page listens
+        to the press, not a click; the player hears silence and gives the story's words)."""
+        w = f"{where}." if where else ""
+        # the field's own microphone: a card that waits has one of its own (an answer by voice)
+        return [{"until": f"!!{w}document.querySelector('main .composer button.mic')", "ms": WAIT},
+                {"eval": f"(() => {{ const d = {w}document, v = d.defaultView, "
+                         "m = d.querySelector('main .composer button.mic'); "
+                         "m.dispatchEvent(new v.PointerEvent('pointerdown', {button: 0, bubbles: true, pointerId: 7})); "
+                         "v.dispatchEvent(new v.PointerEvent('pointerup', {button: 0, bubbles: true, pointerId: 7})); "
+                         "return 1; })()"},
+                {"until": f"!!{w}document.querySelector('main .composer button.stop')", "ms": WAIT}, {"sleep": 1500},
+                {"eval": f"{w}document.querySelector('main .composer button.stop').click(), 1"}]
 
     def test_a_voice_task_survives_the_hubs_restart_once(self):
-        # the microphone gives silence, the player the story's words; the restart drops the stream, the page connects
-        # again, docs finishes, and the voice message is in its feed once
+        # the microphone in the hub's field gives silence, the player the story's words; the hub's answer has the link
+        # that restarts the hub: the stream drops, the page connects again, docs finishes, and the voice message is in
+        # its feed once; the visitor's own text after it is refused (the recorded "accepted" is for those words only)
         self.stage()
-        for _ in range(14):
-            if self.page({"eval": "window.__tour.step"})[-1]["eval"] >= 6:
-                break
-            self.page({"eval": "window.__tour.next(), 1"}, {"sleep": 2500}, {"until": SETTLED, "ms": WAIT})
-        got = self.page({"eval": f"JSON.stringify({NORA}.__demo.log.filter((r) => /api.(voice|send)/.test(r[1])))"},
-                        {"eval": "window.__tour.next(), 1"}, {"sleep": 1200},
+        got = self.page(*self.press_mic(NORA),
+                        {"until": f"{NORA}.__demo.past('voice') && !{NORA}.__demo.playing", "ms": WAIT},
+                        {"until": f"!!{NORA}.document.querySelector('main a[href=\"{scenes.RESTART_LINK}\"]')",
+                         "ms": WAIT},
+                        {"eval": f"JSON.stringify({NORA}.__demo.log.filter((r) => /api.(voice|send)/.test(r[1])))"},
+                        {"eval": f"{NORA}.document.querySelector('main a[href=\"{scenes.RESTART_LINK}\"]').click(), 1"},
+                        {"sleep": 1200},
                         {"eval": f"{NORA}.document.body.innerText.includes('Connecting')"},
                         {"until": f"{NORA}.__demo.scene === 'restart' && !{NORA}.__demo.playing", "ms": WAIT},
                         {"sleep": 1500},
+                        {"eval": f"{NORA}.location.hash = '#/s/docs', 1"}, self.nora_shows("credited to Theo's studio"),
                         {"eval": f"{NORA}.document.querySelector('main').innerText"})
-        self.assertEqual([r[:2] for r in json.loads(got[0]["eval"])], [["POST", "/api/voice"], ["POST", "/api/send"]])
-        self.assertTrue(got[3]["eval"], "the page did not lose its hub during the restart")
+        self.assertEqual([r[:3] for r in json.loads(got[-9]["eval"])],
+                         [["POST", "/api/voice", 200], ["POST", "/api/send", 202]])
+        self.assertTrue(got[-6]["eval"], "the page did not lose its hub during the restart")
         feed = got[-1]["eval"]
         self.assertEqual(feed.count(scenes.VOICE_TEXT), 1, feed[-800:])
-        self.assertIn("credited to Theo's studio", feed)
-
-    def test_theos_other_answer_lands_at_noras_in_its_own_words(self):
-        # the visitor taps on Theo's phone without the tour: his hub plays that branch, Nora's hub its own of it
-        self.stage()
-        self.page({"eval": "document.getElementById('skip').click(), 1"},
-                  {"until": f"!!{THEO}.document.querySelector('form.ask-card label.opt')", "ms": WAIT},
-                  {"eval": f"[...{THEO}.document.querySelectorAll('form.ask-card label.opt')].find((o) => "
-                           f"o.innerText.startsWith({json.dumps(scenes.THEO_ANSWERS[1])})).click(), 1"},
-                  {"until": f"{NORA}.__demo.scene === 'theo-card' && !{NORA}.__demo.playing", "ms": WAIT},
-                  {"eval": f"{NORA}.location.hash = '#/s/web', 1"},
-                  {"until": f"{NORA}.document.body.innerText.includes('One tap to yours')", "ms": WAIT})
-        got = self.page({"eval": f"{NORA}.document.body.innerText.includes('One tap to yours') && "
-                                 f"!{NORA}.document.body.innerText.includes('Checkout, in one breath')"})
-        self.assertTrue(got[-1]["eval"], "Nora's web did not get Theo's shorter copy")
+        got = self.page(*self.own_text(NORA),
+                        {"until": f"{NORA}.__demo.log.filter((r) => r[1] === '/api/send').length >= 2", "ms": WAIT},
+                        {"eval": f"JSON.stringify({NORA}.__demo.log.filter((r) => r[1] === '/api/send'))"},
+                        self.nora_shows("This is a demo"))
+        self.assertEqual([r[2] for r in json.loads(got[-2]["eval"])], [202, 403], got[-2]["eval"])
+        self.assertTrue(got[-1]["until"], "no refusal in the demo's words after the voice message")
 
     def test_the_phone_and_the_catalog_are_live_off_the_story(self):
         # Settings opened on the visitor's own: Nora's phone paired through hub-connect, the catalog's plugins

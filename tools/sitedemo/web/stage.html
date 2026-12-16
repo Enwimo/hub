@@ -6,14 +6,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Hub · live demo</title>
-<link rel="stylesheet" href="/demo/tour.css">
+<link rel="stylesheet" href="/demo/stage.css">
 </head>
 <body>
-<!-- The stage of the site demo (tools/sitedemo): the hub's page on a recording in a window, the tour over it. The
-     windows are frames of this same folder, so the tour reads them directly; nothing here talks to any server. -->
+<!-- The stage of the site demo (tools/sitedemo): Nora's hub on a recording in a window, Theo's phone beside it on a wide
+     screen. No tour: the visitor goes where they like. The windows are frames of this same folder, so the stage carries
+     the story between the two hubs; nothing here talks to any server. -->
 <header class="top" id="top">
-  <span class="badge" id="badge"></span>
-  <button type="button" class="restart" id="restart"></button>
+  <a class="cta" id="install" target="_blank" rel="noopener"></a>
+  <a class="link" id="github" target="_blank" rel="noopener"></a>
 </header>
 <div class="stage" id="stage">
   <div class="win" id="win-nora">
@@ -30,20 +31,8 @@
     </div>
     <div class="who" id="who-theo"></div>
   </div>
-  <div class="veil" id="veil" hidden><div class="ring" id="ring"></div></div>
 </div>
-<div class="tip" id="tip" role="dialog" aria-live="polite" hidden>
-  <b id="tip-title"></b>
-  <p id="tip-body"></p>
-  <div class="row"><span id="tip-step"></span><button type="button" class="skip" id="skip"></button><button type="button" class="next" id="next"></button></div>
-</div>
-<div class="end" id="end" role="dialog" hidden>
-  <b id="end-title"></b>
-  <p id="end-body"></p>
-  <figure class="tg"><img id="end-tg" src="/demo/telegram.png" alt=""><figcaption id="end-tg-cap"></figcaption></figure>
-  <div class="row"><a class="next" id="end-install" target="_blank" rel="noopener"></a><a class="link" id="end-github" target="_blank" rel="noopener"></a><button type="button" class="link" id="end-again"></button><button type="button" class="link" id="end-close"></button></div>
-</div>
-<script src="/demo/tour-text.js"></script>
-<script src="/demo/tour.js"></script>
+<script src="/demo/stage-text.js"></script>
+<script src="/demo/stage.js"></script>
 </body>
 </html>
