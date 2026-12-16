@@ -7,7 +7,9 @@ same versioned modules, so a module is never loaded twice. A file under a versio
 when the bytes sent are that version's bytes; otherwise (an update in the middle of a load, a version that is not on
 disk) it goes as before, revalidated. The file on disk, index.html, stays with the plain addresses: a page server
 started before an update serves it as it is."""
+import base64
 import hashlib
+import html.parser
 import json
 import os
 import re
@@ -92,6 +94,43 @@ def page(html, ver, vendor=None, hints=None):
     # the entry by its versioned address for the browser's preload scanner: an inline import is invisible to it, and
     # behind the parser-blocking vendor scripts the modules started a round trip later on an empty cache
     return html.replace("<head>", f'<head>\n<script type="importmap">{imports}</script>\n' + tags, 1)
+
+
+class _Inline(html.parser.HTMLParser):
+    """The texts of the <script> elements without a src attribute, as a browser reads the markup (attributes with ">"
+    in quotes, comments, data-src): what its content policy hashes."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.found, self._open = [], None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and not any(name == "src" for name, _ in attrs):
+            self._open = []
+
+    def handle_data(self, data):
+        if self._open is not None:
+            self._open.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._open is not None:
+            self.found.append("".join(self._open))
+            self._open = None
+
+
+def inline_hashes(html_text):
+    """The CSP hashes of the inline scripts of a page ('sha256-<base64>' each, in order, without repeats): the import
+    map and the entry above. The desktop app puts them in its window's content policy (header X-Hub-Script-Hashes):
+    the page itself sends no policy, so a browser is not changed."""
+    p = _Inline()
+    p.feed(html_text)
+    p.close()
+    out = []
+    for body in p.found:
+        h = "'sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode() + "'"
+        if h not in out:
+            out.append(h)
+    return out
 
 
 def split(path):

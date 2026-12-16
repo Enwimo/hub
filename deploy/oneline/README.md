@@ -255,6 +255,48 @@ question or a failure never meets half of the picture. The closing screen is the
 | `--server [--user <name>]` | — | a Linux server (below) |
 | `--keys-from <user>` | — | with `--server`: that user's SSH keys reach the hub's user too |
 | `--server --remove` | — | take off what `--server` put on |
+| `--dry-run` | — | the checks and `releases.json` only: what would be installed, nothing changed |
+| `--from-app <path> [--associate \| --seed <folder>]` | — | the desktop app's own run (below) |
+
+## From the desktop app: `--from-app`
+
+The Mac app carries this script of its release (`Contents/Resources/install/install.sh`) and runs it with the system's
+`/bin/bash` when the machine has no hub, and again as the repair of a main hub whose service is gone (spec of the Mac
+app §6). `--from-app <the app's absolute path>` means `--yes --no-open` (the app asks nothing and shows the page in its
+own window); with fd 3 open, the course goes there as JSON lines — `{"step"}`, `{"step","done","total"}` (the bytes of
+a download), `{"step","ok"}`, `{"say"}`, `{"fail","log"[,"offline"]}`, the steps `check`, `env`, `git`, `code`,
+`service`, `start`, `claude`, `chrome`. `git` is the environment's install.py's: it downloads git from its builder's
+release before anything of the hub (`fetch.json`, `envfetch.py`) and turns its own "git: N%" lines into the step's
+bytes (`Course`); no network there — the install stops (code 1, `"offline": true`), nothing of the hub in place. Then
+`claude` and `chrome`: Claude Code and Chrome for the agents, which the app never carries — an app hub's first start
+downloads them from their makers (`modules/setup/auto.py`, each step a `job.py`), and setup.py follows those jobs to
+their end with their bytes; a step neither in place nor under way it starts itself at once, as
+the page's «Retry» does (a run again is the app's «Try again»). One that did not come — the network gone
+(`"offline": true`) or another reason in the words — ends the run with code 6: the hub and its environment are
+installed and up, and the hub takes it again by itself. A setup.py older than these steps says none of them.
+The environment's install.py starts setup.py with the descriptors above 2 closed, so setup.py writes its part into a file
+(`HUB_INSTALL_PROGRESS`) that the script passes on to fd 3 while it runs. The app's path reaches setup.py as
+`HUB_INSTALL_APP`, not an argument: a setup.py older than the app ignores it and installs as the line does. setup.py
+writes `<state>/desktop.json` `{"bundle_id","path"}` (0600) before the service, and every write of the launchd agent
+(`deploy/mac/app.py` `agent_plist`) reads it: `AssociatedBundleIdentifiers` is `[<the app's id>, <the launcher's id>]`
+while that app is at that path, so "Login Items" show the service under the app's name and a run again keeps it. A
+difference in that field alone rewrites the file without restarting the hub.
+
+`--from-app <path> --associate` is the app's link with a hub that stands (the app wrote `desktop.json` first): no
+network, no lock, no launchctl — the hub's own `deploy/mac/app.py associate <state> <label>` puts the identifier into
+the agent's file (or takes it out: no app at the path any more); launchd reads it at the next sign-in. A hub not of
+this install (no `<state>/bin/python3` and `<state>/code`) and a machine other than a Mac: said, nothing done.
+
+`--from-app <path> --seed <folder>` is the self-contained app's install of a new hub with no network
+(`Contents/Resources/seed`, written by `tools/package/desktop.py`): `install.json` there — one flat object of the form
+of a `releases.json` entry plus `platform` and `flavor` — takes the place of `releases.json`; the environment's archive
+is checked by its size and sha256 where it lies and unpacked from there (it stays in the app); another platform or
+build, or a damaged copy, is refused in one line ("download the app again"). The folder reaches setup.py as
+`HUB_INSTALL_SEED`: no hand-over to a newer release and no `releases.json` (the hub's own update asks once it is up).
+The seed holds the environment only — never Claude Code, Chrome, ffmpeg or git (the owner's decision: nothing whose
+license gives no right to hand it out or asks for more than the app does; `desktop.py` refuses a seed with one of
+them): git, Claude Code and Chrome come with the steps above, so a first install needs the network for git at least.
+The app passes `--seed` for a new hub only, never for a repair.
 
 `HUB_INSTALL="--channel main --move"` gives the same words (either spelling on Windows); the command line wins: its
 `--channel`, `--instance` and its `--move` or `--stay` over those of `HUB_INSTALL` (`--yes` and `--no-open` add up).
@@ -262,4 +304,5 @@ question or a failure never meets half of the picture. The closing screen is the
 gives the key to a script the server did not write one into (the team build's; the open build's script reads none).
 
 Exit codes: 0 done; 1 refused or failed; 3 a hub from git and nobody to ask (also a second one with no main hub); 4 installed, the page did not answer; 5 a
-move that did not come up, back on the clone; 64 a wrong flag or contract.
+move that did not come up, back on the clone; 6 (`--from-app`) installed and up, Claude Code or Chrome did not download
+(the words say why; the hub tries again by itself); 64 a wrong flag or contract.
