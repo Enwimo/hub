@@ -510,12 +510,12 @@ CONTACTS = ("The owner's address book is `hub contacts`. Your work showed you th
 # tokens for it. A session uses a value without seeing it and never asks the owner to paste one into the chat.
 # evals/prompts/secrets-rule.json; `hub secret add` (spec d2441132): a file the owner points to goes in unopened;
 # one not there — `hub secret ask`, the owner's card (spec d3701002), evals/prompts/secrets-ask.json
-SECRETS = ("Passwords and API keys the owner keeps in the hub: `hub secret list` names them. Use one without seeing it — "
-           "`hub secret fill <name>` puts it into the password field where your browser's cursor is, `hub secret exec "
-           "--env VAR=<name> -- <command>` gives it to a command in its environment. Never ask the owner for such a "
-           "value, never print or write it anywhere; one that is not there — `hub secret ask` (declined — not again in "
-           "this task); when they point you to a file with it (.env, an export), add it yourself without opening it: "
-           "`hub secret add <name> --from-file <file> --key <KEY>`.")
+SECRETS = ("Passwords and API keys the owner keeps in the hub: `hub secret list` names them. Use one unseen — `hub secret "
+           "fill <name>` puts it into the password field where your browser's cursor is, `hub secret exec --env "
+           "VAR=<name> -- <command>` gives it to a command in its environment. Never ask the owner for such a value, never "
+           "print or write it; one not there — `hub secret ask <name> --why \"…\"`, `--site S` for a sign-in, `--commands` "
+           "for a key a command reads (declined — not again in this task); a file they point you to (.env, an export) — "
+           "add it unopened: `hub secret add <name> --from-file <file> --key <KEY>`.")
 
 # for all sessions (owner decision 2026-11-30, q2885347, the audit of how sessions use the core): in bypassPermissions
 # Claude Code itself suggests "sed, heredocs, or short scripts instead of the dedicated Read, Edit, or Write tools", and
@@ -618,8 +618,8 @@ CARDS_TEMPLATE = ("A card to the owner (AskUserQuestion) is only about their dec
 # `hub secret list` (the feature's switch, Host.secrets_on: the first password is added into an empty vault, so the
 # SECRETS part's own condition, a secret kept, is not the one here). Its value goes in by the owner's secret card, never
 # by a form (spec d3701002, evals/prompts/secrets-ask.json): a form's answer is in the journal and the conversation
-_PASSWORD_WITH_SECRETS = ("not a form: `hub secret ask <name> --why \"…\" --site <site>` puts a field for it into a card of "
-                          "its own, you get only the name (a form only for \"I'll sign in myself\")")
+_PASSWORD_WITH_SECRETS = ("not a form: `hub secret ask <name> --why \"…\" --site <site>` (an API key: `--commands`) puts a "
+                          "field into a card of its own, you get only the name (a form only for \"I'll sign in myself\")")
 _PASSWORD_WITHOUT_SECRETS = "\"I'll sign in myself\""
 CARDS = CARDS_TEMPLATE.format(in_list=" with no entry in `hub secret list`", password_options=_PASSWORD_WITH_SECRETS)
 CARDS_NO_SECRETS = CARDS_TEMPLATE.format(in_list="", password_options=_PASSWORD_WITHOUT_SECRETS)
