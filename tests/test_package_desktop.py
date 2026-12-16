@@ -20,6 +20,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -641,8 +642,14 @@ elif tool == "ditto":
     else:
         shutil.copytree(args[-2], args[-1], symlinks=True)
 elif tool == "hdiutil":
-    if args[:1] == ["attach"]:
-        os.makedirs(os.path.join(args[args.index("-mountpoint") + 1], "Hub.app"), exist_ok=True)
+    if args[:1] == ["attach"]:   # the image holds FAKE_DMG_APP (a signed app) as Hub.app, else an empty Hub.app
+        mp = args[args.index("-mountpoint") + 1]
+        if os.environ.get("FAKE_DMG_APP"):
+            shutil.copytree(os.environ["FAKE_DMG_APP"], os.path.join(mp, "Hub.app"), symlinks=True)
+        else:
+            os.makedirs(os.path.join(mp, "Hub.app"), exist_ok=True)
+        if os.environ.get("FAKE_DMG_EXTRA"):
+            open(os.path.join(mp, os.environ["FAKE_DMG_EXTRA"]), "w").write("x")
 json.dump(state, open(state_path, "w"))
 sys.stdout.write(out)
 sys.stderr.write(err)
@@ -719,8 +726,8 @@ class DeveloperID(unittest.TestCase):
             self.addCleanup(p.stop)
         real = tempfile.mkdtemp
 
-        def mkdtemp(prefix=""):   # the build's work folder is known to the test; the .dmg's mount and copy are not
-            return work if prefix.startswith("hub-desktop-build") else real(prefix=prefix, dir=self.root)
+        def mkdtemp(prefix="", dir=None):   # the build's work folder is known to the test; the .dmg's mount and copy are not
+            return work if prefix.startswith("hub-desktop-build") else real(prefix=prefix, dir=dir or self.root)
         for p in (mock.patch.object(self.m.sys, "platform", "darwin"),
                   mock.patch.object(self.m, "OPENSSL", "openssl"),          # the stand-in on the PATH
                   mock.patch.object(self.m.tempfile, "mkdtemp", mkdtemp),
@@ -1057,6 +1064,113 @@ class DeveloperID(unittest.TestCase):
                        "apps": [{"file": "x.unsigned.zip", "size": 1, "sha256": "0" * 64}]}, f)   # an app with no name
         with self.assertRaises(broken.BadKit):
             broken.read_kit(kit)
+
+    def signing_calls(self):
+        with open(self.state) as f:
+            return [c for c in json.load(f)["calls"] if c[0] in ("security", "xcrun") or
+                    (c[0] == "codesign" and "--sign" in c)]
+
+    def test_nothing_is_signed_unless_the_whole_kit_is_the_signers(self):
+        """The signer checks every zip of the kit before it touches the certificate: its own Team ID (--team, not the
+        kit's word), the sizes and sums, the desktop app's identifier — a bad last zip or another team signs nothing."""
+        kit = self.kit()
+        signer = self.signer(kit)
+        with self.assertRaises(signer.BadKit) as e:
+            signer.sign_kit(kit, "hub-notary", team="ZZZZZ99999")
+        self.assertIn("this signer signs for ZZZZZ99999", str(e.exception))
+        self.assertEqual(self.signing_calls(), [])
+        with open(os.path.join(kit, "Hub-1.0.0-mac-arm64-seeded.unsigned.zip"), "ab") as f:   # the kit's last app
+            f.write(b"x")
+        with self.assertRaises(Exception) as e:
+            self.signer(kit).sign_kit(kit, "hub-notary", team=TEAM)
+        self.assertIn("not the file kit.json names", str(e.exception))
+        self.assertEqual(self.signing_calls(), [])   # the first app was not signed either
+
+    def test_an_app_of_another_identifier_in_a_kit_is_not_signed(self):
+        import tarfile
+        kit = self.kit()
+        z = os.path.join(kit, "Hub-1.0.0-mac-arm64-lean.unsigned.zip")
+        tmp = os.path.join(self.root, "other")
+        with tarfile.open(z) as t:
+            t.extractall(tmp, filter="tar")
+        plist = os.path.join(tmp, "Hub.app", "Contents", "Info.plist")
+        with open(plist, "rb") as f:
+            info = plistlib.load(f)
+        with open(plist, "wb") as f:
+            plistlib.dump({**info, "CFBundleIdentifier": "com.example.other"}, f)
+        with tarfile.open(z, "w") as t:
+            t.add(os.path.join(tmp, "Hub.app"), arcname="Hub.app")
+        with open(os.path.join(kit, "kit.json")) as f:
+            doc = json.load(f)
+        for x in doc["apps"]:
+            if x["file"] == os.path.basename(z):
+                x["size"], x["sha256"] = os.path.getsize(z), self.m.fetch.sha256(z)
+        with open(os.path.join(kit, "kit.json"), "w") as f:
+            json.dump(doc, f)
+        with self.assertRaises(Exception) as e:
+            self.signer(kit).sign_kit(kit, "hub-notary", team=TEAM)
+        self.assertIn("com.example.other", str(e.exception))
+        self.assertEqual(self.signing_calls(), [])
+
+    def test_the_teams_launcher_is_built_anew_signed_with_the_kit_and_comes_back_for_the_embed(self):
+        """kit --launcher: the service's launcher (deploy/mac/app.py, the new mark) in the same kit; signed with no
+        entitlements, notarized; finish checks it against the kit and leaves its signed zip beside the release."""
+        def build(bundle, identity, identifier):
+            put(os.path.join(bundle, "Contents", "MacOS", "Agents Hub"), THIN)
+            put(os.path.join(bundle, "Contents", "Resources", "logo.icns"), b"icns")
+            with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
+                plistlib.dump({"CFBundleIdentifier": identifier, "CFBundleExecutable": "Agents Hub"}, f)
+            self.assertEqual(identity, "-")   # built ad hoc here: the Mac with the certificate signs it
+        kit = os.path.join(self.root, "kit")
+        platforms.current.rmtree(os.path.join(self.root, "apps"))
+        out = io.StringIO()
+        with mock.patch.object(self.m.desktop_dmg, "mac_app", lambda: types.SimpleNamespace(build=build)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = self.m.main(["kit", "--out", kit, "--team", TEAM, "--pages", PAGES, "--seed-from", self.seed_src,
+                                "--version", "1.0.0", "--arch", "arm64", "--launcher"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("Agents-Hub-launcher.unsigned.zip", out.getvalue())
+        with open(os.path.join(kit, "kit.json")) as f:
+            doc = json.load(f)
+        self.assertEqual([x["bundle_id"] for x in doc["launchers"]], ["com.hub-core"])
+        done = self.signer(kit).sign_kit(kit, "hub-notary", team=TEAM)
+        self.assertEqual([x["name"] for x in done["launchers"]], ["Agents-Hub-launcher"])
+        with open(self.state) as f:
+            calls = json.load(f)["calls"]
+        launcher_signs = [c for c in calls if c[0] == "codesign" and "--sign" in c and "Agents Hub.app" in c[-1]]
+        self.assertTrue(launcher_signs and not [c for c in launcher_signs if "--entitlements" in c])
+        release = os.path.join(self.root, "release")
+        code, text = self.finish(kit, release)
+        self.assertEqual(code, 0, text)
+        self.assertTrue(os.path.isfile(os.path.join(release, "Agents-Hub-launcher.signed.zip")))
+        with open(os.path.join(release, "desktop-1.0.0.json")) as f:
+            self.assertEqual(json.load(f)["launcher"]["name"], "Agents-Hub-launcher.signed.zip")
+
+    def test_the_release_dmg_is_signed_only_holding_one_notarized_app_of_the_team(self):
+        import tarfile
+        kit = self.kit()
+        self.signer(kit).sign_kit(kit, "hub-notary", team=TEAM)
+        app = os.path.join(self.root, "signed-app")
+        with tarfile.open(os.path.join(kit, "signed", "Hub-1.0.0-mac-arm64-seeded.signed.zip")) as t:
+            t.extractall(app, filter="tar")
+        folder = os.path.join(self.root, "dmgs")
+        put(os.path.join(folder, "Hub-1.0.0-mac-arm64.dmg"), b"an image")
+        signer = self.signer(kit)
+        with mock.patch.dict(os.environ, {"FAKE_DMG_APP": os.path.join(app, "Hub.app"), "FAKE_DMG_EXTRA": "evil.sh"}):
+            os.unlink(self.state)
+            with self.assertRaises(signer.Refused) as e:
+                signer.sign_dmgs(folder, "hub-notary", TEAM)
+            self.assertIn("evil.sh", str(e.exception))
+            self.assertEqual(self.signing_calls(), [c for c in self.signing_calls() if c[0] == "xcrun"])   # no codesign
+        with mock.patch.dict(os.environ, {"FAKE_DMG_APP": os.path.join(app, "Hub.app")}):
+            done = signer.sign_dmgs(folder, "hub-notary", TEAM)
+        self.assertEqual([x["name"] for x in done["dmgs"]], ["Hub-1.0.0-mac-arm64.dmg"])
+        signed = os.path.join(folder, "signed", "Hub-1.0.0-mac-arm64.dmg")
+        with open(self.state) as f:
+            calls = json.load(f)["calls"]
+        self.assertTrue([c for c in calls if c[0] == "codesign" and "--sign" in c and c[-1] == signed])
+        self.assertTrue([c for c in calls if c[:3] == ["xcrun", "notarytool", "submit"] and c[3] == signed])
+        self.assertTrue([c for c in calls if c[0] == "spctl" and "context:primary-signature" in c])
 
     def test_a_refused_notarization_stops_the_build_with_apples_log_and_leaves_no_keychain(self):
         with mock.patch.dict(os.environ, {"FAKE_NOTARY": "Invalid"}):

@@ -99,7 +99,7 @@ from desktop_sign import (SEED, bundle_main, check_gatekeeper, check_signature, 
                           entitlement_file, entitlements_of, is_bundle, role, sign, sign_order)
 
 NAME = "Hub"
-BUNDLE_ID = "com.icons8.hub.desktop"   # one build (06.12): the id the Mac checks of D8 were made with
+BUNDLE_ID = desktop_sign.BUNDLE_ID   # one build (06.12): the id the Mac checks of D8 were made with; the signer's own
 REPO_DEFAULT = "icons8/hub"            # where the app's releases are: pre-releases desktop-v<version>
 ARCHES = ("arm64", "x64")
 SIGNING = os.path.join("~", ".config", "hub-core", "sign-mac.json")
@@ -899,6 +899,8 @@ def build(a):
         for arch in a.arch:
             sheet["builds"][platform_of(arch)] = build_one(a, arch, staged, want, s, keychain, work)
         if a.kit:
+            if a.launcher:
+                sheet["launcher"] = launcher_kit(a, work)
             return write_kit(a, sheet, want)
         if not a.assemble_only:
             with open(os.path.join(a.out, sheet_name(a.version, bool(a.only_hub))), "w") as f:
@@ -937,15 +939,59 @@ def manifest(app):
     return out
 
 
+LAUNCHER_ID = "com.hub-core"
+LAUNCHER = desktop_sign.LAUNCHERS[LAUNCHER_ID]   # "Agents Hub": the team's launcher of the hub's service
+LAUNCHER_KIT = "Agents-Hub-launcher"
+
+
+def launcher_kit(a, work):
+    """The team's launcher of the hub's service (an embed's deploy/mac/Agents Hub.app), built anew here by
+    deploy/mac/app.py — the launcher of launcher.c for both processors, the icon of favicon.svg, ad hoc: the Mac with
+    the certificate signs it with the kit's apps. Its kit entry (with the manifest finish checks it against)."""
+    bundle = os.path.join(work, "launcher", LAUNCHER + ".app")
+    os.makedirs(os.path.dirname(bundle), exist_ok=True)
+    desktop_dmg.mac_app().build(bundle, "-", LAUNCHER_ID)
+    if desktop_sign.bundle_id_of(bundle) != LAUNCHER_ID:
+        raise Refused(f"{LAUNCHER}.app: built as {desktop_sign.bundle_id_of(bundle)!r}, not {LAUNCHER_ID}")
+    z = make_zip(bundle, os.path.join(a.out, f"{LAUNCHER_KIT}.unsigned.zip"))
+    return {**file_entry(z), "name": LAUNCHER_KIT, "file": os.path.basename(z), "bundle_id": LAUNCHER_ID,
+            "files": manifest(bundle)}
+
+
+def launcher_back(kit, sheet, signed, team, work, out):
+    """The kit's launcher back signed: its zip as signed.json names it, every file but what the signature adds the
+    kit's, Developer ID of the team with the runtime and no entitlements, notarized and stapled; copied into out as
+    <name>.signed.zip — what goes into the embed (deploy/mac/Agents Hub.app). Its signed.json entry."""
+    item = sheet["launcher"]
+    back = next((x for x in (signed.get("launchers") or []) if isinstance(x, dict) and x.get("name") == item["name"]),
+                None)
+    path = signed_zip(kit, back)
+    if not path:
+        raise Refused(f"{item['name']}: no signed launcher of the kit in {kit}/signed")
+    folder = os.path.join(work, item["name"])
+    os.makedirs(folder)
+    run(["ditto", "-x", "-k", path, folder])
+    bundle = os.path.join(folder, LAUNCHER + ".app")
+    now, then = (manifest(bundle) if os.path.isdir(bundle) else {}), item.get("files") or {}
+    changed = sorted(p for p in set(now) | set(then) if now.get(p) != then.get(p))
+    bad = [f"not the kit's launcher ({len(changed)} files differ: {', '.join(changed[:3])})"] if changed else \
+        check_signature(bundle, "developer-id", {}, {}, team) + check_gatekeeper(bundle)
+    if bad:
+        raise Refused(f"{item['name']}: " + "; ".join(bad))
+    shutil.copy2(path, os.path.join(out, item["name"] + ".signed.zip"))
+    return back
+
+
 def write_kit(a, sheet, want):
     """kit.json beside the unsigned zips, and desktop_sign.py as sign.py: all the Mac with the certificate needs. A
     copy of kit.json stays here, beside the kit (<kit>.receipt.json): what finish checks the returned apps against is
     never a file that travelled with them."""
     apps = [{k: v[k] for k in ("name", "file", "size", "sha256")}
             for part in sheet["builds"].values() for v in part["kit"].values()]
+    launchers = [{k: v for k, v in sheet["launcher"].items() if k != "files"}] if sheet.get("launcher") else []
     doc = {"v": 1, "app": NAME, "version": a.version, "bundle_id": sheet["bundle_id"], "team": a.team, "repo": a.repo,
            "commit": sheet["commit"], "entitlements": want["entitlements"], "reasons": want["reasons"],
-           "fuses": want["fuses"], "apps": apps, "sheet": sheet}
+           "fuses": want["fuses"], "apps": apps, "launchers": launchers, "sheet": sheet}
     text = json.dumps(doc, ensure_ascii=False, indent=1)
     with open(os.path.join(a.out, desktop_sign.KIT), "w") as f:
         f.write(text)
@@ -984,6 +1030,10 @@ def finish(a):
             part["notarized"]["app"] = part["notarized"]["app-lean"]
             part.pop("kit")
             pack(a, arch, apps["lean"], apps["seeded"], part)
+        if sheet.get("launcher"):   # the team's launcher signed with the kit: a file for the embed, not of the release
+            back = launcher_back(kit, sheet, signed if isinstance(signed, dict) else {}, a.team, work, a.out)
+            sheet["launcher"] = {"name": back["name"] + ".signed.zip", "size": back["size"], "sha256": back["sha256"],
+                                 "notarized": back.get("notarized")}
         sheet.update({"sign": "developer-id", "team": a.team, "signed_at": datetime.datetime.now(
             datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "dmg_signed": False})
         with open(os.path.join(a.out, sheet_name(a.version)), "w") as f:
@@ -1139,6 +1189,9 @@ def parser(cmd):
                                             "environment that carries Claude Code, Chrome, ffmpeg or git is refused)")
         if cmd == "kit":
             ap.add_argument("--team", help="the Team ID of the Developer ID that will sign the kit")
+            ap.add_argument("--launcher", action="store_true", help="the team's launcher of the hub's service (an "
+                                                                     "embed's deploy/mac/Agents Hub.app) built anew "
+                                                                     "and signed with the kit")
         else:
             ap.add_argument("--no-dmg", action="store_true")
             ap.add_argument("--no-notarize", action="store_true")
@@ -1157,14 +1210,15 @@ def parser(cmd):
 
 def print_kit(a, sheet):
     """What `kit` made, with the sums the card of the Mac with the certificate carries, and the next steps."""
-    files = [x for part in sheet["builds"].values() for x in part["kit"].values()]
+    files = [x for part in sheet["builds"].values() for x in part["kit"].values()] + \
+        ([sheet["launcher"]] if sheet.get("launcher") else [])
     print("\n".join(f"{x['file']} {x['size'] / 1e6:.1f} MB" for x in files))
     with open(os.path.join(a.out, desktop_sign.KIT), "rb") as f:
         kit_sum = hashlib.sha256(f.read()).hexdigest()
     with open(os.path.join(a.out, "sign.py"), "rb") as f:
         sign_sum = hashlib.sha256(f.read()).hexdigest()
     print(f"kit: {a.out} (commit {sheet['commit']}; kit.json sha256 {kit_sum}; sign.py sha256 {sign_sum}) — on the "
-          "Mac with the certificate: python3 sign.py <this folder> --notary-profile <profile>; then "
+          f"Mac with the certificate: python3 sign.py <this folder> --team {a.team} --notary-profile <profile>; then "
           f"`desktop.py finish <this folder> --team {a.team} --out DIR` here (the receipt {receipt_of(a.out)} "
           "stays here)")
 
@@ -1184,7 +1238,8 @@ def print_built(a, sheet, cmd):
 def with_defaults(a, cmd):
     """The arguments a command has not, at their defaults (one namespace for build, kit, finish and check)."""
     for k, v in (("kit", cmd == "kit"), ("no_dmg", False), ("no_notarize", False), ("assemble_only", False),
-                 ("only_hub", None), ("update_api", None), ("team", None), ("mode", "release"), ("version", None)):
+                 ("only_hub", None), ("update_api", None), ("team", None), ("mode", "release"), ("version", None),
+                 ("launcher", False)):
         if not hasattr(a, k):
             setattr(a, k, v)
     a.version = a.version or package_version()
