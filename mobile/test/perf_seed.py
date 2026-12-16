@@ -71,11 +71,27 @@ def add(state, name):
     j.append("session.started", name, {"session_id": f"s-{name}"})
 
 
+def feed(state, name, paragraphs):
+    """one more session with a feed long enough to read in its middle (each paragraph a few lines), appended to a
+    running stand's journal as add() does"""
+    from core import journal
+    add(state, name)
+    j = journal.Journal(os.path.join(state, "journal.jsonl"))
+    for i in range(paragraphs):
+        j.append("session.said", name, {"text": f"Paragraph {i}: " + " ".join(text(i + k, 12) for k in range(4))})
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("state")
     ap.add_argument("--turns", type=int, default=500)
     ap.add_argument("--sessions", type=int, default=20)
     ap.add_argument("--add", help="only append this session to the journal")
+    ap.add_argument("--feed", help="only append this session with --turns paragraphs of its words")
     a = ap.parse_args()
-    add(a.state, a.add) if a.add else seed(a.state, a.turns, a.sessions)
+    if a.feed:
+        feed(a.state, a.feed, a.turns)
+    elif a.add:
+        add(a.state, a.add)
+    else:
+        seed(a.state, a.turns, a.sessions)

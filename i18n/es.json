@@ -8259,5 +8259,13 @@
  "mobile.shell.remove_title": "¿Quitar «{name}» de este teléfono?",
  "mobile.shell.remove_text": "Para volver a abrirlo aquí, vincúlelo de nuevo en la página del hub",
  "mobile.shell.selected": "Seleccionado: {n}",
- "mobile.shell.close": "Cerrar"
+ "mobile.shell.close": "Cerrar",
+ "sitedemo.nora": "Hub de Nora",
+ "sitedemo.nora_built": "Hub de Nora · Hub {version}",
+ "sitedemo.nora_frame": "Hub de Nora, una demo en vivo con datos inventados",
+ "sitedemo.theo": "Móvil de Theo · app Hub",
+ "sitedemo.theo_frame": "El hub de Theo en la app Hub de su móvil, una demo en vivo con datos inventados",
+ "sitedemo.install": "Instalar Hub",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "Esto es una demo: aquí los agentes siguen un guion. Instale Hub para hablar con los suyos."
 }

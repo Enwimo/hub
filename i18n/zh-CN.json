@@ -8060,5 +8060,13 @@
  "mobile.shell.remove_title": "从此手机移除“{name}”？",
  "mobile.shell.remove_text": "如需再次在此打开，请在 Hub 页面重新配对",
  "mobile.shell.selected": "已选择 {n} 项",
- "mobile.shell.close": "关闭"
+ "mobile.shell.close": "关闭",
+ "sitedemo.nora": "Nora 的 Hub",
+ "sitedemo.nora_built": "Nora 的 Hub · Hub {version}",
+ "sitedemo.nora_frame": "Nora 的 Hub，基于虚构数据的在线演示",
+ "sitedemo.theo": "Theo 的手机 · Hub 应用",
+ "sitedemo.theo_frame": "Theo 手机上 Hub 应用中的 Hub，基于虚构数据的在线演示",
+ "sitedemo.install": "安装 Hub",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "这是演示：这里的智能体按脚本运行。安装 Hub，与您自己的智能体对话。"
 }

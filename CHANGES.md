@@ -33,6 +33,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Tests only: the supervised-browser test no longer depends on the Chrome installed on the machine (a newer one made it
   red), and the message-menu page test opens its second menu on a fresh page. Nothing changes for a running hub
   — thanks: @visualpharm (PR #203)
+- Phone app: a hub that does not answer no longer holds its window. With two hubs, the window of the one that took the
+  connection and stayed silent showed its loading skeleton with no button for up to 45 seconds, so you could not switch to
+  the other hub or add one. Now "Back to hubs" comes after a few seconds of waiting, and after 30 seconds the window says
+  the hub does not answer, with "Try again" — also for a hub the phone already opened before. Comes with the next build of
+  the app for iPhone and Android.
 - The hub can keep its old journal archives compressed: about five times less disk, nothing lost. Turn it on in
   "Settings → General → Advanced" ("Keep old journal archives compressed") or with `hub journal compress --apply`: the
   archives older than a week become gzip files of the same bytes, one at a time in the background, the last week stays

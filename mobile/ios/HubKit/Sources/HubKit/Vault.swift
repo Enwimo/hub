@@ -84,6 +84,16 @@ public enum Vault {
     /// Every paired hub's route, as the Keychain lists them (the extension walks them to open a push): a device id in
     /// the slot in use.
     public static func routes() -> [String] {
+        (listed(strict: false) ?? []).filter { get($0, "device") != nil }.sorted()
+    }
+
+    /// Every hub with a device id in the Keychain, any slot — or nil when the Keychain could not be read whole (an
+    /// answer other than "none"): what may be wiped as no longer paired is decided only on a whole list.
+    public static func pairedRoutes() -> Set<String>? {
+        listed(strict: true)
+    }
+
+    private static func listed(strict: Bool) -> Set<String>? {
         var found = Set<String>()
         for account in ["device", "device.a", "device.b"] {
             var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account,
@@ -91,14 +101,17 @@ public enum Vault {
                                     kSecUseDataProtectionKeychain as String: true]
             if let g = group, !g.isEmpty { q[kSecAttrAccessGroup as String] = g }
             var out: CFTypeRef?
-            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else {
+            let rc = SecItemCopyMatching(q as CFDictionary, &out)
+            if rc == errSecItemNotFound { continue }
+            guard rc == errSecSuccess, let items = out as? [[String: Any]] else {
+                if strict { return nil }
                 continue
             }
             for i in items {
                 if let s = i[kSecAttrService as String] as? String, s.hasPrefix("hub.") { found.insert(String(s.dropFirst(4))) }
             }
         }
-        return found.filter { LinkPolicy.matches($0, "^[a-z2-7]{26}$") && get($0, "device") != nil }.sorted()
+        return found.filter { LinkPolicy.matches($0, "^[a-z2-7]{26}$") }
     }
 
     // ---- the device key and its certificate
@@ -214,6 +227,11 @@ public enum Vault {
         if rc == errSecDuplicateItem, let d = raw(route, "data"), d.count == 32 { return SymmetricKey(data: d) }
         if rc != errSecSuccess { NSLog("HubVault data key: \(rc)") }
         return rc == errSecSuccess ? k : nil
+    }
+
+    /// The hub's data key gone alone (forget() drops it with the rest): what its store holds opens no more.
+    public static func forgetData(_ route: String) {
+        SecItemDelete(base(route, "data") as CFDictionary)
     }
 
     /// The channel of a paired hub as pairing wrote it.

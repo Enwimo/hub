@@ -8468,5 +8468,13 @@
  "mobile.shell.remove_title": "Прибрати «{name}» з цього телефона?",
  "mobile.shell.remove_text": "Щоб знову відкрити його тут, прив’яжіть його заново на сторінці хаба",
  "mobile.shell.selected": "Вибрано: {n}",
- "mobile.shell.close": "Закрити"
+ "mobile.shell.close": "Закрити",
+ "sitedemo.nora": "Хаб Нори",
+ "sitedemo.nora_built": "Хаб Нори · Hub {version}",
+ "sitedemo.nora_frame": "Хаб Нори, живе демо на вигаданих даних",
+ "sitedemo.theo": "Телефон Тео · застосунок Hub",
+ "sitedemo.theo_frame": "Хаб Тео в застосунку Hub на його телефоні, живе демо на вигаданих даних",
+ "sitedemo.install": "Установити Hub",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "Це демо: тут агенти діють за сценарієм. Установіть Hub, щоб говорити зі своїми."
 }

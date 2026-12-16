@@ -1,0 +1,8 @@
+{
+  "name": "warm-paper",
+  "description": "A calm warm theme for long reading in the feed",
+  "why": "Easier on the eyes in the evening",
+  "version": "0.9.0",
+  "hub": "^1.1",
+  "web": "main.js"
+}

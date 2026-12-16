@@ -8196,5 +8196,13 @@
  "mobile.shell.remove_title": "\"{name}\" bu telefondan kaldırılsın mı?",
  "mobile.shell.remove_text": "Burada yeniden açmak için hub sayfasında tekrar eşleştirin",
  "mobile.shell.selected": "Seçildi: {n}",
- "mobile.shell.close": "Kapat"
+ "mobile.shell.close": "Kapat",
+ "sitedemo.nora": "Nora'nın hub'ı",
+ "sitedemo.nora_built": "Nora'nın hub'ı · Hub {version}",
+ "sitedemo.nora_frame": "Nora'nın hub'ı, uydurma verilerle canlı demo",
+ "sitedemo.theo": "Theo'nun telefonu · Hub uygulaması",
+ "sitedemo.theo_frame": "Theo'nun telefonundaki Hub uygulamasında hub'ı, uydurma verilerle canlı demo",
+ "sitedemo.install": "Hub'ı kur",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "Bu bir demo: burada ajanlar bir senaryoyu izliyor. Kendi ajanlarınızla konuşmak için Hub'ı kurun."
 }
