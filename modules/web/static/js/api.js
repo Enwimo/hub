@@ -105,6 +105,8 @@ export function account() {
   const b = $("conn");
   if (!b) return;
   const notes = [];
+  // the page's server stopped reading the journal (core/tail.py: it retries): the feed stands until it reads again
+  if (S.connOk && S.snap?.reader?.ok === false) notes.push(t("web.api.note_reader"));
   if (S.connOk && staleVersion()) notes.push(t("web.api.note_update"));
   const down = (S.snap?.browsers || []).filter((x) => !x.up && !x.idle).length;   // same as browsersDown() in browsers.js
   if (S.connOk && down) notes.push(down === 1 ? t("web.api.note_browser_down") : t("web.api.note_browsers_down", { count: down }));
