@@ -16,8 +16,8 @@ Sources, oldest first:
 - every feed row the page's reader makes after its first read (Tail.rows): the page keeps only the last rows of a
   chat (views.TIMELINE_LIMIT), a row it drops later is here already. A row is turned into its small appearances at
   once; only a Write still running is held until it finishes.
-`hub journal scrub` starts the journal anew (journal.scrubbed): what the library held in memory goes, and it is read
-again from the cleaned sources.
+`hub journal scrub` (its record, scrub.done, changed): what the library held in memory goes, and it is read again from
+the cleaned sources; the scrub itself removes the sides and the live read from disk.
 
 An appearance is {session, seq, ts, how, key, path, copy?, caption, by?, name?, mime?}: `key` is the file as the
 session knows it (a sent copy and its source are one file), `path` is what the feed row shows. The session is the name
@@ -41,13 +41,14 @@ LIVE = os.path.join("cache", "library-live.json")
 VERSION = 1
 ORDER = ("sent", "attached", "member", "linked", "written")   # the strongest label of a file first
 CAPTION = 140
-HOOK_MAX = 50000   # appearances from the page's reader kept; beyond — the oldest go (their journal is archived by then)
+HOOK_MAX = 50000   # Write steps held while running; beyond — the oldest go (a step whose end never comes)
+SCRUBBED = "scrub.done"   # core/scrub.DONE (it imports this module): rewritten by every `hub journal scrub`
 FULL = 10 ** 9     # rows of a feed the live read keeps: all of them (as history.parse keeps an archive's)
 # a full path in words: from "/" or "~", greedy over path characters, ending in the last ".ext" not followed by a word
 # character, "/" or "-" — "/tmp/report.v2.pdf." is /tmp/report.v2.pdf, "~/.hub-core/box" is a folder, not "~/.hub"
 # (views.file_pattern only says whether a line has one)
-PATH = re.compile(r"(?<![\w:/\\.~-])(?:~|/)[^\s`'\"<>|*?()\[\]{},;]+\.[A-Za-z0-9]{1,8}(?![\w/\\-])")
-ANY_PATH = re.compile(r"(?<![\w:/\\.~-])(?:~/|/)[^\s`'\"<>|*?()\[\]{},;]*")   # for a caption: folders go too
+PATH = re.compile(r"(?<![\w:/\\.~-])(?:~|/|[A-Za-z]:[\\/])[^\s`'\"<>|*?()\[\]{},;]+\.[A-Za-z0-9]{1,8}(?![\w/\\-])")
+ANY_PATH = re.compile(r"(?<![\w:/\\.~-])(?:~/|/|[A-Za-z]:[\\/])[^\s`'\"<>|*?()\[\]{},;]*")   # for a caption: folders too
 LABEL = re.compile(r"\[[^\]\n]{0,20}#\d+\]\s*")   # an attachment's label in the words: [Image #1], in any language
 # files the library does not gather in one place (they stay openable from the feed)
 SECRET = re.compile(r"(?:^|/)(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|id_(?:rsa|dsa|ecdsa|ed25519)"
@@ -328,7 +329,7 @@ class Library:
         self.wanted = False
         self.running = False
         self.failed = {}      # archive name or "live" -> when making it failed (not again before history.RETRY)
-        self.ino = journal.identity(self.journal)
+        self.scrub = self._scrub_mark()
 
     def rows(self, produced):
         """The page's reader made these feed rows (core/tail.Tail.rows): their appearances are kept at once, a Write
@@ -343,8 +344,6 @@ class Library:
             apps += self._finished()
             if apps:
                 self.hooked += apps
-                if len(self.hooked) > HOOK_MAX:
-                    del self.hooked[:len(self.hooked) - HOOK_MAX]
                 self.gen += 1
 
     def _finished(self):
@@ -364,19 +363,31 @@ class Library:
     def archives(self):
         return [os.path.basename(p) for p in journal.archives(self.state_dir)]
 
+    def _scrub_mark(self):
+        try:
+            st = os.stat(os.path.join(self.state_dir, SCRUBBED))
+        except OSError:
+            return None
+        return st.st_size, st.st_mtime_ns
+
     def _scrubbed(self):
-        """`hub journal scrub` started the journal anew: what is held in memory may hold what it cleaned — all of it
-        goes, the sources are read again (the page's reader reads the cleaned journal from its start)."""
-        ino = journal.identity(self.journal)
-        if ino == self.ino:
+        """`hub journal scrub` ran (its record changed): what is held in memory may hold what it cleaned — all of it goes,
+        the sources are read again (the page's reader reads the cleaned journal from its start)."""
+        mark = self._scrub_mark()
+        if mark == self.scrub:
             return
-        self.ino = ino
-        if not journal.scrubbed(self.journal):
-            return   # an ordinary rotation: the live read is the new archive's now, nothing to clean
         with self.lock:
+            self.scrub = mark
             self.sides, self.live, self.hooked, self.writes = {}, None, [], {}
             self.token = uuid.uuid4().hex
             self.gen += 1
+
+    def _archived(self):
+        """Rows from the page's reader whose journal is an archive with its side read go (the side has them); under the
+        lock."""
+        last = max((journal.archive_last(name) for name in self.sides), default=0)
+        if last and self.hooked and self.hooked[0]["seq"] <= last:
+            self.hooked = [a for a in self.hooked if a["seq"] > last]
 
     def refresh(self):
         """Read the sides that are ready (again, when their parse was made again); start the background making of the
@@ -387,17 +398,21 @@ class Library:
         missing = False
         for name in self.archives():
             path = os.path.join(self.dir, name)
-            held = self.sides.get(name)
-            if held and held[0] == _quick(path):
+            held, now = self.sides.get(name), _quick(path)
+            if held and held[0] == now:
                 continue
             got = read_side(path)
+            if got is not None and _quick(path) != now:   # the parse was made again while it was read
+                got = None
             with self.lock:
                 if got is None:
                     self.gen += self.sides.pop(name, None) is not None
                 else:
-                    self.sides[name] = (_quick(path), got)
+                    self.sides[name] = (now, got)
                     self.gen += 1
             missing = missing or got is None
+        with self.lock:
+            self._archived()
         if self.live is None:
             got = read_live(self.state_dir, self.token)
             missing = missing or got is None
@@ -419,13 +434,14 @@ class Library:
         with self.lock:
             sides = [a for name in sorted(self.sides) for a in self.sides[name][1]]
             live = list(self.live or [])
-            hooked = self.hooked + self._finished()
-            self.hooked = hooked
+            ended = self._finished()   # a Write's row ends in place: no new row tells the library
+            if ended:
+                self.hooked = self.hooked + ended
+                self.gen += 1
+            hooked = list(self.hooked)
         seen, out = set(), []
         for a in (*sides, *live, *hooked):
-            if name_of:
-                now = name_of(a["session"])
-                a = a if now == a["session"] else {**a, "session": now}
+            a = {**a, "session": name_of(a["session"])} if name_of else dict(a)   # a copy: the caller may change it
             k = ident(a)
             if k not in seen:
                 seen.add(k)
@@ -490,12 +506,15 @@ class Library:
                     self.failed[name] = time.time()
                     continue
             why = self._run(f"library.main({folder!r}, {name!r})")
+            now = _quick(path)
             got = read_side(path)
+            if got is not None and _quick(path) != now:   # the parse was made again while it was read: next pass
+                continue
             if got is None:
                 self.failed[name] = time.time()
                 if why:
                     print(f"files library: the side of {name} failed — {why}", file=sys.stderr, flush=True)
                 continue
             with self.lock:
-                self.sides[name] = (_quick(path), got)
+                self.sides[name] = (now, got)
                 self.gen += 1

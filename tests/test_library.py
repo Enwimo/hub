@@ -47,6 +47,10 @@ class Paths(unittest.TestCase):
         for text, want in cases.items():
             self.assertEqual(library.paths(text), [want], text)
 
+    def test_a_windows_path(self):
+        self.assertEqual(library.paths("Saved to C:\\work\\cmp.xlsx and D:/out/a.png."),
+                         ["C:\\work\\cmp.xlsx", "D:/out/a.png"])
+
     def test_several_paths_each_once(self):
         text = "Before /home/x/a.png and after /home/x/b.png; again /home/x/a.png"
         self.assertEqual(library.paths(text), ["/home/x/a.png", "/home/x/b.png"])
@@ -279,11 +283,36 @@ class Journal(unittest.TestCase):
         lib = library.Library(self.dir)
         lib.wanted = True
         lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "Token in /home/x/conf.md"})])
-        from core import scrub as scrubbing
+        self.assertEqual(library.SCRUBBED, scrub.DONE)
         with mock.patch.object(lib, "_start"):
-            scrubbing.rotate_live(self.dir, lambda: False)
+            scrub._save_done(self.dir, {"x": 1})   # what every scrub rewrites
             lib.refresh()
         self.assertEqual(lib.all(), [])
+
+    def test_a_scrub_removes_the_live_read_from_disk(self):
+        self.send(1)
+        library.build_live(self.dir, "t1")
+        scrub.rotate_live(self.dir, lambda: False)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, library.LIVE)))
+
+    def test_reader_rows_go_once_their_archive_side_is_read(self):
+        lib = library.Library(self.dir)
+        lib.rows([("maps", {"seq": 3, "ts": 3, "kind": "out", "text": "a /home/x/a.md"}),
+                  ("maps", {"seq": 9, "ts": 9, "kind": "out", "text": "b /home/x/b.md"})])
+        lib.sides["journal-1-5.jsonl"] = (None, [])
+        with lib.lock:
+            lib._archived()
+        self.assertEqual([a["seq"] for a in lib.hooked], [9])
+
+    def test_a_write_ending_in_place_changes_the_generation(self):
+        lib = library.Library(self.dir)
+        row = {"seq": 4, "ts": 4, "kind": "tool", "id": "t1", "name": "Write", "status": "running",
+               "input": {"file_path": "/home/x/out.csv"}}
+        lib.rows([("maps", row)])
+        gen = lib.gen
+        row["status"] = "done"
+        lib.all()
+        self.assertGreater(lib.gen, gen)
 
     def test_nothing_is_read_before_the_first_question(self):
         lib = library.Library(self.dir)
