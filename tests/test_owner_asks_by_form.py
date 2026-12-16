@@ -121,17 +121,23 @@ class CardRuleInTheSystemPrompt(Base):
         self.assertTrue(cards.startswith("A card to the owner (AskUserQuestion) is only about their decision"))
         self.assertIn("and about a step only they can do (a password sign-in with no entry in `hub secret list`", cards)
         self.assertIn("never a line in a result or a message", cards)
-        self.assertIn("the first option is \"I'll add it to Secrets\"", cards)
-        self.assertIn("the second is \"I'll sign in myself\"", cards)
+        # spec d3701002: the password itself goes in by the owner's secret card, a form only for "I'll sign in myself"
+        # (evals/prompts/secrets-ask.json: a missing password asked by `hub secret ask` 0/5 -> 5/5)
+        self.assertIn("the first option is not a form: `hub secret ask <name> --why", cards)
+        self.assertIn("(a form only for \"I'll sign in myself\")", cards)
         self.assertIn("results do not mention the step at all", cards)
         self.assertIn("send the card now and drop that line", cards)
         # the rule that the card is about the owner's decision goes on right after it (the text before it is unchanged)
         self.assertIn("drop that line. How to do it, in what order and when", cards)
 
     def test_with_the_secrets_kept_the_text_is_as_it_was_byte_for_byte(self):
-        # the text of 2026-11-18 (agent-dev evals: Secrets first for a password 9/9) is not touched by the template
+        # the text of 2026-11-18 (agent-dev evals: Secrets first for a password 9/9), its password option of 2026-12-16
+        # (the secret card, evals/prompts/secrets-ask.json): not touched by the template
         self.assertEqual(hashlib.sha256(streamjson.CARDS.encode("utf-8")).hexdigest(),
-                         "eeb12a727d242945b374063243cee803dfb103c1af9eeada54e09dde552499e0")
+                         "f521934d287fd94fce87d5982d6c2be50fea0726f2b523af98a8dac78e6dec4a")
+        # a hub without Secrets keeps its text of 2026-11-18 as it was
+        self.assertEqual(hashlib.sha256(streamjson.CARDS_NO_SECRETS.encode("utf-8")).hexdigest(),
+                         "d789f9573d67cf1c48840633155e37be48c162dc0e2dfb1787bc33186550ca3f")
 
     def test_with_the_secrets_module_off_the_card_has_no_secrets_option(self):
         # 2026-11-18: a hub whose SECRETS part is not in the prompt must not send a session to Settings → Secrets or to
@@ -143,8 +149,7 @@ class CardRuleInTheSystemPrompt(Base):
         self.assertIn("For a password the first option is \"I'll sign in myself\". While the card hangs", cards)
         # the rest is the same text, word for word: only the two password places differ
         self.assertEqual(cards, streamjson.CARDS.replace(" with no entry in `hub secret list`", "").replace(
-            "\"I'll add it to Secrets\" (Settings → Secrets; then you carry on yourself with `hub secret fill`), the "
-            "second is \"I'll sign in myself\"", "\"I'll sign in myself\""))
+            streamjson._PASSWORD_WITH_SECRETS, "\"I'll sign in myself\""))
 
     def test_what_they_want_is_theirs_to_decide(self):
         # 2026-11-07: a short message with an unclear WHAT is a card for the owner, not a technical choice to decide alone

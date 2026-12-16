@@ -14,7 +14,7 @@ def apply(st, ev, kind, data, ctx):
         return secretcard.asked(st, ev, data, ctx)
     if kind == "secret.saved":
         return secretcard.saved(st, ev, data, ctx)
-    return _handout(st, ev, kind, data)
+    return _handout(st, ev, kind, data) if kind in HANDOUTS else None
 
 
 def _handout(st, ev, kind, data):

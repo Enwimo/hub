@@ -473,6 +473,7 @@ class Run:
                    str(probe))
         if os.path.exists(probe_mark):
             os.remove(probe_mark)
+        self.secret_card()   # the card's value typed in the same window (steps: one line for both)
 
     def steps(self):
         self.log("tmp", self.tmp)
@@ -511,8 +512,7 @@ class Run:
         self.ui("test49BackFromUsage")
         self.ui("test49bBackFromUsageAfterThePageCameBack")
 
-        self.window_probe()
-        self.secret_card()
+        self.window_probe()   # and the secret card in the same window (its end)
 
         open(os.path.join(self.tmp, "requests.log"), "w").close()
         self.ui("test3WindowPage")

@@ -1737,10 +1737,11 @@ def _mcp_and_catalog(st, ev, kind, data, actions, ctx):
     return NEXT
 
 
-@APPLY.on(*secretfold.KINDS)
+@APPLY.on(prefix="secret.")
 def _secrets(st, ev, kind, data, actions, ctx):
     """"Secrets": the last hand-outs for the tab and the owner's secret cards (core/secretfold.py, core/secretcard.py)."""
-    return secretfold.apply(st, ev, kind, data, ctx)
+    if kind.startswith("secret."):   # every one of them (secretfold.KINDS): a new secret.* fact is that module's
+        return secretfold.apply(st, ev, kind, data, ctx)
 
 
 @APPLY.on("browser.reset", "browser.status", prefix="tools.")
@@ -6595,8 +6596,7 @@ OWNERS_OWN = {"hub": T("core.reducer.own_hub", "the hub's own question"),
               "liaison": T("core.reducer.own_liaison", "the liaison's: out of the hub only by the owner's card"),
               "bus": T("core.reducer.own_bus", "a card of the hub bus"),
               "repo": T("core.minihub.repo_own", "a card that changes the owner's folder (a new git repository)"),
-              "secret": secretcard.OWN,
-              "budget": T("core.reducer.own_budget", "the budget card: money"),
+              "budget": T("core.reducer.own_budget", "the budget card: money"), "secret": secretcard.OWN,
               "urgent": T("core.reducer.own_urgent", "marked 🚨")}
 TRAIL_HUB_ANSWER = T("core.msg.trail_hub_answer", "the hub answered {id} for the owner: {answers}")
 
