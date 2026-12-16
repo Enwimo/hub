@@ -23186,6 +23186,43 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(below and gap < 10, got)                                # the lead sits right under the title: no overlap, no drift
         self.assertEqual(got[-1]["errors"], [])
 
+    def test_files_is_a_menu_view_of_every_agents_files(self):
+        """"Files" (a preinstalled plugin, #/x/files): an item of the ☰ menu; its tiles are the files the feeds show — a
+        picture an agent sent, a document it named — with the counts of the tabs, the image tab filters; on a phone the
+        groups are a choice above the tiles and the column is gone."""
+        d = tempfile.mkdtemp(prefix="library-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        with open(os.path.join(d, "cmp.png"), "wb") as f:
+            f.write(png)
+        with open(os.path.join(d, "plan.md"), "w") as f:
+            f.write("# Plan\n")
+        self.ev("session.requested", "a", session_id="s-a", cwd=d)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("owner.file", None, path=os.path.join(d, "cmp.png"), caption="Before and after", channel="session",
+                owner=False, sender="a")
+        self.ev("session.said", "a", text=f"The plan: {os.path.join(d, 'plan.md')}")
+        self.settle()
+        names = "[...document.querySelectorAll('#nav-extra .srow.nav .nm')].map((n) => n.textContent)"
+        tiles = "[...document.querySelectorAll('.flib-grid > *')].map((t) => t.querySelector('.flib-name').textContent).sort()"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/"}, {"until": f"{names}.includes('Files')"},
+                        {"go": f"http://127.0.0.1:{self.port}/#/x/files"},
+                        {"until": "document.querySelectorAll('.flib-grid > *').length === 2"}, {"eval": tiles},
+                        {"eval": "[...document.querySelectorAll('.flib-tab')].map((b) => b.textContent)"},
+                        {"eval": "([...document.querySelectorAll('.flib-tab')].find((b) => b.textContent.startsWith('Images')).click(), 1)"},
+                        {"until": "document.querySelectorAll('.flib-grid > *').length === 1"}, {"eval": tiles},
+                        {"eval": "document.querySelector('.flib-why')?.textContent"},
+                        {"size": [390, 844]}, {"go": f"http://127.0.0.1:{self.port}/#/x/files"},
+                        {"until": "document.querySelectorAll('.flib-grid > *').length === 2"},
+                        {"eval": "[getComputedStyle(document.querySelector('.flib-side')).display, getComputedStyle(document.querySelector('.flib-groups')).display, document.documentElement.scrollWidth <= innerWidth]"},
+                        {"errors": 300})
+        self.assertEqual(got[4]["eval"], ["cmp.png", "plan.md"], got)
+        self.assertEqual(got[5]["eval"], ["All2", "Images1", "Documents1"], got)
+        self.assertEqual(got[8]["eval"], ["cmp.png"], got)
+        self.assertEqual(got[9]["eval"], "Before and after", got)
+        self.assertEqual(got[-2]["eval"], ["none", "flex", True], got)
+        self.assertEqual(got[-1]["errors"], [])
+
     def test_the_days_of_usage_keep_inside_their_columns_on_a_phone(self):
         """"Usage", spend by day: on a phone "yesterday" ran over "today" next to it, and at the largest text size the dates
         ran into each other. Across a narrow chart the seven labels are the weekdays, each inside its own column at every
