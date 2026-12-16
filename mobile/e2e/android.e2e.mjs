@@ -687,7 +687,11 @@ h.record("session.said", "maps", {"text": "Load times: " + sys.argv[3] + "/load.
   await cdp(page, "(window.__stay = 1, [...document.querySelectorAll('.flib-grid > *')].find((t) => t.textContent.includes('plan.md')).click(), 1)", 15000, true);
   await until("Files over the page", () => screen().includes('content-desc="Back to the hub"'), 20000);
   shot("library-2-sheet");
-  adb("shell", "input", "keyevent", "KEYCODE_BACK");
+  // Back walks Files' own history first (the folder above the file, as for a path from the feed), then closes the sheet
+  for (let i = 0; i < 3 && screen().includes('content-desc="Back to the hub"'); i++) {
+    adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(1500);
+  }
   await until("the layer gone", () => !screen().includes('content-desc="Back to the hub"'), 10000);
   assert.equal(await cdp(page, "window.__stay"), 1, "the section as it was, not loaded again");
   await cdp(page, "(location.hash = '#/s/maps', 1)");
