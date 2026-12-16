@@ -10823,7 +10823,9 @@ class PageInChrome(test_web.WebTest):
                             {"eval": "(() => { const f = document.querySelector('.secret-field .sc-value'); f.value = %s;"
                                      " f.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()" % json.dumps(value)},
                             {"eval": "document.querySelector('.secret-field .sc-save').click(), 1"},
-                            {"until": "!!document.querySelector('.secret-field .sc-done')", "ms": 5000},
+                            # the folded card shows its saved line (a sent card hides all but .sent-line)
+                            {"until": "(() => { const d = document.querySelector('.ask-card .sc-done');"
+                                      " return !!d && d.offsetParent !== null && !!d.textContent; })()", "ms": 5000},
                             {"eval": "JSON.stringify(Object.fromEntries(Object.entries(localStorage)))"})
         kind, focused, sites, commands, disabled, button = got[3]["eval"]
         self.assertEqual((kind, focused, sites, commands, disabled, button),

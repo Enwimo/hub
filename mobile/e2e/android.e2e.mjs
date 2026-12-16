@@ -673,7 +673,7 @@ j.append("secret.asked", "maps", {"item": "maps-key", "why": "call the maps API"
   adb("shell", "input", "text", value);   // the system's keyboard, as a person types
   assert.equal(await until("typed", () => cdp(at, "document.querySelector('.secret-field .sc-value').value")), value);
   await cdp(at, "(document.querySelector('.secret-field .sc-save').click(), 1)", 15000, true);
-  await until("saved", () => cdp(at, "!!document.querySelector('.secret-field .sc-done')"), 20000);
+  await until("saved, the line seen", () => cdp(at, "(() => { const d = document.querySelector('.ask-card .sc-done'); return !!d && d.offsetParent !== null; })()"), 20000);
   await sleep(1500);
   await shots("secret-card-saved");
   assert.doesNotMatch(screen(), /[Ss]ave password|[Ss]ave to |Autofill/, "no system offer to keep it");

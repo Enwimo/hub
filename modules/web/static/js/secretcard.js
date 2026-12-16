@@ -215,9 +215,13 @@ function draw(box, f, asker, req, block, g) {
   }
 }
 
+// the card folds as an answered one: a sent card shows only its line (.sent-line, dock.css), here the saved one
 function done(f, box, value) {
   value.value = "";
-  box.replaceChildren(el("p", "sc-done", t("web.secretcard.saved")));
+  box.replaceChildren();
+  const line = el("p", "sent-line sc-done", t("web.secretcard.saved"));
+  line.setAttribute("role", "status");
+  f.append(line);
   f.classList.add("sent");
   gate = null;   // the next card asks again: cards_done and the vault changed
 }
