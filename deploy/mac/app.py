@@ -117,11 +117,12 @@ def oklch_hex(lightness, chroma, hue):
 def stop_attrs(m):
     """A gradient stop's colour from its style attribute to plain attributes: sips reads no stop-color from style and draws the
     stop black. The first value of a property wins (a design export writes an sRGB one, then a display-p3 one sips does not
-    know); style outranks an attribute of the same property, which goes."""
+    know); style outranks an attribute of the same property, which goes. "none" is no colour: a browser drops it and keeps
+    the attribute, sips draws it black — a gradient fading to transparent turned muddy brown."""
     props = {}
     for part in m.group(2).split(";"):
         key, _, value = part.partition(":")
-        if key.strip() in ("stop-color", "stop-opacity") and value.strip():
+        if key.strip() in ("stop-color", "stop-opacity") and value.strip() not in ("", "none"):
             props.setdefault(key.strip(), value.strip())
     head = m.group(1)
     for k in props:

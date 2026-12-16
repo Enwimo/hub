@@ -111,11 +111,11 @@ class Logo(unittest.TestCase):
     def test_gradient_stops_get_their_colour_as_attributes(self):
         svg = app.logo_svg('<svg viewBox="0 0 8 8"><linearGradient id="g">'
                            '<stop offset="0.5" style="stop-color:#F54400;stop-color:color(display-p3 0.96 0.27 0);'
-                           'stop-opacity:0.2;"/><stop style="stop-color:none;stop-opacity:0;"/>'
+                           'stop-opacity:0.2;"/><stop stop-color="#FF8230" style="stop-color:none;stop-opacity:0;"/>'
                            '<stop stop-color="white"/><stop stop-color="#FF8230" stop-opacity="1" offset="1" '
                            'style="stop-color:white;"/></linearGradient></svg>')
         self.assertIn('<stop offset="0.5" stop-color="#F54400" stop-opacity="0.2"/>', svg)
-        self.assertIn('<stop stop-color="none" stop-opacity="0"/>', svg)
+        self.assertIn('<stop stop-color="#FF8230" stop-opacity="0"/>', svg)   # "none" is no colour: the attribute stays
         self.assertIn('<stop stop-color="white"/>', svg)
         self.assertIn('<stop stop-opacity="1" offset="1" stop-color="white"/>', svg)   # style outranks the attribute
         ET.fromstring(app.logo_svg(open(os.path.join(ROOT, "modules", "web", "favicon.svg")).read()))   # still XML
