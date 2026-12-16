@@ -13,6 +13,7 @@ const el = (...a) => hub.el(...a);
 const FRESH = 30000;
 const DAYS = 7;
 const GONE = ["asleep", "parked", "retired", "removed", "closed", "failed"];
+const NARROW = matchMedia("(max-width: 760px)");   // the page's own narrow screen (main.js narrowQuery)
 const want = new Set();      // sessions whose panel was asked for
 const openNow = new Set();   // asked just now: the next draw opens the right panel once (closed by other means — stays closed)
 const asides = new Map();    // session -> the panel's ctx of its last draw (open() from a trigger)
@@ -317,7 +318,8 @@ function render(root, snap, ctx) {
 // the header button: a session's tools, with the number of the hub's advice; agent-tools has its own opener
 function headerButton(root, snap, ctx) {
   const s = ctx.session;
-  if (!s || theirs()) { root.replaceChildren(); return; }
+  // a phone's header has no room (an empty slot takes no gap there): "More" → "Tools"
+  if (!s || theirs() || NARROW.matches) { root.replaceChildren(); return; }
   const n = (s.suggest || []).length;
   const b = el("button", "btn quiet tl-open-btn", hub.t("web.tools.panel_title"));
   b.type = "button";

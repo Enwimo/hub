@@ -34,7 +34,7 @@ from modules.scheduler.clock import read_status  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
 from modules.tailnet import access  # noqa: E402
 from modules.web import attach  # noqa: E402
-from modules.web import pagecache, preload, refusallog, stream_feed  # noqa: E402
+from modules.web import pagecache, preload, refusallog, stream_feed, toolsweb  # noqa: E402 — toolsweb at start: a rollback keeps it
 from modules.web import stream_delta  # noqa: E402
 from modules.web.settings import reactions_on  # noqa: E402
 
@@ -1317,8 +1317,7 @@ class Web:
         if path == "/api/session/remove":   # a sleeping, parked or failed one; the core shuts down and removes a free worker
             return self.act_decided("session.remove_requested", name, {}, {s: "web.srv.remove_asleep_only"
                                                                            for s in ("starting", "idle", "busy", "dialog", "held")})
-        if path == "/api/tools" or path.startswith("/api/tools/"):   # give, take, answer, "Not needed" (toolsweb.py)
-            from modules.web import toolsweb
+        if path in ("/api/tools", "/api/tools/grant", "/api/tools/revoke", "/api/tools/suggest"):   # toolsweb.py
             return toolsweb.act(self, path, body, name, sessions, snap) or (404, self.t("web.srv.no_action"))
         if path in ("/api/question/dismiss", "/api/answer", "/api/permission"):
             return self.answer(path, body, name, sessions[name])

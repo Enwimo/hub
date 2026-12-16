@@ -558,6 +558,9 @@ a.card-ref { text-decoration: underline dotted 1px; text-underline-offset: 3px; 
   .suggest-acts .primary { flex: 1; }
 }
 
+/* a plugin's header slot that draws nothing (the bundled Tools on a phone) takes no gap of the header's row */
+.slot-session-header:empty { display: none; }
+
 /* several tools of one session in one card (js/cards.js toolsCard) */
 .tools-card-row { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
 .tools-card-row.sent { opacity: .7; }

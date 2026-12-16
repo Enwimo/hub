@@ -2329,7 +2329,7 @@ class Hub:
         session's own request is granted by the core (core/tools._self_grant), spec d3716993."""
         rel = self.app_release()
         return {"pid": os.getpid(), "i18n": 1, "lead_tools": 2, "owner_layout": 1, "bus_verbatim": 1, "tools_self": 1,
-                "host": getattr(self.host, "kind", "stream"), "tool_suggest": int(self.config.get("tool_suggest") is not False),
+                "host": getattr(self.host, "kind", "stream"), "tool_suggest": int((getattr(self, "config", None) or {}).get("tool_suggest") is not False),
                 **({"release": rel[0]} if rel else {}), **({"release_base": rel[1]} if rel and rel[1] != rel[0] else {})}
 
     def app_release(self):

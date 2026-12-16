@@ -18,8 +18,8 @@ CATALOG = {"design@shop": {"kind": "plugin", "risk": ["code"], "path": "/home/x/
            "core:hub-base": {"kind": "plugin", "risk": [], "base": True, "path": "/home/x/core/hub-base", "skills": ["hub"]}}
 BAND = "document.querySelectorAll('.suggest-band .suggest-row').length"
 SHOTS = os.environ.get("HUB_TEST_SHOTS")
-# the bundled plugin is up (its header button): before it, "All tools" falls back to "Skills and MCP"
-PLUGIN = {"until": "!!document.querySelector('.tl-open-btn')", "ms": 8000}
+# the bundled plugin is up (its slot of the right panel): before it, "All tools" falls back to "Skills and MCP"
+PLUGIN = {"until": "!!document.querySelector('.slot-session-aside[data-plugin=tools]')", "ms": 8000}
 
 
 def tap(sel):

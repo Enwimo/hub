@@ -19724,7 +19724,7 @@ class PageInChrome(test_web.WebTest):
         self.ev("session.said", "maps", text="The map is ready")
         look = ("[document.querySelector('.side').hidden, document.querySelector('#app').classList.contains('with-side'),"
                 " !!document.querySelector('.side-toggle'), document.querySelector('.grip.right').hidden,"
-                " document.querySelector('.side').childElementCount]")
+                " [...document.querySelector('.side').children].filter((c) => !c.hidden).length]")   # the bundled Tools: an empty slot, hidden
         url = f"http://127.0.0.1:{self.port}/#/s/maps"
         for width in (1400, 600):
             got = self.page({"shot": os.path.join(self.profile, f"s{width}.png"), "width": width, "height": 800}, {"go": url},
@@ -20089,7 +20089,8 @@ class PageInChrome(test_web.WebTest):
                             open_until("document.querySelector('.plugin-mp')"),
                             # a heading is the name and its count in a span
                             {"eval": "[...document.querySelectorAll('.plugin-group-head')].map((h) => h.firstChild.textContent + ' ' + h.querySelector('.sp-cnt').textContent)"},
-                            {"until": f"{row.format('owl')}.querySelector('.plugin-icon img')?.naturalWidth > 0", "ms": 5000},
+                            # in view first: the icon loads lazily, and the bundled plugins push the row down
+                            {"until": f"({row.format('owl')}.scrollIntoView(), {row.format('owl')}.querySelector('.plugin-icon img')?.naturalWidth > 0)", "ms": 5000},
                             {"eval": f"{row.format('owl')}.textContent.includes('Full access to the hub page')"},
                             {"eval": f"{row.format('fox')}.textContent.includes('Full access to the hub page')"},
                             {"eval": f"{row.format('notes')}.textContent.includes('hub marketplace install notes@shop')"},
@@ -20290,7 +20291,7 @@ class PageInChrome(test_web.WebTest):
                                      f"const l = {row}.querySelector('.plugin-part'); [l.getAttribute('aria-expanded'), l.classList.contains('clamp-1')]"},
                             {"errors": 1500})
         self.assertTrue(got[2]["until"], got[2])
-        self.assertEqual(got[3]["eval"], ["Installed 2", "Catalog", "Available to install 3", "Claude and Codex plugins 1", "Marketplaces 2"])
+        self.assertEqual(got[3]["eval"], ["Installed 3", "Catalog", "Available to install 3", "Claude and Codex plugins 1", "Marketplaces 2"])   # Flow, Tools, Usage
         self.assertEqual(got[4]["eval"], "dusk,notes,owl")       # fox of zeta is not in the shared list
         self.assertFalse(got[5]["eval"])                          # one catalog left there: no catalog filter
         self.assertEqual(got[6]["eval"], "shop,zeta")             # the catalogs themselves stay at the bottom
@@ -23536,7 +23537,7 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "(document.querySelector('main .menu-btn').click(), 1)"},
                         {"until": "!!document.querySelector('.menu-item')"}, {"eval": items})
         self.assertTrue(got[4]["until"], got)
-        self.assertEqual(got[5]["eval"], ["Skills and MCP", "Put to sleep"], got)   # no "Remove from the list"
+        self.assertEqual(got[5]["eval"], ["Tools", "Skills and MCP", "Put to sleep"], got)   # no "Remove from the list"
         # a parked session waiting for you (tool request) has no "Remove", like a sleeping one with a question: it would
         # vanish
         self.ev("session.requested", "c", session_id="s-c", cwd="/w", channel="cli", owner=True)
@@ -29700,7 +29701,7 @@ class Languages(PageInChrome):
             "Cmd", "Ctrl", "Tab", "Alt", "PR", "MR", "OK", "ID", "Wi", "Fi", "macOS", "Linux", "Windows", "iPhone",
             "Mac", "PWA", "HTTP", "HTTPS", "localhost", "tailnet", "Tailscale", "LAN", "Jira", "Teams", "SVG", "PNG",
             "UTC", "GMT", "AM", "PM", "zz", "alpha", "beta", "sid", "Handy", "Whisper", "Codex", "Anthropic",
-            "flow", "usage", "daily",
+            "flow", "usage", "daily", "tools",
             # month names in dates (toLocaleString in English for the pseudo-language): the browser, not the catalog
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 

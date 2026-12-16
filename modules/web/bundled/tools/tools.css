@@ -35,6 +35,5 @@
 .tl-sw:disabled { opacity: .45; cursor: default; }
 .tl-q { width: 100%; box-sizing: border-box; margin: var(--space-2) 0 var(--space-1); padding: 6px 10px; border-radius: var(--radius);
   font: inherit; border: 1px solid var(--input); background: transparent; color: inherit; }
-@media (max-width: 760px) { .tl-open-btn { display: none; } }   /* a phone's header has no room: "More" → "Tools" */
 .tl-badge { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; border-radius: 9px; padding: 0 5px;
   margin-inline-start: var(--space-1); font-size: var(--text-xs); text-align: center; background: var(--action); color: var(--background); }
