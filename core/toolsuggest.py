@@ -187,10 +187,20 @@ def named(st, text, candidates):
     return by_entry
 
 
+def _slashed(path):
+    """A path with forward slashes: Windows writes C:\\Users\\x\\plugins\\shop, a step may write either."""
+    return str(path).replace("\\", "/")
+
+
+def _step_text(data):
+    """The input of a step as text, its paths with forward slashes (in JSON a backslash is written doubled)."""
+    return json.dumps(data.get("input") or {}, ensure_ascii=False).replace("\\\\", "/")
+
+
 def _reads_skill(data):
     if data.get("name") not in STEP_TOOLS:
         return False
-    text = json.dumps(data.get("input") or {}, ensure_ascii=False)
+    text = _step_text(data)
     return "/skills" in text or "SKILL.md" in text
 
 
@@ -198,12 +208,13 @@ def read_skill(st, data, candidates):
     """(tool, skill) of a step that reads a skill file inside the folder of one of the candidates (rule skill_file)."""
     if not _reads_skill(data):
         return None
-    text = json.dumps(data.get("input") or {}, ensure_ascii=False)
-    home = os.path.expanduser("~")
+    text = _step_text(data)
+    home = _slashed(os.path.expanduser("~"))
     for tid in candidates:
         path = st["catalog"][tid].get("path")
         if not isinstance(path, str) or not path:
             continue
+        path = _slashed(path)
         forms = {path, "~" + path[len(home):], "$HOME" + path[len(home):]} if path.startswith(home + "/") else {path}
         for p in forms:
             for m in re.finditer(re.escape(p.rstrip("/")) + r"/skills(?:/([\w.-]+))?", text):
@@ -226,7 +237,7 @@ def _loaded(sess, tid, info):
     if info.get("kind") == "mcp":
         return any(m.get("name") in (tid, info.get("as")) for m in kit.get("mcp") or [] if isinstance(m, dict))
     path = info.get("path")
-    return bool(path) and any(str(s.get("path") or "").startswith(path.rstrip("/") + "/")
+    return bool(path) and any(_slashed(s.get("path") or "").startswith(_slashed(path).rstrip("/") + "/")
                               for s in kit.get("skills") or [] if isinstance(s, dict))
 
 
