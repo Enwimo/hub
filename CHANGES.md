@@ -88,6 +88,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   `download/mac-x64/` that open the .dmg of the app's newest release. `tools/package/pages.py` now needs
   `--desktop desktop-vX.Y.Z` (it checks both .dmg files are out) or `--desktop none` for no front page, as before;
   `factory.py --desktop` writes it into the release plan. Nothing changes for a hub
+- Settings, Plugins: the "Hide" button on the green notice after a plugin update and the "Update all" button no longer
+  blink under a still mouse while the hub works. The tab was put into a new container about once a second, and the "Update
+  all" button was built again with it, so the button under the mouse lost its hover colour and faded it in again. The
+  tab now stays in its own container, and the bands above the list change only when their text changes. Other tabs of
+  Settings that keep their state (Main, Secrets, External hubs, Look) stay in their container too. Reload the page after
+  the update, no restart needed — thanks: @eniwito (PR #209)
 
 ### For sessions
 - Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
