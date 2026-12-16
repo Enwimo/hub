@@ -2,6 +2,7 @@ package com.icons8.hub.mobile.proxy
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -158,5 +159,18 @@ class AnswerTest {
         assertEquals(Answer.Recheck(Answer.CopyAct.DROP, false), Answer.recheck(403, json) { "{}" })
         assertEquals(Answer.Recheck(Answer.CopyAct.DROP, false), Answer.recheck(401, "text/html", never))
         assertEquals(Answer.Recheck(Answer.CopyAct.DROP, false), Answer.recheck(500, null, never))
+    }
+
+    @Test
+    fun thePagesStreamThroughTheKeeperIsThePhonesOnlyWithAKeeper() {
+        // spec d3626933 §2.2: kept=1 (fresh: what was kept goes) is answered by the keeper; with none, the hub's
+        assertEquals(Answer.Route.Keeper(false), Answer.route(true, "GET", "/api/stream?delta=2&kept=1", "", null, true))
+        assertEquals(Answer.Route.Keeper(true), Answer.route(true, "GET", "/api/stream?kept=fresh&delta=2", "", null, true))
+        assertEquals(Answer.Route.Hub(null, false, true), Answer.route(true, "GET", "/api/stream?delta=2&kept=1", "", null, false))
+        assertEquals(Answer.Route.Hub(null, false, true), Answer.route(true, "GET", "/api/stream?delta=2", "", null, true))
+        assertEquals(Answer.Route.Hub(null, false, false), Answer.route(false, "GET", "/api/stream?kept=1", "", null, true))
+        assertNull(Answer.keptAsk("/api/streams?kept=1"))
+        assertNull(Answer.keptAsk("/api/stream?kept=2"))
+        assertNull(Answer.keptAsk("/api/stream?nokept=1"))
     }
 }

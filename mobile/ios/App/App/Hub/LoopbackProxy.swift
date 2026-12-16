@@ -85,6 +85,12 @@ final class LoopbackProxy {
     private(set) var resend: OutboxSend?
     /// The kept files this window has asked for already: only the first ask is answered from the phone.
     private var firstAsk = Set<String>()
+    /// The hub's stream kept on the phone for the page (spec d3626933 §2.2), and its connection to the hub — made anew
+    /// after a background (suspend ends it, resume makes the next).
+    let keptStream: KeptStream?
+    private var keeper: StreamKeeper?
+    /// The headers of the page's last stream request (its language): the keeper's own asks them of the hub.
+    private var streamHeaders: [Header] = []
 
     init(client: HubClient, events: Events, wantWeb: Int = 0, wantFiles: Int = 0, store: PageStore? = nil,
          data: DataStore? = nil) throws {
@@ -93,6 +99,7 @@ final class LoopbackProxy {
         self.store = store
         self.data = data
         outbox = data.map { Outbox(store: $0) }
+        keptStream = data.map { KeptStream(store: $0.frames()) }
         resend = outbox.map { o in
             OutboxSend(outbox: o, execute: { [client] target, headers, body in
                 let h: [Header] = headers.map { (name: $0.0, value: $0.1) } + [(name: "User-Agent", value: HubWindow.userAgentMark)]
@@ -110,6 +117,35 @@ final class LoopbackProxy {
         filesPort = fp
         rules = ProxyRules(webPort: wp, filesPort: fp, hubWeb: client.channel.webBase, hubFiles: client.channel.filesBase,
                            secret: secret)
+        keeper = makeKeeper()
+    }
+
+    /// The keeper's connection to the hub, over this window's channel.
+    private func makeKeeper() -> StreamKeeper? {
+        keptStream.map { k in
+            StreamKeeper(kept: k, open: { [weak self] in
+                guard let self else { throw POSIXError(.ECANCELED) }
+                lock.lock()
+                let h = streamHeaders
+                lock.unlock()
+                return try client.stream(Self.keeperTarget, headers: h, silence: Self.streamSilence)
+            }, run: { work in Thread { work() }.start() },
+               onSnapshot: { [weak self] in self?.resend?.kick() },
+               onRevoked: { [weak self] in self?.events?.revoked() })
+        }
+    }
+
+    /// The keeper's own ask of the hub's stream (the page's kept=1 is the phone's, never the hub's).
+    static let keeperTarget = "/api/stream?delta=2"
+    /// A page following the keeper hears something this often: a page gone shows as a failed write.
+    static let pingEvery: TimeInterval = 15
+
+    /// The way to the hub changed: the keeper's connection moves to it with no break of the page's stream.
+    func reroute() {
+        lock.lock()
+        let k = keeper
+        lock.unlock()
+        k?.reroute()
     }
 
     /// 127.0.0.1 only, the wanted port when free (the WebView's cache of the hub lives by origin), else a new one.
@@ -171,7 +207,13 @@ final class LoopbackProxy {
         // another app's by then — test4e): the channel connection its thread keeps is of before, and the next request
         // closes it (HubClient.fits)
         for fd in ending.keys { shutdown(fd, SHUT_RDWR) }
+        // the keeper's connection goes with the background too (spec d3626933 §2.2: none held there); the pages
+        // following it see their streams end, and resume() makes the next keeper
+        let k = keeper
+        keeper = nil
         lock.unlock()
+        k?.stop()
+        keptStream?.down()
         for l in ls {
             shutdown(l, SHUT_RDWR)
             Darwin.close(l)
@@ -205,10 +247,14 @@ final class LoopbackProxy {
             NSLog("HubProxy resume: port %d not had again", filesPort)
             return false
         }
+        let k = makeKeeper()   // the page follows again (kept=1) and the keeper connects anew
         lock.lock()
         listeners = [w, f]
+        if keeper == nil { keeper = k }
+        let now = keeper
         lock.unlock()
         start()
+        now?.poke()   // a page that followed while there was no keeper (in the background) gets its connection
         NSLog("HubProxy resumed on %d, %d (%d were open)", webPort, filesPort, old.count)
         return true
     }
@@ -335,6 +381,7 @@ final class LoopbackProxy {
     }
 
     func stop() {
+        keptStream?.stop()   // no frame is written after this (a forgetting wipes the folder next)
         lock.lock()
         open = false
         let all = clients
@@ -342,7 +389,10 @@ final class LoopbackProxy {
         let ls = listeners
         listeners = []
         gen += 1
+        let k = keeper
+        keeper = nil
         lock.unlock()
+        k?.stop()
         for l in ls {
             shutdown(l, SHUT_RDWR)
             Darwin.close(l)
@@ -402,7 +452,10 @@ final class LoopbackProxy {
     /// phone at once and asked of the hub beside; a later one (the page reloading itself) goes to the hub as any request.
     private func forward(_ req: HttpRequest, port: Int, to s: SocketStream, up: inout Upstream?) throws -> Bool {
         let lang = req.header("Accept-Language") ?? ""
-        switch ProxyAnswer.route(web: port != filesPort, method: req.method, target: req.target, lang: lang, kept: kept) {
+        switch ProxyAnswer.route(web: port != filesPort, method: req.method, target: req.target, lang: lang, kept: kept,
+                                 keeping: keptStream != nil) {
+        case let .keeper(fresh):
+            return try follow(fresh: fresh, req, port: port, lang: lang, to: s, up: &up)
         case .report:
             NSLog("HubProxy csp report: %@", ProxyRules.cspCategory(req.body ?? Data()))
             try s.write(Http.simple(204, "No Content", keepAlive: req.keepAlive))
@@ -414,6 +467,43 @@ final class LoopbackProxy {
         case let .hub(name, whole, stream):
             return try toHub(req, port: port, kept: name, whole: whole, stream: stream, lang: lang, to: s, up: &up)
         }
+    }
+
+    /// The page follows the hub's stream through the keeper: the kept generation, then the live frames, a ping every
+    /// pingEvery (a closed page shows here); the stream ends when the keeper's connection does. The keeper off (a frame
+    /// too big for it) — the stream goes to the hub as any.
+    private func follow(fresh: Bool, _ req: HttpRequest, port: Int, lang: String, to s: SocketStream, up: inout Upstream?) throws -> Bool {
+        let headers = upstream(req).filter { !["if-none-match", "if-modified-since", "accept-encoding"].contains($0.name.lowercased()) }
+        lock.lock()
+        streamHeaders = headers
+        let k = keeper
+        lock.unlock()
+        guard let kept = keptStream, let p = kept.follow(fresh: fresh) else {
+            return try toHub(req, port: port, kept: nil, whole: false, stream: true, lang: lang, to: s, up: &up)
+        }
+        k?.poke()
+        defer {
+            kept.leave(p)
+            lock.lock()
+            let k = keeper
+            lock.unlock()
+            k?.poke()
+        }
+        var h: [Header] = []
+        h.append(("Content-Type", "text/event-stream; charset=utf-8"))
+        h.append(("Cache-Control", "no-store"))
+        h.append(("Transfer-Encoding", "chunked"))
+        h.append(("Connection", "close"))
+        try s.write(Http.head(200, "OK", h))
+        loop: while true {
+            switch p.next(wait: Self.pingEvery) {
+            case .end: break loop
+            case .quiet: try s.write(Http.chunk(Data(": ping\n\n".utf8)))
+            case .bytes(let b): try s.write(Http.chunk(b))
+            }
+        }
+        try s.write(Http.lastChunk)
+        return false
     }
 
     /// The request's headers as they go to the hub, the app's mark in its User-Agent.
@@ -600,7 +690,13 @@ final class LoopbackProxy {
                                   contentType: answer.header("Content-Type"))
         if a.signedIn, isOpen { events?.signedIn() }
         if ProxyAnswer.signedOut(web: !files, method: req.method, target: req.target, status: answer.status) {
-            data?.wipe()   // "Sign out": what the phone keeps of this hub's page — its data and outbox — goes with it
+            keptStream?.stop()   // first: a late frame of the keeper makes no folder again
+            lock.lock()
+            let k = keeper
+            keeper = nil
+            lock.unlock()
+            k?.stop()
+            data?.wipe()   // "Sign out": what the phone keeps of this hub's page — its data, stream and outbox — goes with it
         }
         resend?.kick()   // the hub answers: what waits in the outbox goes
         let body = try BodyReader(hubReader, head: answer, method: req.method)

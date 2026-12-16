@@ -1293,6 +1293,92 @@ class PageInChrome(test_web.WebTest):
         "    const name = decodeURIComponent(p.pathname.slice('/__app/kv/'.length));"
         "    if (init.method === 'PUT') kv[name] = init.body; else delete kv[name];"
         "    localStorage.setItem('test.kv', JSON.stringify(kv)); return new Response(null, { status: 204 }); }; }")
+    # the app's keeper of the stream (spec d3626933 §2.2), by an EventSource of the test: a stream with kept= gets the
+    # plan in localStorage test.keeper — {gen, frames: [[event, data]], live, hub} — as the proxy gives it: `kept`, the
+    # frames as kept-*, `kept-end`, then (hub) the live frames of the real hub's stream; kept=fresh gets nothing kept.
+    # window.__streams: every stream the page opened
+    KEEPER = (
+        "{ const Real = window.EventSource; window.__streams = [];"
+        "  class Keeper extends EventTarget {"
+        "    constructor(url) { super(); window.__streams.push(String(url)); if (!/[?&]kept=/.test(url)) return new Real(url);"
+        "      this.readyState = 0; const fresh = /kept=fresh/.test(url);"
+        "      const plan = JSON.parse(localStorage.getItem('test.keeper') || '{\"gen\":0,\"frames\":[],\"live\":false,\"hub\":false}');"
+        "      const fire = (t, d) => { if (this.readyState !== 2) this.dispatchEvent(new MessageEvent(t, { data: d })); };"
+        "      setTimeout(() => { if (this.readyState === 2) return; this.readyState = 1; this.onopen?.();"
+        "        fire('kept', JSON.stringify({ gen: fresh ? 0 : plan.gen }));"
+        "        if (!fresh) for (const [t, d] of plan.frames) fire('kept-' + t, d);"
+        "        fire('kept-end', JSON.stringify({ live: !fresh && plan.live }));"
+        "        if (plan.hub) { const r = this.real = new Real('/api/stream?delta=2');"
+        "          for (const t of ['snapshot', 'patch']) r.addEventListener(t, (e) => fire(t, e.data)); } }, 0); }"
+        "    close() { this.readyState = 2; this.real?.close(); } }"
+        "  Keeper.CONNECTING = 0; Keeper.OPEN = 1; Keeper.CLOSED = 2; window.EventSource = Keeper; }")
+    # the hub's snapshot as its stream gives it, into localStorage test.kept
+    TAKE_SNAPSHOT = ("(() => { const s = new EventSource('/api/stream?delta=2');"
+                     " s.addEventListener('snapshot', (e) => { s.close(); localStorage.setItem('test.kept', e.data); }); return 1; })()")
+
+    def keeper_plan(self, live=False, hub=False, broken=False, gen=3):
+        """The keeper's plan of KEEPER from the snapshot TAKE_SNAPSHOT took: it and one patch after it (broken: a patch
+        that does not follow it)."""
+        return ("(() => { const s = localStorage.getItem('test.kept'), n = (JSON.parse(s)._n || 0) + %s;"
+                " localStorage.setItem('test.keeper', JSON.stringify({ gen: %d, live: %s, hub: %s,"
+                " frames: [['snapshot', s], ['patch', JSON.stringify({ _n: n })]] })); return 1; })()"
+                % ("41" if broken else "1", gen, "true" if live else "false", "true" if hub else "false"))
+
+    def test_the_phone_app_draws_the_hub_from_the_keeper_of_the_stream_with_no_hub_to_answer(self):
+        # spec d3626933 §2.2: the first screen is the hub at the last frame the phone had — its whole snapshot from the
+        # keeper, with the chat's rows the app keeps — even with this page's own copy gone; "connecting" until a live
+        # snapshot, no feed asked meanwhile; the page's own copy is no longer kept in the WebView's store
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", **self.OWNER)
+        self.ev("session.started", "a", session_id="s-a")
+        self.turn("a", "where is the lighthouse?", said="Kept answer about the lighthouse")
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA}, {"wait": "Kept answer about the lighthouse", "ms": 15000},
+                        {"sleep": 2500}, {"eval": self.TAKE_SNAPSHOT}, {"until": "!!localStorage.getItem('test.kept')", "ms": 8000},
+                        {"eval": self.keeper_plan()}, {"eval": "localStorage.removeItem('hub.first_screen.v2'), 1"},
+                        {"go": "about:blank"}, {"go": url, "init": self.APP_DATA + self.KEEPER},
+                        {"until": "document.documentElement.dataset.hubState === 'kept'"
+                                  " && !!document.querySelector('.feed')?.textContent.includes('Kept answer about the lighthouse')", "ms": 8000},
+                        {"eval": "[document.querySelector('#conn .dot')?.dataset.s, localStorage.getItem('hub.first_screen.v2'),"
+                                 " window.__streams.filter((u) => u.includes('kept=1')).length]"},
+                        {"eval": self.FEED_ASKED})
+        self.assertTrue(got[5]["until"] and got[-3]["until"], got)
+        self.assertEqual(got[-2]["eval"], ["wait", None, 1], "connecting; no copy of its own; one stream, the keeper's")
+        self.assertEqual(got[-1]["eval"], [], "no feed asked of a run that may be gone")
+
+    def test_the_phone_apps_keeper_live_kept_broken_and_the_hub_after_it(self):
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", **self.OWNER)
+        self.ev("session.started", "a", session_id="s-a")
+        self.turn("a", "where is the lighthouse?", said="Kept answer about the lighthouse")
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        state = "[document.documentElement.dataset.hubState, document.querySelector('#conn .dot')?.dataset.s]"
+        self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA}, {"wait": "Kept answer about the lighthouse", "ms": 15000},
+                  {"eval": self.TAKE_SNAPSHOT}, {"until": "!!localStorage.getItem('test.kept')", "ms": 8000})
+        # what was kept is the connection still open: the page is live at once, with no hub frame yet
+        got = self.page({"eval": self.keeper_plan(live=True)}, {"go": "about:blank"}, {"go": url, "init": self.APP_DATA + self.KEEPER},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 8000}, {"eval": state})
+        self.assertTrue(got[3]["until"], got)
+        self.assertEqual(got[-1]["eval"], ["ok", "ok"])
+        # a kept frame that does not apply: the keeper is asked to drop what it kept
+        got = self.page({"eval": self.keeper_plan(broken=True)}, {"go": "about:blank"}, {"go": url, "init": self.APP_DATA + self.KEEPER},
+                        {"until": "window.__streams.some((u) => u.includes('kept=fresh'))", "ms": 8000})
+        self.assertTrue(got[-1]["until"], got)
+        # kept, then the hub: live, the page's own copy still not written; the way changing moves no stream of the page
+        got = self.page({"eval": self.keeper_plan(hub=True)}, {"go": "about:blank"}, {"go": url, "init": self.APP_DATA + self.KEEPER},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'"
+                                  " && !document.documentElement.classList.contains('from-cache')", "ms": 10000},
+                        {"eval": "window.__hubReroute?.(), 1"}, {"sleep": 2500},
+                        {"eval": f"[{state}, localStorage.getItem('hub.first_screen.v2'), window.__streams.length]"})
+        self.assertTrue(got[3]["until"], got)
+        self.assertEqual(got[-1]["eval"], [["ok", "ok"], None, 1], got)
+        # the same window whose stream is the hub's (no keeper answered it: no `kept`) moves its own stream as before
+        count = ("{ const R = window.EventSource; window.__streams = [];"
+                 " window.EventSource = class extends R { constructor(u) { super(u); window.__streams.push(String(u)); } }; }")
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_DATA + count},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 10000},
+                        {"eval": "window.__hubReroute?.(), 1"},
+                        {"until": "window.__streams.length === 2", "ms": 5000})
+        self.assertTrue(got[2]["until"] and got[-1]["until"], got)
+
     # the row at the top of the open feed and its offset (appplace.js rowAt)
     TOP_ROW = ("(() => { const f = document.querySelector('main .feed'), top = f.getBoundingClientRect().top;"
                " for (const n of f.querySelectorAll('[data-key]:not(.md *)')) { const r = n.getBoundingClientRect();"

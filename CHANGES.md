@@ -110,6 +110,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   this computer, through the tailnet and in the Hub app; through Cloudflare and in Telegram the card says where to type
   it and keeps «Won't give it». The value is never in the journal, the card's answer or the session's conversation.
   Takes effect after the update's restart.
+- Phone app: opened again after the system closed it, or with no connection to the hub, the app shows the hub as of
+  the last moment the phone was connected — the whole session list and the open chat — saying it is connecting, not
+  "no connection", until the hub answers. The phone now keeps one connection to the hub for the page, so a page that
+  reloads picks up where it was. Comes with the next app build and the hub's update.
 - "Files": every agent's files in one place — ☰ → "Files". What agents sent you, files they named in their answers or
   wrote outside a git repository, and what you attached, grouped by agent (executors under their agent), with tabs by
   type and their counts, a search, three orders, tiles or a list, previews and a line on why each file is there (the

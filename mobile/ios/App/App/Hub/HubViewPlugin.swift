@@ -202,8 +202,10 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var onLocalNetwork: Bool { localLock.lock(); defer { localLock.unlock() }; return local }
 
-    /// the page's stream to the way the proxy takes now, with no break (the page's window.__hubReroute)
+    /// the page's stream to the way the proxy takes now, with no break: the keeper's connection (spec d3626933 §2.2) and
+    /// the page's own (window.__hubReroute; a page following the keeper leaves it to the keeper)
     private func reroute(_ e: Live) {
+        e.proxy?.reroute()
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isLive(e) else { return }
             e.window.web?.evaluateJavaScript("window.__hubReroute && window.__hubReroute()", completionHandler: nil)

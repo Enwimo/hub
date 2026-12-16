@@ -766,10 +766,11 @@ class HubWindow(
          *  switcher of hubs (meta hub-app-switcher "page"). */
         const val STRIP_PROBE = "document.styleSheets.length + ',' + document.documentElement.classList.contains('app-switch') + ',' + " +
             "((document.querySelector('meta[name=hub-app-switcher]') || {}).content || '')"
-        /** The page drew the hub as last seen (appcache.js): its state "cached"; an earlier hub's page — html.from-cache.
-         *  keptShown reads it with the strip after a comma (STRIP_PROBE). */
+        /** The page drew the hub as last seen: its state "cached" (appcache.js) or "kept" (the keeper of the stream,
+         *  appkept.js); an earlier hub's page — html.from-cache. keptShown reads it with the strip after a comma
+         *  (STRIP_PROBE). */
         const val KEPT_PROBE = "(() => { const r = document.documentElement, h = r.getAttribute('data-hub-state');" +
-            " return h !== null ? h === 'cached' : r.classList.contains('from-cache'); })()"
+            " return h !== null ? h === 'cached' || h === 'kept' : r.classList.contains('from-cache'); })()"
         // the page's own mark of its first state (as the iOS window's): "ok" — the list is drawn from the hub's first
         // snapshot (html[data-snap] is "1"; the connection mark goes on earlier, when the stream opens, seconds before
         // the snapshot on a big hub); a page that has the attribute but not its value yet is still waiting ("wait", or

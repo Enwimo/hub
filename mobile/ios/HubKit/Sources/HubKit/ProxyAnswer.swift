@@ -38,6 +38,9 @@ public enum ProxyAnswer {
         /// without the WebView's conditional headers, so that the whole answer comes, not a 304; `stream` — the hub's
         /// page stream (ended when silent).
         case hub(kept: String?, whole: Bool, stream: Bool)
+        /// The page follows the hub's stream through the keeper (spec d3626933 §2.2): `/api/stream?…&kept=1`, or
+        /// `kept=fresh` — it could not apply what was kept. Answered from the phone, never asked of the hub.
+        case keeper(fresh: Bool)
     }
 
     /// What happens to the kept copy of a file after the hub's answer.
@@ -67,15 +70,27 @@ public enum ProxyAnswer {
     /// The target's path, as the proxy has always cut it (the part before its first "?").
     static func path(_ target: String) -> Substring? { target.split(separator: "?", maxSplits: 1).first }
 
-    /// Where a request goes. `web` — it came to the page's port; `kept` — nil when the phone keeps no files.
-    public static func route(web: Bool, method: String, target: String, lang: String, kept: Kept?) -> Route {
+    /// Where a request goes. `web` — it came to the page's port; `kept` — nil when the phone keeps no files; `keeping` —
+    /// the window has a keeper of the stream (else a kept=1 goes to the hub, which ignores it).
+    public static func route(web: Bool, method: String, target: String, lang: String, kept: Kept?, keeping: Bool = false) -> Route {
         if web, path(target) == Substring(ProxyRules.report) { return .report }
         if AppRoutes.mine(target) { return .app(web: web) }
+        if keeping, web, method == "GET", let fresh = keptAsk(target) { return .keeper(fresh: fresh) }
         let name = web && method == "GET" ? PageStore.name(target) : nil
         guard let name, let kept else { return .hub(kept: nil, whole: false, stream: web && target.hasPrefix("/api/stream")) }
         if kept.first(name), let e = kept.copy(name, lang) { return .copy(name: name, entry: e) }
         return .hub(kept: name, whole: !kept.has(name), stream: web && target.hasPrefix("/api/stream"))
     }
+
+    /// The page's stream through the keeper: nil — not one (no kept=, another path); false — kept=1; true — kept=fresh.
+    public static func keptAsk(_ target: String) -> Bool? {
+        guard path(target) == Substring(stream) else { return nil }
+        let query = target.split(separator: "?", maxSplits: 1).dropFirst().first ?? ""
+        let v = query.split(separator: "&").first { $0.hasPrefix("kept=") }.map { $0.dropFirst("kept=".count) }
+        switch v { case "1"?: return false; case "fresh"?: return true; default: return nil }
+    }
+
+    public static let stream = "/api/stream"
 
     /// Where the page's "Sign out" posts (modules/web/signin.py).
     public static let signout = "/api/signout"
