@@ -154,6 +154,8 @@ class LoadingView(context: Context, private val name: String, private val dark: 
         if (!covering || stage == Stage.FAILED || stage == Stage.READY) return
         said = true
         again.visibility = View.GONE
+        // TalkBack says "Back to hubs" as it comes (a polite live region: after what it is reading)
+        actions.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         actions.visibility = View.VISIBLE
         title.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         status.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -164,14 +166,19 @@ class LoadingView(context: Context, private val name: String, private val dark: 
     /** It is on the window and not on its way out: the window looks at the page often while it is (HubWindow.waitForState). */
     val covering get() = visibility == View.VISIBLE && !going
 
+    /** The screen went from the page once in this window: a cover after it is the page's own wait (HelloLimit). */
+    var seen = false
+        private set
+
     /** The screen goes, the page under it shows: the same plates at the same places, so a short fade (ease out; none when the
      *  system's animations are off), nothing jumps. Once: ground() and failed() stop it. */
     private fun away() {
         if (!covering) return
         going = true
         waited()
-        animate().alpha(0f).setDuration(FADE).setInterpolator(DecelerateInterpolator()).withEndAction {
+        animate().alpha(0f).setDuration(FADE).setInterpolator(DecelerateInterpolator()).withEndAction {   // (not on a cancel)
             going = false
+            seen = true
             visibility = View.GONE
             alpha = 1f
             onCover?.invoke(false)

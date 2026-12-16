@@ -125,6 +125,9 @@ final class LoadingView: UIView {
     /// It is on the window and not on its way out: the window looks at the page often while it is (watchState).
     var covering: Bool { !isHidden && !going }
 
+    /// The screen went from the page once in this window: a cover after it (again()) is the page's own wait (HelloLimit).
+    private(set) var seen = false
+
     /// The screen goes, the page under it shows: the same plates at the same places on the same ground, so it fades (ease
     /// out, short), nothing jumps; with Reduce Motion it goes at once. Once: ground() and failed() stop it.
     private func away() {
@@ -134,6 +137,7 @@ final class LoadingView: UIView {
         let gone = {
             guard self.going else { return }   // stopped by ground() or failed(): the screen they set stays
             self.going = false
+            self.seen = true
             self.isHidden = true
             self.alpha = 1
         }
@@ -163,6 +167,8 @@ final class LoadingView: UIView {
             guard let self, self.covering, self.stage != .failed, self.stage != .ready else { return }
             self.said = true
             self.backToHubs()
+            // VoiceOver says "Back to hubs" as it comes (where its focus is stays)
+            UIAccessibility.post(notification: .announcement, argument: Self.text("loading_back"))
             if UIAccessibility.isReduceMotionEnabled { self.body.alpha = 1; return }
             UIView.animate(withDuration: Self.wordsFade, delay: 0, options: [.curveEaseOut], animations: { self.body.alpha = 1 })
         }
