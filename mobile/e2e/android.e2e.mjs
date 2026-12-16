@@ -498,6 +498,56 @@ test("started again with the hub out of reach: the hub as last seen, then live o
   await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
 });
 
+// the app killed in the background (spec d3626933 §1, probes C and D: a cold start at the hub's root — the chat and
+// the reading place gone, the draft kept where it was not seen): the app's own store of the page's data brings back
+// the chat that was open, the row the reader was at (by its key) and so the draft in its field
+const TOP_ROW = `(() => { const f = document.querySelector('main .feed'); if (!f) return null; const top = f.getBoundingClientRect().top;
+  for (const n of f.querySelectorAll('[data-key]:not(.md *)')) { const r = n.getBoundingClientRect(); if (r.bottom > top) return [n.dataset.key, Math.round(r.top - top)]; }
+  return null; })()`;
+const FIELD = "[...document.querySelectorAll('main textarea')].find((x) => x.getClientRects().length)";
+test("killed in the background: the app comes back to the chat, the reading place and the draft", { skip, timeout: 300000 }, async () => {
+  execFileSync("python3", [path.join(here, "..", "test", "perf_seed.py"), path.join(tmp, "state"), "--feed", "pier", "--turns", "40"], { cwd: core });
+  await relaunch();
+  if (!(await until("the only hub's window", windowPage, 15000).catch(() => ""))) {   // not opened by itself: from the list
+    await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
+  }
+  const p = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
+  await until("live", () => cdp(`127.0.0.1:${p}`, "['ok', 'warn'].includes(document.querySelector('#conn .dot')?.dataset.s)"), 60000);
+  await cdp(`127.0.0.1:${p}`, "location.hash = '#/s/pier'; 1");
+  await until("the feed", () => cdp(`127.0.0.1:${p}`, "document.querySelectorAll('main .feed [data-key]').length").then((n) => n > 20), 30000);
+  await sleep(1500);
+  await cdp(`127.0.0.1:${p}`, "(() => { const f = document.querySelector('main .feed'); f.scrollTop = Math.round(f.scrollHeight * 0.4); f.dispatchEvent(new Event('scroll')); return 1; })()");
+  await sleep(800);
+  // typed as a person types (insertText fires the field's input)
+  await cdp(`127.0.0.1:${p}`, `(() => { const t = ${FIELD}; t.focus(); document.execCommand('insertText', false, 'half a phrase about the pier'); return t.value; })()`);
+  const place = await cdp(`127.0.0.1:${p}`, TOP_ROW);
+  await sleep(3000);                                    // the page's writes: the place, the draft, the feeds
+  adb("shell", "input", "keyevent", "KEYCODE_HOME");
+  await sleep(1000);
+  adb("shell", "kill", "-9", adb("shell", "pidof", PKG).trim());   // the system takes the app's process
+  await sleep(2000);
+  adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
+  const pid = await until("the app's process", () => adb("shell", "pidof", PKG).trim(), 30000);
+  try { adb("forward", "--remove", `tcp:${devtools}`); } catch { /* none */ }
+  adb("forward", `tcp:${devtools}`, `localabstract:webview_devtools_remote_${pid}`);
+  const p2 = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
+  const back = await until("the chat that was open", () => cdp(`127.0.0.1:${p2}`,
+    "location.hash === '#/s/pier' && document.querySelectorAll('main .feed [data-key]').length > 20"), 30000).catch(() => false);
+  await sleep(1500);
+  const now = await cdp(`127.0.0.1:${p2}`, `({ hash: location.hash, top: ${TOP_ROW}, draft: ${FIELD}?.value ?? null })`);
+  console.log(`HUBE2E killed and back: ${JSON.stringify({ place, now })}`);
+  assert.ok(back, `the chat that was open: ${JSON.stringify(now)}`);
+  assert.equal(now.top?.[0], place[0], "the row the reader was at");
+  assert.ok(Math.abs(now.top[1] - place[1]) <= 4, `at its place: ${place} → ${now.top}`);
+  assert.equal(now.draft, "half a phrase about the pier");
+  // back to the list for the tests after (back steps through the page's addresses first)
+  await until("back in the list", async () => {
+    if (await windowPage()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(800);
+    return !(await windowPage());
+  }, 30000);
+});
+
 // the owner (08.12): the loading screen went with the page's files, the hub's state came long after — an empty list
 // with no sign of loading. An empty window for a second or two reads as a hang, so the window shows the screen that is
 // coming instead: its own skeleton (the page's plates, shell/skeleton.json) from its first frame, then the page's skeleton

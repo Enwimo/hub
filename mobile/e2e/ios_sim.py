@@ -572,6 +572,8 @@ class Run:
         self.stale_streams()
         self.web_process_taken()
         self.kept_connections()
+        # killed in the background (spec d3626933 §1): the chat, the place in it and the draft come back
+        self.ui("test4lKilledInTheBackgroundComesBack")
 
         self.loading_screen()
 

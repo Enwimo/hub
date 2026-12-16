@@ -147,3 +147,31 @@ public final class DataStore {
         Darwin.close(fd)
     }
 }
+
+/// Where each hub's page keeps what it asks the phone to keep (spec d3626933 §5): a folder of its own under Application
+/// Support/hub-data, out of the backup, sealed with the hub's key of the Keychain (Vault.dataKey). Forgetting a hub drops
+/// the key first — what is left on the disk opens no more — then the folder; a folder a forgetting could not delete goes
+/// at the next start (wipeLeft).
+extension DataStore {
+    static var root: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("hub-data", isDirectory: true)
+    }
+
+    /// The hub's store; nil — its key could not be had (the page keeps nothing on the phone then).
+    public static func of(route: String) -> DataStore? {
+        guard let key = Vault.dataKey(route) else { return nil }
+        return DataStore(dir: root.appendingPathComponent(route, isDirectory: true), key: key)
+    }
+
+    public static func forget(route: String) {
+        Vault.forgetData(route)
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(route, isDirectory: true))
+    }
+
+    /// The folders of hubs this phone no longer has (`paired` says which it has): their keys and folders go.
+    public static func wipeLeft(paired: (String) -> Bool) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        for n in names where !paired(n) { forget(route: n) }
+    }
+}

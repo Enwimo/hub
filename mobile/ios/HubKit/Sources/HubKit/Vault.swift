@@ -216,6 +216,11 @@ public enum Vault {
         return rc == errSecSuccess ? k : nil
     }
 
+    /// The hub's data key gone alone (forget() drops it with the rest): what its store holds opens no more.
+    public static func forgetData(_ route: String) {
+        SecItemDelete(base(route, "data") as CFDictionary)
+    }
+
     /// The channel of a paired hub as pairing wrote it.
     public static func channel(_ route: String, dialPort: Int? = nil) -> Channel? {
         guard let d = get(route, "channel"), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],

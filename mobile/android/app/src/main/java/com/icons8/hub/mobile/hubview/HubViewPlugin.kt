@@ -182,6 +182,7 @@ class HubViewPlugin : Plugin() {
         val keys = DeviceKeys(com.icons8.hub.mobile.channel.Slots.alias(context, route))
         val client = HubClient.build(channel, keys, cookies)
         val store = if (keepsNothing()) null else PageStore(File(dir, "page"))
+        val data = if (keepsNothing()) null else com.icons8.hub.mobile.proxy.HubData.of(context, route)
         // the hub's two ways (hub spec d3212826 §5): the direct port at home its last hello named, until hello says again
         val net = localNet()
         var own: HubPaths? = null
@@ -212,9 +213,10 @@ class HubViewPlugin : Plugin() {
                 ?.readText()?.trim()?.toLongOrNull() ?: 45L
         }
         val p = LoopbackProxy(client, channel.webBase, channel.filesBase, events,
-            ports?.optInt("web", 0) ?: 0, ports?.optInt("files", 0) ?: 0, hubPaths, store)
+            ports?.optInt("web", 0) ?: 0, ports?.optInt("files", 0) ?: 0, hubPaths, store, data)
         p.start()
-        val hub = HubWindow.Hub(route, name, p.rules.localWeb, p.rules.localFiles, p.secret, call.getString("to"))
+        val hub = HubWindow.Hub(route, name, p.rules.localWeb, p.rules.localFiles, p.secret, call.getString("to"),
+            data = data != null)
         val kept = store != null && store.has("doc") && store.has("i18n")
         show(call, hub, p, hubPaths, sig) { e -> me = e; hello(call, e, hubPaths, channel.webBase, kept) }
     }
@@ -519,6 +521,7 @@ class HubViewPlugin : Plugin() {
         activity.runOnUiThread {
             live[id]?.let { end(it, "forgotten", notify = shown === it) }
             File(context.filesDir, "hubs/$id/page").deleteRecursively()
+            com.icons8.hub.mobile.proxy.HubData.forget(context, id)   // what its page kept: the key, then the folder
             wipe(id, listOfNotNull(ports?.optInt("web", 0), ports?.optInt("files", 0)).filter { it > 0 })
             call.resolve()
         }
@@ -545,6 +548,9 @@ class HubViewPlugin : Plugin() {
     }
 
     private fun wipeLeft() {
+        kotlin.concurrent.thread(name = "hub-data-wipe") {   // what the page of a hub no longer here kept (its key first)
+            com.icons8.hub.mobile.proxy.HubData.wipeLeft(context) { File(context.filesDir, "hubs/$it").isDirectory }
+        }
         val left = wipePrefs().all.keys.toList()
         if (left.isEmpty()) return
         activity?.runOnUiThread { for (id in left) if (live[id] == null) wipe(id, emptyList()) }

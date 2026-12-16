@@ -59,7 +59,7 @@ public enum AppRoutes {
             guard let q = keys(target).removingPercentEncoding else { return refuse(400, "bad_name") }
             let names = q.split(separator: ",").map(String.init).filter { !$0.isEmpty }
             guard names.count <= mostNames,
-                  names.allSatisfy({ DataStore.valid($0.hasSuffix(".*") ? String($0.dropLast(2)) : $0) }) else {
+                  names.allSatisfy({ pageName($0.hasSuffix(".*") ? String($0.dropLast(2)) : $0) }) else {
                 return refuse(400, "bad_name")
             }
             var values: [String: String] = [:]
@@ -67,6 +67,7 @@ public enum AppRoutes {
             return json(200, ["values": values])
         }
         guard let name = String(path.dropFirst("/__app/kv/".count)).removingPercentEncoding else { return refuse(400, "bad_name") }
+        if ["PUT", "DELETE"].contains(method), !pageName(name) { return refuse(400, "bad_name") }
         do {
             switch method {
             case "PUT": try store.put(name, body ?? Data())
@@ -82,6 +83,28 @@ public enum AppRoutes {
             return refuse(413, "full")
         } catch {
             return refuse(507, "disk")
+        }
+    }
+
+    /// A name the page may keep under: the store's, but none of the outbox's (outbox.<id>: the app's own, written only by
+    /// the outbox — a page's value there would be sent to the hub as the owner's words).
+    static func pageName(_ name: String) -> Bool {
+        DataStore.valid(name) && name != Outbox.prefix && !name.hasPrefix(Outbox.prefix + ".")
+    }
+
+    /// The words of a status the proxy answers itself.
+    public static func reason(_ status: Int) -> String {
+        switch status {
+        case 200: return "OK"
+        case 204: return "No Content"
+        case 400: return "Bad Request"
+        case 403: return "Forbidden"
+        case 404: return "Not Found"
+        case 405: return "Method Not Allowed"
+        case 413: return "Payload Too Large"
+        case 503: return "Service Unavailable"
+        case 507: return "Insufficient Storage"
+        default: return "Error"
         }
     }
 
