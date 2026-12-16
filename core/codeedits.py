@@ -51,7 +51,7 @@ ZONES = (
     ("journal", ("core/journal.py", "core/reducer.py", "core/dispatch.py", "core/repocard.py", "core/machines.py", "core/daemon.py", "core/corewrite.py",
                  "core/scrub.py", "core/pathmap.py")),   # the record of facts and the state folded from it
     ("prompts", ("plugins/", "hosts/streamjson.py", "core/minihub.py", "core/modprompt.py", "core/execprofile.py",
-                 "core/profcap.py", "hub-home/")),   # what every session (or every executor) reads
+                 "core/profcap.py", "core/enginenote.py", "hub-home/")),   # what every session (or every executor) reads
     ("tests", ("tests/",)),   # a test of the release edited or deleted, or what the tests read (fakes, replays, helpers)
 )
 OWN_TEST = re.compile(r"tests/test_[^/]+\.py")   # a new top-level test module: the hub's own, it replaces none of the release

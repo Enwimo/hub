@@ -10,7 +10,7 @@ import os
 import re
 import traceback
 
-from core import (appcode, appwatch, askexpired, backbone, board, budget, busstate, cardresults, catalog, chain, chats, codeedits, configwatch, coretext, corewrite, critic, criticflow, delegations, deputies, deputyroute, engines, executors, gitaccess, guards, hubrun, identity, journal, layout,
+from core import (appcode, appwatch, askexpired, backbone, board, budget, busstate, cardresults, catalog, chain, chats, codeedits, configwatch, coretext, corewrite, critic, criticflow, delegations, deputies, deputyroute, enginenote, engines, executors, gitaccess, guards, hubrun, identity, journal, layout,
                   langdata, i18n, lessons, liaison, forms, limitresume, mcpwatch, minihub, modelrule, modprompt, modrun, modstate, news, owner, parking, pathmap, profcap, questions, redact, refusals, repocard, restart, schedule, specmode, system,
                   tools)
 from core.coretext import T
@@ -7440,7 +7440,7 @@ def _engine_follows(st, sess, keep=False):
 
 
 ENGINE_LOG = 5        # results of the last turns on an engine the note after a switch carries (_engine_log)
-ENGINE_LOG_TEXT = 300   # characters of each
+ENGINE_LOG_TEXT = 300   # characters of each but the last (its start and end: enginenote.ITEM)
 
 
 def _engine_log(st, ev, data):
@@ -7457,8 +7457,8 @@ def _engine_log(st, ev, data):
     text = shown_text(str(data.get("text") or "")).strip()
     if not text or (sess.get("engine_note") and sess.get("turn_marker") == sess["engine_note"]):
         return   # the turn on the core's switch note is not a result of the session's work
-    sess["engine_log"] = [*(sess.get("engine_log") or []), {"seq": ev["seq"], "text": text[:ENGINE_LOG_TEXT]}][
-        -ENGINE_LOG:]
+    log = [{**r, "text": r["text"][:ENGINE_LOG_TEXT]} for r in sess.get("engine_log") or []]
+    sess["engine_log"] = [*log, {"seq": ev["seq"], "ts": ev["ts"], "text": enginenote.clip(text)}][-ENGINE_LOG:]
 
 
 def _engine_switched(st, ev, sess, was):
@@ -7502,27 +7502,9 @@ def _engine_note(st, ev, sess, data):
         # reading an empty record for minutes. A note of an earlier switch is not this one's
         sess.pop("engine_note", None)
         return
-    text = T("core.reducer.engine_note_head",
-             "Your engine changed: {old} -> {new}. ").format(old=engines.label(was), new=engines.label(to))
-    text += (T("core.reducer.engine_note_back", "This is your earlier conversation on {new}; it does not have what you did "
-                                                "on {old} since.") if back else
-             T("core.reducer.engine_note_new", "This is a new conversation on {new}: what you did on {old} is not in "
-                                               "it.")).format(old=engines.label(was), new=engines.label(to))
-    if sess.get("about"):
-        text += T("core.reducer.engine_note_about", " You are: {about}.").format(about=sess["about"])
-    did, _ = delegations.open_task(st, sess["name"])
-    if did:
-        text += T("core.reducer.engine_note_task", " Your open task: {id} (hub task show {id}).").format(id=did)
-    if log:
-        text += T("core.reducer.engine_note_log", " Your last results on {old}:").format(old=engines.label(was))
-        for row in log:
-            text += "\n- " + row["text"].replace("\n", " ")
-        text += "\n"
-    text += T("core.reducer.engine_note_record", " The whole record of this session, on both engines: hub show {name}. "
-                                                 "Go on with what you were doing.").format(name=sess["name"])
-    # first in the queue: before what waited for it while the old engine's turn ran (queue_key: older first)
-    first = min((m["created"] for m in _messages_of(st, sess["name"]) if m["state"] == "queued"), default=ev["ts"])
-    msg = new_message(st, f"m{ev['seq']}", sess["name"], text, min(first - 0.001, ev["ts"]), origin=forms.ORIGIN_CORE)
+    text = enginenote.text(st, sess, was, to, back, log, ev["ts"], st["messages"].get(sess.get("engine_note") or ""))
+    created, extra = enginenote.place([m for m in _messages_of(st, sess["name"]) if m["state"] == "queued"], ev["ts"])
+    msg = new_message(st, f"m{ev['seq']}", sess["name"], text, created, origin=forms.ORIGIN_CORE, **extra)
     sess["engine_note"] = msg["id"]
 
 
