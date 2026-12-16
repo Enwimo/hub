@@ -791,11 +791,7 @@ test("the hub out of reach: the window says so, and Try again opens it once it a
 // the owner (16.12): with two hubs, one that took the connection and never answered held its window — no way to the other
 // hub or to adding one until the hello's (30 s) or the state's (45 s) time limit. Now "Back to hubs" comes with the long
 // wait's words; the hub whose page the phone keeps says it does not answer by the hello's limit, not the state's
-const SHOTS = process.env.HUB_E2E_SHOTS;   // a folder: the screen at the test's moments, for the before and after
-function shot(name) {
-  if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name}.png`), execFileSync(path.join(ANDROID, "platform-tools", "adb"),
-    ["-s", SERIAL, "exec-out", "screencap", "-p"], { maxBuffer: 64 << 20 }));
-}
+const SHOTS = process.env.HUB_E2E_SHOTS;   // a folder: the screen at the test's moments (shot() below), before and after
 async function silentHub(run) {
   const socks = [];
   const silent = net.createServer((s) => socks.push(s)).listen(0, "127.0.0.1");   // takes the connection, says nothing
