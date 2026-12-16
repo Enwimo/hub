@@ -8037,5 +8037,13 @@
  "mobile.shell.remove_title": "この電話から「{name}」を削除しますか？",
  "mobile.shell.remove_text": "ここで再び開くには、ハブのページでもう一度ペアリングしてください",
  "mobile.shell.selected": "{n} 件選択",
- "mobile.shell.close": "閉じる"
+ "mobile.shell.close": "閉じる",
+ "sitedemo.nora": "ノラのハブ",
+ "sitedemo.nora_built": "ノラのハブ · Hub {version}",
+ "sitedemo.nora_frame": "ノラのハブ（架空のデータによるライブデモ）",
+ "sitedemo.theo": "テオのスマホ · Hub アプリ",
+ "sitedemo.theo_frame": "テオのスマホの Hub アプリに表示されたハブ（架空のデータによるライブデモ）",
+ "sitedemo.install": "Hub をインストール",
+ "sitedemo.github": "GitHub",
+ "sitedemo.refusal": "これはデモです。ここのエージェントはシナリオどおりに動きます。ご自身のエージェントと話すには Hub をインストールしてください。"
 }

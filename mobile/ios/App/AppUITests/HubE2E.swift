@@ -528,6 +528,57 @@ final class HubE2E: XCTestCase {
         back()
     }
 
+    /// The app killed in the background (spec d3626933 §1: a cold start at the hub's root — the chat and the reading
+    /// place gone, the draft kept where it was not seen): the app's own store of the page's data brings back the chat
+    /// that was open, the place in it and so the draft in its field.
+    func test4lKilledInTheBackgroundComesBack() throws {
+        launch()
+        openHub()
+        let all = app.buttons["All sessions"]
+        XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
+        all.tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " long "))
+            .allElementsBoundByIndex.first { $0.isHittable }
+        try XCTUnwrap(row, "the session long in the list").tap()
+        XCTAssertTrue(waitAddress("#/s/long", 15), "the chat opened")
+        Thread.sleep(forTimeInterval: 3)
+        for _ in 0..<4 { app.swipeDown(velocity: .fast); Thread.sleep(forTimeInterval: 0.5) }   // read higher up
+        Thread.sleep(forTimeInterval: 1.5)
+        let before = readTexts()
+        let field = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Message to")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the field")
+        field.tap()
+        field.typeText("half a phrase about the pier")
+        shot("killed-before")
+        Thread.sleep(forTimeInterval: 3)   // the page's writes: the place, the draft, the feeds
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1)
+        app.terminate()
+        Thread.sleep(forTimeInterval: 2)
+        launch()   // its only hub opens by itself — at its root
+        let back = waitAddress("#/s/long", 60)
+        Thread.sleep(forTimeInterval: 4)
+        let after = readTexts()
+        let value = field.exists ? String(describing: field.value ?? "") : ""
+        shot("killed-back")
+        print("HUBE2E killed and back: url=\(address()) field=\(value) before=\(before.prefix(3)) after=\(after.prefix(3))")
+        XCTAssertTrue(back, "the chat that was open")
+        XCTAssertTrue(value.contains("half a phrase about the pier"), "the draft in its field")
+        XCTAssertGreaterThanOrEqual(Set(before).intersection(after).count, max(1, before.count / 2), "the place it was read at")
+        self.back()
+    }
+
+    func waitAddress(_ suffix: String, _ seconds: TimeInterval) -> Bool {
+        let t0 = Date()
+        while !address().hasSuffix(suffix), Date().timeIntervalSince(t0) < seconds { Thread.sleep(forTimeInterval: 0.25) }
+        return address().hasSuffix(suffix)
+    }
+
+    /// The feed's words on the screen now (a long one's paragraphs): where the reader is.
+    func readTexts() -> [String] {
+        app.staticTexts.allElementsBoundByIndex.prefix(120).filter { $0.label.count > 40 && $0.isHittable }.map(\.label)
+    }
+
     /// Files over the page (the owner, 08.12: from Files there was no way back): the session folder's link opens a sheet
     /// titled "Files" with a close button; closing it shows the same session, the page not loaded again (no loading
     /// screen comes back). Shot for the design pass (HUB_E2E_THEME).
@@ -690,6 +741,34 @@ final class HubE2E: XCTestCase {
         XCTAssertFalse(retry.exists, "the screen gone")
         back()
         unmark("up")
+    }
+
+    /// The owner (16.12): with two hubs, one that took the connection and never answered held its window — no way to
+    /// the other hub or to adding one until the hello's (30 s) or the state's (45 s) time limit. The stand holds every
+    /// connection silent (no mark): "Back to hubs" comes with the long wait's words, then the hello's limit says the hub
+    /// does not answer, with "Try again" — also for a hub whose page the phone keeps (it waited for the state's limit).
+    func test46cASilentHub() throws {
+        for kept in [false, true] {
+            if kept { app.launchEnvironment.removeValue(forKey: "HUB_E2E_NOTHING_KEPT") }
+            else { app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1" }
+            launch()
+            openHub()
+            let away = app.buttons["Back to hubs"]
+            XCTAssertTrue(away.waitForExistence(timeout: 8), "Back to hubs over the wait (kept: \(kept))")
+            XCTAssertFalse(app.buttons["Try again"].exists, "still waiting: no Try again yet")
+            shot("silent-\(kept ? "kept" : "new")-1-waiting")
+            away.tap()
+            XCTAssertTrue(text("Hubs", 5), "the list at once")
+            shot("silent-\(kept ? "kept" : "new")-2-list")
+            openHub()
+            let retry = app.buttons["Try again"]
+            XCTAssertTrue(retry.waitForExistence(timeout: 40), "does not answer, by the hello's limit (kept: \(kept))")
+            XCTAssertTrue(text("does not answer", 1))
+            shot("silent-\(kept ? "kept" : "new")-3-failed")
+            app.buttons["Back to hubs"].tap()
+            XCTAssertTrue(text("Hubs", 5), "the list again")
+            app.terminate()
+        }
     }
 
     /// The owner's recording (11.12): the hub's stream had opened, so the page's connection mark was on and the loading

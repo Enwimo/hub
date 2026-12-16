@@ -24,9 +24,24 @@ public enum AppRoutes {
         public let body: Data
         public var headers: [(String, String)] = []
         public var type: String? { body.isEmpty ? nil : "application/json" }
+
+        public init(status: Int, body: Data, headers: [(String, String)] = []) {
+            self.status = status
+            self.body = body
+            self.headers = headers
+        }
     }
 
     public static func mine(_ target: String) -> Bool { target.hasPrefix(prefix) }
+
+    /// The page's number of a change (appdata.js): the older of two writes of a name never lands over the newer.
+    public static let orderHeader = "X-Hub-Order"
+
+    /// A request's order (its X-Hub-Order), 0 when it has none or it is not a number.
+    public static func order(_ header: String?) -> Int64 {
+        guard let h = header?.trimmingCharacters(in: .whitespaces), let n = Int64(h), n > 0 else { return 0 }
+        return n
+    }
 
     /// What the page gets for a send the outbox keeps while the hub did not answer it: "on the phone, it goes when it
     /// can" — the status of "no answer" (the page's own retry rules stay right), marked so the page can tell.
@@ -37,14 +52,15 @@ public enum AppRoutes {
     }
 
     /// `marked`: the request carries X-Hub, as the hub wants of every change (a form or a link of another origin cannot
-    /// set it): a change without it is refused, 403.
+    /// set it): a change without it is refused, 403. `order` — X-Hub-Order of a change of /__app/kv (DataStore.put), 0
+    /// when there is none.
     public static func answer(_ store: DataStore?, _ outbox: Outbox?, method: String, target: String, body: Data?,
-                              marked: Bool) -> Answer {
+                              marked: Bool, order: Int64 = 0) -> Answer {
         if method != "GET" && !marked { return refuse(403, "x_hub") }
         let path = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? target
         if path == "/__app/kv" || path.hasPrefix("/__app/kv/") {
             guard let store else { return refuse(404, "not_found") }
-            return kv(store, method: method, path: path, target: target, body: body)
+            return kv(store, method: method, path: path, target: target, body: body, order: order)
         }
         if path == "/__app/outbox" || path.hasPrefix("/__app/outbox/") {
             guard let outbox else { return refuse(404, "not_found") }
@@ -53,13 +69,13 @@ public enum AppRoutes {
         return refuse(404, "not_found")
     }
 
-    private static func kv(_ store: DataStore, method: String, path: String, target: String, body: Data?) -> Answer {
+    private static func kv(_ store: DataStore, method: String, path: String, target: String, body: Data?, order: Int64) -> Answer {
         if path == "/__app/kv" {
             guard method == "GET" else { return refuse(405, "method") }
             guard let q = keys(target).removingPercentEncoding else { return refuse(400, "bad_name") }
             let names = q.split(separator: ",").map(String.init).filter { !$0.isEmpty }
             guard names.count <= mostNames,
-                  names.allSatisfy({ DataStore.valid($0.hasSuffix(".*") ? String($0.dropLast(2)) : $0) }) else {
+                  names.allSatisfy({ pageName($0.hasSuffix(".*") ? String($0.dropLast(2)) : $0) }) else {
                 return refuse(400, "bad_name")
             }
             var values: [String: String] = [:]
@@ -67,10 +83,11 @@ public enum AppRoutes {
             return json(200, ["values": values])
         }
         guard let name = String(path.dropFirst("/__app/kv/".count)).removingPercentEncoding else { return refuse(400, "bad_name") }
+        if ["PUT", "DELETE"].contains(method), !pageName(name) { return refuse(400, "bad_name") }
         do {
             switch method {
-            case "PUT": try store.put(name, body ?? Data())
-            case "DELETE": try store.delete(name)
+            case "PUT": try store.put(name, body ?? Data(), order: order)
+            case "DELETE": try store.delete(name, order: order)
             default: return refuse(405, "method")
             }
             return Answer(status: 204, body: Data())
@@ -82,6 +99,28 @@ public enum AppRoutes {
             return refuse(413, "full")
         } catch {
             return refuse(507, "disk")
+        }
+    }
+
+    /// A name the page may keep under: the store's, but none of the outbox's (outbox.<id>: the app's own, written only by
+    /// the outbox — a page's value there would be sent to the hub as the owner's words).
+    static func pageName(_ name: String) -> Bool {
+        DataStore.valid(name) && name != Outbox.prefix && !name.hasPrefix(Outbox.prefix + ".")
+    }
+
+    /// The words of a status the proxy answers itself.
+    public static func reason(_ status: Int) -> String {
+        switch status {
+        case 200: return "OK"
+        case 204: return "No Content"
+        case 400: return "Bad Request"
+        case 403: return "Forbidden"
+        case 404: return "Not Found"
+        case 405: return "Method Not Allowed"
+        case 413: return "Payload Too Large"
+        case 503: return "Service Unavailable"
+        case 507: return "Insufficient Storage"
+        default: return "Error"
         }
     }
 
