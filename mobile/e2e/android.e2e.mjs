@@ -505,14 +505,40 @@ const TOP_ROW = `(() => { const f = document.querySelector('main .feed'); if (!f
   for (const n of f.querySelectorAll('[data-key]:not(.md *)')) { const r = n.getBoundingClientRect(); if (r.bottom > top) return [n.dataset.key, Math.round(r.top - top)]; }
   return null; })()`;
 const FIELD = "[...document.querySelectorAll('main textarea')].find((x) => x.getClientRects().length)";
-test("killed in the background: the app comes back to the chat, the reading place and the draft", { skip, timeout: 300000 }, async () => {
-  execFileSync("python3", [path.join(here, "..", "test", "perf_seed.py"), path.join(tmp, "state"), "--feed", "pier", "--turns", "40"], { cwd: core });
+// the stand's hub opened (by itself, or from the list) and live: -> its window's port
+async function liveWindow() {
   await relaunch();
-  if (!(await until("the only hub's window", windowPage, 15000).catch(() => ""))) {   // not opened by itself: from the list
+  if (!(await until("the only hub's window", windowPage, 15000).catch(() => ""))) {
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
   }
-  const p = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
+  const p = await openWindow();
   await until("live", () => cdp(`127.0.0.1:${p}`, "['ok', 'warn'].includes(document.querySelector('#conn .dot')?.dataset.s)"), 60000);
+  return p;
+}
+// the system takes the app's process in the background (as the app itself: adbd need not be root)
+async function kill() {
+  adb("shell", "input", "keyevent", "KEYCODE_HOME");
+  await sleep(1000);
+  adb("shell", "run-as", PKG, "kill", "-9", adb("shell", "pidof", PKG).trim());
+}
+// started again from the launcher, its WebView's devtools forwarded anew
+async function startAgain() {
+  await sleep(2000);
+  adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
+  const pid = await until("the app's process", () => adb("shell", "pidof", PKG).trim(), 30000);
+  try { adb("forward", "--remove", `tcp:${devtools}`); } catch { /* none */ }
+  adb("forward", `tcp:${devtools}`, `localabstract:webview_devtools_remote_${pid}`);
+}
+const openWindow = () => until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
+// back to the list for the tests after (back steps through the page's addresses first)
+const backToList = () => until("back in the list", async () => {
+  if (await windowPage()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
+  await sleep(800);
+  return !(await windowPage());
+}, 30000);
+test("killed in the background: the app comes back to the chat, the reading place and the draft", { skip, timeout: 300000 }, async () => {
+  execFileSync("python3", [path.join(here, "..", "test", "perf_seed.py"), path.join(tmp, "state"), "--feed", "pier", "--turns", "40"], { cwd: core });
+  const p = await liveWindow();
   await cdp(`127.0.0.1:${p}`, "location.hash = '#/s/pier'; 1");
   await until("the feed", () => cdp(`127.0.0.1:${p}`, "document.querySelectorAll('main .feed [data-key]').length").then((n) => n > 20), 30000);
   await sleep(1500);
@@ -523,16 +549,9 @@ test("killed in the background: the app comes back to the chat, the reading plac
   const place = await cdp(`127.0.0.1:${p}`, TOP_ROW);
   await shots("killed-before");
   await sleep(3000);                                    // the page's writes: the place, the draft, the feeds
-  adb("shell", "input", "keyevent", "KEYCODE_HOME");
-  await sleep(1000);
-  // the system takes the app's process (as the app itself: adbd need not be root)
-  adb("shell", "run-as", PKG, "kill", "-9", adb("shell", "pidof", PKG).trim());
-  await sleep(2000);
-  adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
-  const pid = await until("the app's process", () => adb("shell", "pidof", PKG).trim(), 30000);
-  try { adb("forward", "--remove", `tcp:${devtools}`); } catch { /* none */ }
-  adb("forward", `tcp:${devtools}`, `localabstract:webview_devtools_remote_${pid}`);
-  const p2 = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
+  await kill();
+  await startAgain();
+  const p2 = await openWindow();
   const back = await until("the chat that was open", () => cdp(`127.0.0.1:${p2}`,
     "location.hash === '#/s/pier' && document.querySelectorAll('main .feed [data-key]').length > 20"), 30000).catch(() => false);
   await sleep(1500);
@@ -543,38 +562,22 @@ test("killed in the background: the app comes back to the chat, the reading plac
   assert.equal(now.top?.[0], place[0], "the row the reader was at");
   assert.ok(Math.abs(now.top[1] - place[1]) <= 4, `at its place: ${place} → ${now.top}`);
   assert.equal(now.draft, "half a phrase about the pier");
-  // back to the list for the tests after (back steps through the page's addresses first)
-  await until("back in the list", async () => {
-    if (await windowPage()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
-    await sleep(800);
-    return !(await windowPage());
-  }, 30000);
+  await backToList();
 });
 
 // the app killed, and the hub's stream does not come when it starts again (spec d3626933 §2.2): the first screen is the
 // hub at the last frame the phone had — from the app's keeper of the stream, "connecting" — and live once the hub answers
 test("killed with the hub's stream held: the first screen is the keeper's last frame, then live", { skip, timeout: 300000 }, async () => {
   execFileSync("python3", [path.join(here, "..", "test", "perf_seed.py"), path.join(tmp, "state"), "--feed", "lamp", "--turns", "30"], { cwd: core });
-  await relaunch();
-  if (!(await until("the only hub's window", windowPage, 15000).catch(() => ""))) {
-    await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
-  }
-  const p = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
-  await until("live", () => cdp(`127.0.0.1:${p}`, "document.documentElement.dataset.hubState === 'ok'"), 60000);
+  const p = await liveWindow();
   await cdp(`127.0.0.1:${p}`, "location.hash = '#/s/lamp'; 1");
   await until("the feed", () => cdp(`127.0.0.1:${p}`, "document.querySelectorAll('main .feed [data-key]').length").then((n) => n > 20), 30000);
   await sleep(3000);                                    // the page's writes: the place, the feeds
-  adb("shell", "input", "keyevent", "KEYCODE_HOME");
-  await sleep(1000);
-  adb("shell", "run-as", PKG, "kill", "-9", adb("shell", "pidof", PKG).trim());
+  await kill();
   fs.writeFileSync(path.join(tmp, "hold-stream"), "");   // the hub's stream does not come for now
   try {
-    await sleep(2000);
-    adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
-    const pid = await until("the app's process", () => adb("shell", "pidof", PKG).trim(), 30000);
-    try { adb("forward", "--remove", `tcp:${devtools}`); } catch { /* none */ }
-    adb("forward", `tcp:${devtools}`, `localabstract:webview_devtools_remote_${pid}`);
-    const p2 = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
+    await startAgain();
+    const p2 = await openWindow();
     const kept = await until("the keeper's first screen", () => cdp(`127.0.0.1:${p2}`,
       "document.documentElement.dataset.hubState === 'kept' && document.querySelectorAll('main .feed [data-key]').length > 20"), 30000).catch(() => false);
     const seen = await cdp(`127.0.0.1:${p2}`, "({ state: document.documentElement.dataset.hubState, dot: document.querySelector('#conn .dot')?.dataset.s,"
@@ -589,11 +592,7 @@ test("killed with the hub's stream held: the first screen is the keeper's last f
   } finally {
     fs.rmSync(path.join(tmp, "hold-stream"), { force: true });
   }
-  await until("back in the list", async () => {
-    if (await windowPage()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
-    await sleep(800);
-    return !(await windowPage());
-  }, 30000);
+  await backToList();
 });
 
 // "Send" with no way to the hub, then the app killed (spec d3626933 §2.6, probes E and F: before, the words came back to
@@ -601,12 +600,7 @@ test("killed with the hub's stream held: the first screen is the keeper's last f
 // and the app started again sends them itself — one message, with the client_id they left with
 test("sent with no hub and killed: the app sends the words itself once the hub answers", { skip, timeout: 300000 }, async () => {
   execFileSync("python3", [path.join(here, "..", "test", "perf_seed.py"), path.join(tmp, "state"), "--add", "quay"], { cwd: core });
-  await relaunch();
-  if (!(await until("the only hub's window", windowPage, 15000).catch(() => ""))) {
-    await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
-  }
-  const p = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 40000);
-  await until("live", () => cdp(`127.0.0.1:${p}`, "['ok', 'warn'].includes(document.querySelector('#conn .dot')?.dataset.s)"), 60000);
+  const p = await liveWindow();
   await cdp(`127.0.0.1:${p}`, "location.hash = '#/s/quay'; 1");
   await until("the field", () => cdp(`127.0.0.1:${p}`, `!!${FIELD}`), 30000);
   const sends = () => fs.readFileSync(path.join(tmp, "requests.log"), "utf8").split("\n").filter((l) => l.includes("POST /api/send "));
@@ -619,17 +613,11 @@ test("sent with no hub and killed: the app sends the words itself once the hub a
     await shots("kept-sent");
     assert.equal(await cdp(`127.0.0.1:${p}`, `${FIELD}.value`), "", `the words are kept, not back in the field: ${hint}`);
     assert.ok(sends().some((l) => l.includes(" dropped")), "the send was cut on its way");
-    adb("shell", "input", "keyevent", "KEYCODE_HOME");
-    await sleep(1000);
-    adb("shell", "run-as", PKG, "kill", "-9", adb("shell", "pidof", PKG).trim());
+    await kill();
   } finally {
     fs.rmSync(path.join(tmp, "drop-sends"), { force: true });   // the hub is back
   }
-  await sleep(2000);
-  adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
-  const pid = await until("the app's process", () => adb("shell", "pidof", PKG).trim(), 30000);
-  try { adb("forward", "--remove", `tcp:${devtools}`); } catch { /* none */ }
-  adb("forward", `tcp:${devtools}`, `localabstract:webview_devtools_remote_${pid}`);
+  await startAgain();
   // the app sends what it kept by itself (the window opens; the hub answers): a send that the hub took
   const went = await until("the kept words sent", () => sends().filter((l) => /^2\d\d /.test(l)).length > 0, 60000).catch(() => false);
   const spool = path.join(tmp, "state", "spool");
@@ -638,11 +626,7 @@ test("sent with no hub and killed: the app sends the words itself once the hub a
   console.log(`HUBE2E kept send: ${JSON.stringify({ went, ids: [...ids], sends: sends() })}`);
   assert.ok(went, "the kept words went once the hub answered");
   assert.equal(ids.size, 1, `one message, the one kept: ${[...ids]}`);
-  await until("back in the list", async () => {
-    if (await windowPage()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
-    await sleep(800);
-    return !(await windowPage());
-  }, 30000);
+  await backToList();
 });
 
 // the owner (08.12): the loading screen went with the page's files, the hub's state came long after — an empty list
