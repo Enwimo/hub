@@ -20,9 +20,12 @@ class OutboxSend(
     private val execute: (Request) -> Response,
     /** where a pass runs (the proxy's pool) */
     private val run: (Runnable) -> Unit,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val busy = AtomicBoolean()
     @Volatile private var maybe = true   // something may wait (unknown at the start: the entries of an earlier run)
+    @Volatile private var notBefore = 0L   // after a pass the hub did not take: the next one waits PAUSE_MS (it answers
+                                           // every request of the page meanwhile, each would start one)
 
     /** An entry stays waiting: the next kick() sends it. */
     fun waiting() {
@@ -31,7 +34,7 @@ class OutboxSend(
 
     /** The hub answered: what waits goes, unless nothing may wait or a pass is on its way. */
     fun kick() {
-        if (!maybe || !busy.compareAndSet(false, true)) return
+        if (!maybe || clock() < notBefore || !busy.compareAndSet(false, true)) return
         run(Runnable { try { pass() } finally { busy.set(false) } })
     }
 
@@ -42,16 +45,18 @@ class OutboxSend(
             val (code, body) = try {
                 execute(request(e)).use { r -> r.code to answerOf(r) }
             } catch (x: IOException) {
-                maybe = true
-                return false
+                return later()
             }
             outbox.settle(e.id, code, body)
-            if (code >= 500 || code == 408 || code == 429) {   // the hub does not take it now: later, in order
-                maybe = true
-                return false
-            }
+            if (code >= 500 || code == 408 || code == 429) return later()   // the hub does not take it now: later, in order
         }
         return true
+    }
+
+    private fun later(): Boolean {
+        maybe = true
+        notBefore = clock() + PAUSE_MS
+        return false
     }
 
     private fun request(e: Outbox.Entry): Request = Request.Builder().url(hubWeb + e.target)
@@ -61,6 +66,8 @@ class OutboxSend(
     companion object {
         /** What of an answer is kept for the page (a send's answer is a few hundred bytes). */
         const val ANSWER_MAX = 1 shl 20
+        /** The pause after a pass the hub did not take. */
+        const val PAUSE_MS = 3000L
 
         /** The answer's body when it fits ANSWER_MAX, else none. */
         fun answerOf(r: Response): ByteArray = r.body.source().let {

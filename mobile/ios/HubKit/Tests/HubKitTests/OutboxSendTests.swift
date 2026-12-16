@@ -30,7 +30,7 @@ final class OutboxSendTests: XCTestCase {
             let h = Dictionary(headers, uniquingKeysWith: { a, _ in a })
             self.sent.append("POST \(target) \(h[Outbox.header] ?? "") \(h["X-Hub"] ?? "") \(String(decoding: body, as: UTF8.self))")
             return (self.answer(body), Data(#"{"ok":true,"receipt":"accepted","seq":7}"#.utf8))
-        }, run: { $0() })
+        }, run: { $0() }, clock: { [unowned self] in self.clock })
     }
 
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
@@ -65,6 +65,9 @@ final class OutboxSendTests: XCTestCase {
         XCTAssertFalse(send.pass())
         XCTAssertEqual(sent.count, 1)   // the second waits behind the first: the order holds
         answer = { _ in 202 }
+        send.kick()   // the hub answered again at once: the pause holds it
+        XCTAssertEqual(sent.count, 1)
+        clock += OutboxSend.pauseMs
         send.kick()
         XCTAssertEqual(outbox.list().map(\.state), ["answered", "answered"])
     }

@@ -591,10 +591,13 @@ final class HubE2E: XCTestCase {
         FileManager.default.createFile(atPath: "\(dir)/drop-sends", contents: Data())   // no way to the hub for the words
         defer { try? FileManager.default.removeItem(atPath: "\(dir)/drop-sends") }
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send")).firstMatch.tap()
-        let kept = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "kept on the phone")).firstMatch
-        XCTAssertTrue(kept.waitForExistence(timeout: 30), "the page says the words are kept on the phone")
-        shot("kept-sent")
+        // (the caption under the field is a wide screen's, the bubble is hidden from accessibility: read what they mean)
+        let t1 = Date()
+        while !sends().contains(where: { $0.contains(" dropped") }), Date().timeIntervalSince(t1) < 30 { Thread.sleep(forTimeInterval: 0.25) }
         XCTAssertTrue(sends().contains { $0.contains(" dropped") }, "the send was cut on its way")
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(String(describing: field.value ?? "").contains("words with no hub"), "the words are kept, not back in the field")
+        shot("kept-sent")
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 1)
         app.terminate()
