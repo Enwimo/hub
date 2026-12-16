@@ -26,6 +26,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build.
+- Phone app: a message sent with no connection to the hub no longer comes back to the box. It waits on the phone — its
+  bubble says "waiting for the hub" — and goes once the hub answers, even after the app was closed; it arrives once.
+  Ten minutes with no hub and the words come back to the box, asking to send them again. Comes with the next app build
+  and the hub's update.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
