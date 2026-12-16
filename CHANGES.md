@@ -63,6 +63,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   start and end), its open cards to you and what it said it waits for, and how it can look up anything older. Going
   back, only what came since the earlier move. The note is the first thing it reads even when a message marked urgent
   came in during the move. Takes effect after `hub restart`
+- With a phone connected through the hub-connect server, the page's process no longer runs out of open files after a
+  day or two: every connection the server kept ready and closed with no phone left a waiting thread behind for good,
+  and then the page stopped getting the hub's events while still opening. The page also gets through a moment of too
+  many open files: it reads the journal again instead of freezing, and while it can't read it the ☰ light turns yellow
+  with "the page is not getting the hub's events, retrying" in the Settings row. `GET /api/health` says the same (and
+  how many files the process holds, on Linux) for a watchdog. Takes effect after `hub restart` — thanks: @GreatMedivack
 
 ### For sessions
 - Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them

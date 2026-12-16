@@ -93,17 +93,67 @@ class Retry(unittest.TestCase):
         h = t.health()
         self.assertIn("Too many open files", h["error"])
         self.assertGreaterEqual(h["since"], before - 1)
-        self.assertIsNone(t.core_started())       # the page that cannot read its journal is not a hub that came up
         failing[0] = False
         self.assertTrue(wait_for(lambda: t.health()["ok"]))
         self.assertIn("Too many open files", sys.stderr.getvalue())   # once, with its trace, not on every retry
         self.assertEqual(sys.stderr.getvalue().count("journal reader: OSError"), 1)
 
-    def test_a_reader_that_has_not_read_for_a_minute_is_stuck(self):
+    def test_a_bug_ends_the_thread_as_before_and_is_said(self):
+        # an error of the code comes back on the same event: no retry (it would fold that batch again and again)
+        t = Tail(self.path, page=False)
+        t.poll = mock.Mock(side_effect=KeyError("seq"))
+        th = self.run_tail(t)
+        th.join(5)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(t.poll.call_count, 1)
+        self.assertIn("KeyError", t.health()["error"])
+        self.assertIsNone(t.core_started())       # the page that cannot read its journal is not a hub that came up
+
+    def test_what_a_failed_read_folded_is_published_by_the_next_good_one(self):
+        t = Tail(self.path)
+        t.poll()
+        real, broke = t._publish, []
+
+        def publish(fed):                 # the build of the page's snapshot fails once, after the events were folded
+            if fed and not broke:
+                broke.append(1)
+                raise EMFILE
+            return real(fed)
+        t._publish = publish
+        self.run_tail(t)
+        self.say("tiles for the south")
+        self.assertTrue(wait_for(lambda: broke and t.health()["ok"]))
+        self.assertIn("tiles for the south", json.dumps(t.snapshot, ensure_ascii=False))
+
+    def test_a_rotation_broken_half_way_reads_the_new_journal_from_its_start(self):
+        t = Tail(self.path)
+        t.poll()
+        for i in range(3):
+            self.say(f"bucket {i}")
+        whole = Tail(self.path)
+        whole.poll()
+        journal.rotate(self.dir, whole.reader.state, keep=1, per_session=0)   # the reader goes on in the archive
+        real, broke = t.reader.feed_all, []
+
+        def half(events, **kw):           # the archive's rest, half-folded, then too many open files
+            if not broke:
+                broke.append(1)
+                real(events[:1], **kw)
+                raise EMFILE
+            return real(events, **kw)
+        t.reader.feed_all = half
+        t.poll()
+        self.assertTrue(broke)
+        fresh = Tail(self.path)
+        fresh.poll()
+        self.assertEqual(sorted(self.texts(t)), sorted(self.texts(fresh)))
+        self.assertEqual(sorted(self.texts(t)), [f"bucket {i}" for i in range(3)])
+
+    def test_a_read_that_goes_on_for_minutes_is_stuck(self):
         t = Tail(self.path, page=False)
         t.poll()
         self.assertEqual(t.health(), {"ok": True})        # no run: a reader for one look
-        t.polled_at = time.monotonic() - tailmod.STALE - 1
+        t.poll_started = time.monotonic() - tailmod.STALE - 1
         self.assertEqual(t.health()["error"], "stalled")
         self.assertFalse(t.health()["ok"])
 
