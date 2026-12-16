@@ -24,6 +24,12 @@ public enum AppRoutes {
         public let body: Data
         public var headers: [(String, String)] = []
         public var type: String? { body.isEmpty ? nil : "application/json" }
+
+        public init(status: Int, body: Data, headers: [(String, String)] = []) {
+            self.status = status
+            self.body = body
+            self.headers = headers
+        }
     }
 
     public static func mine(_ target: String) -> Bool { target.hasPrefix(prefix) }

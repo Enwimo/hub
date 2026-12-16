@@ -14,6 +14,7 @@ import { keptFeeds, seedFeeds } from "./timeline.js";
 // the app's own store of the place and the feeds (AgentsHubData/1): read before this module runs, so the first screen
 // below draws the chat that was open with the rows the app kept
 import { FEEDS as APP_FEEDS, ROWS as APP_ROWS, saveFeeds, withAppFeeds } from "./appplace.js";
+import { on as appData } from "./appdata.js";
 
 export const KEY = "hub.first_screen.v2";
 // the whole snapshot of an earlier page (up to 1.5M characters): gone at the first save, it would hold the store's room
@@ -86,7 +87,7 @@ export function save() {
     if (text) localStorage.setItem(KEY, text);
     else localStorage.removeItem(KEY);
   } catch { /* the store is full or refused: the next start simply waits for the hub */ }
-  saveFeeds(keptFeeds(APP_FEEDS, APP_ROWS));   // the app's store: more feeds, more rows, each when it changed
+  if (appData) saveFeeds(keptFeeds(APP_FEEDS, APP_ROWS));   // the app's store: more feeds, more rows, each when it changed
 }
 export function saveSoon() {
   if (on && !timer) timer = setTimeout(save, SAVE_MS);

@@ -14,15 +14,26 @@ export const WAIT = 800;      // ms the start waits for the app at most: a stuck
 export const SEEK = 15000;    // ms the place is looked for: the kept feed, then the live one
 export const NEAR = 24;       // px: closer to the end of the feed is "at the end" — no place kept (main.js NEAR)
 export const FEEDS = 10, ROWS = 400;   // the feeds the page holds in memory (timeline.js KEEP, LIMIT)
-export const VALUE = 3.5 * 1024 * 1024;   // bytes a kept feed may take (the app's limit is 4 MiB a value)
-const START = ["route", "anchor", "feeds.*"];
+// bytes a kept feed may take: all FEEDS together stay well under the app's 32 MiB a hub, so the drafts and the outbox
+// always find room
+export const VALUE = 1.5 * 1024 * 1024;
+// ms the start waits for the kept feeds, read and opened apart from the place (bigger): no longer than for the place —
+// late, the first screen draws the page's own few rows
+export const FEEDS_WAIT = WAIT;
+const START = ["route", "anchor"];
 const CHAT = /^#\/(s|hub)\/[^/?#]+$/;
 
 const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
-const quick = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r({}), ms))]);
+const quick = (p, ms, late = {}) => Promise.race([p, new Promise((r) => setTimeout(() => r(late), ms))]);
 
 // what the app kept: {name: text}; {} outside the app, or when it did not answer within WAIT
-export const kept = appData ? await quick(appLoad(START), WAIT) : {};
+// the feeds in a request of their own: a slow one does not cost the chat and the place. Not come in time: read on
+// later, only to know which values are there (one no longer held goes at the next save)
+const LATE = Symbol("late");
+const [small, big] = appData
+  ? await Promise.all([quick(appLoad(START), WAIT), quick(appLoad(["feeds.*"]), FEEDS_WAIT, LATE)])
+  : [{}, {}];
+export const kept = { ...small, ...(big === LATE ? {} : big) };
 
 // ---- the chat that was open
 
@@ -140,12 +151,16 @@ export function feedName(session) {
   return "feeds." + h.toString(36);
 }
 
-const sig = (f) => [f.key, f.rev, f.items?.length, f.older ? 1 : 0].join("|");
+// what a kept feed is: its conversation, revision, rows and its place in the order (n: the order changes the value)
+const sig = (f, n = f.n) => [f.key, f.rev, f.items?.length, f.older ? 1 : 0, n].join("|");
 const written = new Map();   // value name -> the signature of the feed kept there
 const keptFeeds = Object.entries(kept).filter(([k]) => k.startsWith("feeds.")).map(([k, v]) => [k, parse(v)])
   .filter(([k, f]) => f && typeof f.name === "string" && Array.isArray(f.items) && feedName(f.name) === k);
 for (const [k, f] of keptFeeds) written.set(k, sig(f));
 for (const k of Object.keys(kept)) if (k.startsWith("feeds.") && !written.has(k)) written.set(k, "");   // broken: goes
+// the feeds came too late for the start: which values there are still counts (one no longer held goes, one held is
+// written anew)
+if (big === LATE) appLoad(["feeds.*"]).then((v) => { for (const k of Object.keys(v)) if (!written.has(k)) written.set(k, ""); });
 
 // the kept feeds, in the order they were looked at (the latest first)
 export function appFeeds() {
@@ -161,8 +176,8 @@ export function saveFeeds(feeds) {
   feeds.forEach((f, n) => {
     const name = feedName(f.name);
     now.add(name);
-    if (written.get(name) === sig(f)) return;
-    written.set(name, sig(f));
+    if (written.get(name) === sig(f, n)) return;
+    written.set(name, sig(f, n));
     let one = { ...f, n }, text = JSON.stringify(one);
     while (bytes(text) > VALUE && one.items.length > 1) {   // a feed of huge rows: its latest that fit
       one = { ...one, items: one.items.slice(Math.ceil(one.items.length / 2)), older: true };
@@ -173,12 +188,14 @@ export function saveFeeds(feeds) {
   for (const name of [...written.keys()]) if (!now.has(name)) { written.delete(name); appPut(name, null); }
 }
 
-// the feeds of the first screen: the app's (ROWS rows) over the page's own few, by session; the later revision wins
+// the feeds of the first screen: the app's (ROWS rows) over the page's own few, by session. The page's own were kept
+// with the snapshot they are drawn over: one of another conversation or page server run (key) is theirs, whatever its
+// revision (a revision of another run means nothing); of the same, the later revision wins
 export function withAppFeeds(own) {
   const by = new Map(own.filter((f) => f && typeof f.name === "string").map((f) => [f.name, f]));
   for (const f of appFeeds()) {
     const o = by.get(f.name);
-    if (!o || !(o.rev > f.rev)) by.set(f.name, f);
+    if (!o || (o.key === f.key && !(o.rev > f.rev))) by.set(f.name, f);
   }
   const rank = new Map(appFeeds().map((f, i) => [f.name, i]));
   return [...by.values()].sort((a, b) => (rank.get(a.name) ?? FEEDS + 1) - (rank.get(b.name) ?? FEEDS + 1));

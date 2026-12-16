@@ -592,11 +592,11 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func wipeLeft() {
-        // what the page of a hub no longer here kept (its key first) — only while the Keychain answers: before the first
-        // unlock it finds no hub at all, and every hub's store would go
+        // what the page of a hub no longer here kept (its key first) — only on a whole list of the hubs here: before the
+        // first unlock, or on any failed read of the Keychain, it would find no hub, and every hub's store would go
         if UIApplication.shared.isProtectedDataAvailable {
             DispatchQueue.global(qos: .utility).async {
-                let paired = Set(Vault.routes())
+                guard let paired = Vault.pairedRoutes() else { return }
                 DataStore.wipeLeft { paired.contains($0) }
             }
         }

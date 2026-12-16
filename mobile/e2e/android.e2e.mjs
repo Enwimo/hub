@@ -525,7 +525,8 @@ test("killed in the background: the app comes back to the chat, the reading plac
   await sleep(3000);                                    // the page's writes: the place, the draft, the feeds
   adb("shell", "input", "keyevent", "KEYCODE_HOME");
   await sleep(1000);
-  adb("shell", "kill", "-9", adb("shell", "pidof", PKG).trim());   // the system takes the app's process
+  // the system takes the app's process (as the app itself: adbd need not be root)
+  adb("shell", "run-as", PKG, "kill", "-9", adb("shell", "pidof", PKG).trim());
   await sleep(2000);
   adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
   const pid = await until("the app's process", () => adb("shell", "pidof", PKG).trim(), 30000);

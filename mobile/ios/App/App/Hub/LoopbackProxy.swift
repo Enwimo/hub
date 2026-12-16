@@ -427,7 +427,7 @@ final class LoopbackProxy {
         }
         var h: [Header] = [("Content-Length", String(a.body.count)), ("Cache-Control", "no-store")]
         if let t = a.type { h.append(("Content-Type", t)) }
-        h += a.headers
+        for (k, v) in a.headers { h.append((k, v)) }
         h.append(("Connection", req.keepAlive ? "keep-alive" : "close"))
         try s.write(Http.head(a.status, AppRoutes.reason(a.status), h) + a.body)
         return req.keepAlive

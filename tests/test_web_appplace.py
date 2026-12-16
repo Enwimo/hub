@@ -171,7 +171,8 @@ m.saveFeeds([{...maps, rev: 5}, tiles]);
 assert.equal(puts.length, 3);
 assert.equal(puts[2][0], m.feedName('maps'));
 m.saveFeeds([tiles]);
-assert.deepEqual(puts[3], [m.feedName('maps'), null]);
+// maps no longer held: removed; tiles is the latest now — its place in the order is written with it
+assert.deepEqual(puts.slice(3).map(([n, t]) => [n, t && JSON.parse(t).n]), [[m.feedName(tiles.name), 0], [m.feedName('maps'), null]]);
 // a feed of huge rows: its latest that fit
 const huge = {name: 'big', key: 'k3', rev: 1, older: false, items: Array.from({length: 8}, (_, i) => ({k: i, t: 'x'.repeat(1024 * 1024)}))};
 m.saveFeeds([tiles, huge]);
@@ -189,6 +190,35 @@ const got = m.withAppFeeds(own);
 assert.deepEqual(got.map((f) => [f.name, f.items.length]), [['maps', 3], ['tiles', 1], ['only', 1]]);
 """, kept='{"%s": "{\\"name\\":\\"maps\\",\\"rev\\":2,\\"items\\":[1,2,3],\\"n\\":0}", "%s": "{\\"name\\":\\"tiles\\",\\"rev\\":5,\\"items\\":[1,2],\\"n\\":1}"}'
             % (self.fnv("maps"), self.fnv("tiles")))
+
+    def test_a_page_feed_of_another_run_is_not_replaced_by_the_apps_and_all_feeds_leave_room_for_drafts(self):
+        self.js(r"""
+const m = await load();
+// the page server ran anew: the page's own feed (key k2) is of the snapshot it is drawn over, the app's (k1) is not
+const got = m.withAppFeeds([{name: 'maps', key: 'k2', rev: 5, items: [1]}]);
+assert.deepEqual(got.map((f) => [f.key, f.rev]), [['k2', 5]]);
+// the same run: the later revision
+assert.deepEqual(m.withAppFeeds([{name: 'maps', key: 'k1', rev: 1, items: [1]}]).map((f) => f.rev), [900]);
+assert.ok(m.FEEDS * m.VALUE <= 16 * 1024 * 1024, 'the feeds together stay well under the 32 MiB of a hub');
+""", kept='{"%s": "{\\"name\\":\\"maps\\",\\"key\\":\\"k1\\",\\"rev\\":900,\\"items\\":[1,2,3],\\"n\\":0}"}' % self.fnv("maps"))
+
+    def test_feeds_late_for_the_start_cost_neither_the_chat_nor_the_place_and_are_counted_later(self):
+        self.js(r"""
+let release;
+const feedsLater = new Promise((r) => { release = r; });
+const plain = __app.appLoad;
+__app.appLoad = (names) => names.includes('feeds.*') ? feedsLater : plain(names);
+const p = load();
+await new Promise((r) => setImmediate(r));
+tick(800);
+const m = await p;
+assert.equal(location.hash, '#/s/maps');              // the chat came with its own small request
+assert.deepEqual(m.appFeeds(), []);                    // the feeds did not: the first screen draws the page's own
+release({'feeds.old': '{"name":"gone","items":[]}'});
+await new Promise((r) => setImmediate(r));
+m.saveFeeds([]);
+assert.deepEqual(puts, [['feeds.old', null]]);         // counted once they came: no longer held, removed
+""", kept='{"route": "#/s/maps"}')
 
     @staticmethod
     def fnv(name):
