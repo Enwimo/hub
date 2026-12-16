@@ -517,6 +517,32 @@ final class HubClient {
         }
     }
 
+    /// The keeper's own stream of the hub (spec d3626933 §2.2): a connection of its own (never back into the pool), no
+    /// byte for `silence` — a dead one, ended; its body piece by piece. A JSON 403 is read whole: device_revoked says
+    /// this phone is no longer known.
+    func stream(_ target: String, headers: [Header], silence: TimeInterval) throws -> StreamKeeper.Hub {
+        let u = try connect(files: false)
+        do {
+            try u.write(head(method: "GET", target: target, files: false, headers: headers, bodyLength: nil))
+            u.readFor = silence
+            let r = Reader(u)
+            let h = try Http.readResponse(r)
+            keep(h, files: false, target: target)
+            let body = try BodyReader(r, head: h, method: "GET")
+            var revoked = false
+            if h.status == 403, h.header("Content-Type")?.hasPrefix("application/json") == true {
+                revoked = ProxyAnswer.revoked((try? body.all(limit: 4096)) ?? Data())
+            }
+            return StreamKeeper.Hub(status: h.status, next: { try body.next() }, revoked: revoked, close: { u.close() })
+        } catch let e as BadRequest {
+            u.close()
+            throw ChannelFailure(reason: "channel", detail: e.description)
+        } catch {
+            u.close()
+            throw error
+        }
+    }
+
     /// One whole request of the app itself (hello, pairing): its status and body.
     func request(_ method: String, _ target: String, json: Data? = nil) throws -> (Int, Data) {
         // a kept connection: the hello's one carries the window's first requests then
