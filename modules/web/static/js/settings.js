@@ -28,6 +28,7 @@ import { hubsSection, refreshHubs } from "./hubs.js";
 import { settingsTabs, hasSettingsTab, hasView, pluginOptions, optionValue, setOption } from "./ext.js";
 import { t } from "./i18n.js";
 import { keepOpen } from "./keepopen.js";
+import { canNotify, notifyDenied, notifyOn, setNotify } from "./notify.js";
 
 const TAB = "hub.settingsTab";
 const keep = {};   // id -> tab node that is not rebuilt with a snapshot
@@ -128,7 +129,21 @@ const fields = new Map();   // key -> { set(value), node }
 // hint for a group — by the keys of its rows (the server returns the group title in the page language)
 const hintOf = (rows) => (rows.some((r) => r.engine === "codex") ? t("web.settings.group_executors_codex_hint")   // Codex's pairs: no endpoint
   : rows.some((r) => r.key.startsWith("executors.")) ? t("web.settings.group_executors_hint") : null);
-let pluginBox = null, pluginSig = "", feedBox = null, themesBox = null;
+let pluginBox = null, pluginSig = "", feedBox = null, themesBox = null, notifyBox = null;
+
+// "Notifications": a system notification on each new question that waits (notify.js) — on in the desktop app, a tick in a
+// browser; the browser's refusal is said under the tick (its own site settings lift it, not the page)
+function notifySection() {
+  const sec = optionsGroup("notify", t("web.notify.title"), t("web.notify.hint"),
+    [{ key: "notify", label: t("web.notify.waiting"), ...(notifyDenied() ? { hint: t("web.notify.denied") } : {}) }],
+    () => notifyOn(), async (_, on) => {
+      await setNotify(on);
+      const fresh = notifySection();
+      notifyBox?.replaceWith(fresh);
+      notifyBox = fresh;
+    });
+  return sec;
+}
 
 let rowsSig = "";
 // rebuild when the settings rows change
@@ -231,12 +246,14 @@ function lookSection() {
   buildLookRows();
   pluginBox = el("div", "settings-groups");
   pluginSig = "";
-  wrap.append(themesBox, feedBox, pluginBox, lookBox);
+  notifyBox = canNotify() ? notifySection() : null;
+  wrap.append(...[themesBox, feedBox, notifyBox, pluginBox, lookBox].filter(Boolean));
   return wrap;
 }
 
 function refreshLook() {
   feedBox?.sync();
+  notifyBox?.sync();
   themesBox?.sync();
   if (lookBox && JSON.stringify(lookRows().map(({ value, ...row }) => row)) !== lookSig && !lookBox.contains(document.activeElement)) buildLookRows();
   for (const r of lookRows()) lookFields.get(r.key)?.set(r.value);

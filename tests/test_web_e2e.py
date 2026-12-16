@@ -2501,6 +2501,87 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"until": "document.title === 'Hub'", "ms": 15000}, {"eval": look})
         self.assertEqual(json.loads(got[1]["eval"]), ["Hub", TAB_ICONS, "1,2,0"])         # the plain icon and a cleared badge
 
+    # Web Notifications of the page (notify.js), faked: what the page sent and closed, a page never in front
+    NOTES = ("window.__notes = []; document.hasFocus = () => false;"
+             "class N { constructor(title, o) { Object.assign(this, { title, body: o.body, tag: o.tag, closed: false });"
+             " window.__notes.push(this); } close() { this.closed = true; } }"
+             "N.permission = 'granted'; N.requestPermission = async () => { window.__asked = 1; return 'granted'; };"
+             "window.Notification = N;")
+    # the desktop app's window (not IN_APP below: that one is the phone app's — one name in the class, the later wins)
+    IN_DESKTOP = "Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/156.0 HubDesktop/1.0.0' });"
+    SEEN = "JSON.stringify(window.__notes.map((n) => [n.title, n.body, n.tag, n.closed]))"
+
+    def waiting_pair(self):
+        for n in "ab":
+            self.ev("session.requested", n, session_id=f"s-{n}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", n, session_id=f"s-{n}")
+            self.ev("turn.started", n, marker=None, prompt_head="x")
+
+    def test_the_app_window_notifies_each_new_question_and_takes_back_the_answered(self):
+        # the desktop app's window (User-Agent HubDesktop/…): a notification per new open question, the question's tag;
+        # what was open before the page loaded is not repeated, a snapshot does not double it, the answer takes it away,
+        # a click lands on the card
+        self.waiting_pair()
+        self.ev("permission.requested", "a", request_id="r0", tool="Bash", input={"command": "ls"})
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/", "init": self.IN_DESKTOP + self.NOTES},
+                        {"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"]), [])   # open before the page: the tab title tells, not a banner
+        long = "Ship the tile cache to the edge before the release? " + "Every region gets its own copy. " * 8
+        self.ev("permission.requested", "b", request_id="r1", tool="AskUserQuestion", interactive=True, input={
+            "questions": [{"question": long, "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        got = self.page({"until": "window.__notes.length === 1", "ms": 15000}, {"eval": self.SEEN})
+        (title, body, tag, closed), = json.loads(got[-1]["eval"])
+        self.assertEqual(title, "b")
+        self.assertEqual(len(body), 140)
+        self.assertTrue(body.startswith("Ship the tile cache") and body.endswith("…"), body)
+        self.assertRegex(tag, r"^q\d+$")
+        self.assertFalse(closed)
+        self.ev("turn.started", "a", marker=None, prompt_head="y")   # another snapshot, the same questions
+        got = self.page({"sleep": 1500}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+        self.ev("permission.answered", "b", request_id="r1", channel="web", owner=True, answers={long: "Yes"})
+        got = self.page({"until": "window.__notes[0].closed", "ms": 15000}, {"eval": self.SEEN})
+        self.assertTrue(json.loads(got[-1]["eval"])[0][3])   # answered: its notification is gone
+        self.ev("permission.requested", "a", request_id="r2", tool="AskUserQuestion", interactive=True, input={
+            "questions": [{"question": "Rename the maps session?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        # the card's address (the page takes /qN off it once it has landed on the card)
+        got = self.page({"until": "window.__notes.length === 2", "ms": 15000}, {"eval": self.SEEN},
+                        {"eval": "(window.__notes[1].onclick(), location.hash)"}, {"eval": "window.__notes[1].closed"})
+        note = json.loads(got[1]["eval"])[1]
+        self.assertEqual(note[:2], ["a", "Rename the maps session?"])
+        self.assertEqual(got[2]["eval"], f"#/s/a/{note[2]}")
+        self.assertTrue(got[3]["eval"])
+
+    def test_a_browser_notifies_only_with_the_tick_and_never_in_front(self):
+        # a browser tab: off by default (several tabs, Telegram already tells); the tick in Settings → Look turns it on and
+        # asks the browser's permission on the click; a page in front sends none
+        self.waiting_pair()
+        tick = ("[...document.querySelectorAll('label.opt')].find((l) => l.textContent.includes('Notify about questions waiting'))"
+                ".querySelector('input')")
+        got = self.page({"local": {"hub.settingsTab": "theme"}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/settings", "init": self.NOTES.replace(
+                            "N.permission = 'granted'", "N.permission = 'default'")},
+                        {"wait": "Notify about questions waiting"}, {"eval": f"{tick}.checked"})
+        self.assertFalse(got[-1]["eval"])
+        self.ev("permission.requested", "a", request_id="r1", tool="Bash", input={"command": "ls"})
+        got = self.page({"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"]), [])   # off: nothing
+        got = self.page({"eval": f"{tick}.click(), 1"}, {"sleep": 300},
+                        {"eval": "[localStorage.getItem('hub.notify'), window.__asked || 0]"})
+        self.assertEqual(got[-1]["eval"], ["1", 1])   # kept in this browser, the permission asked on the click
+        got = self.page({"eval": "Notification.permission = 'granted', 1"})
+        self.ev("permission.requested", "b", request_id="r2", tool="Bash", input={"command": "make maps"})
+        got = self.page({"until": "window.__notes.length === 1", "ms": 15000}, {"eval": self.SEEN})
+        self.assertEqual(json.loads(got[-1]["eval"])[0][0], "b")
+        got = self.page({"eval": "document.hasFocus = () => true, 1"})   # the page in front
+        self.ev("permission.requested", "a", request_id="r3", tool="Bash", input={"command": "make tiles"})
+        got = self.page({"until": "document.title === '(3) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+        got = self.page({"eval": "document.hasFocus = () => false, 1"})   # what came while in front stays seen
+        self.ev("turn.started", "a", marker=None, prompt_head="y")
+        got = self.page({"sleep": 1500}, {"eval": "window.__notes.length"})
+        self.assertEqual(got[-1]["eval"], 1)
+
     def test_the_tab_counts_the_open_questions_not_the_sessions_that_wait(self):
         # owner report: one session has two open questions, the tab said (1). The pill counts sessions, the tab counts
         # what waits for an answer
@@ -2934,6 +3015,140 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(got[-1]["until"])
         sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
         self.assertEqual([d.get("answers") for d in sent], [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_an_answer_with_no_hub_is_kept_and_goes_once_the_hub_answers(self):
+        # spec d3626933 §2.4: a card answered with no way to the hub — before, it was retried for ~5 min and reopened "not
+        # sent"; the phone app keeps it, the card says so and spends no tries meanwhile, and when the hub answers the app's
+        # copy goes, one answer; 10 minutes with no hub — the card opens again with that reason
+        self.one_question()
+        self.core_decides()
+        line = "document.querySelector('.sent-line')?.textContent || ''"
+        # core_decides takes the mailbox into the journal: the answers are read there
+        answers = lambda: [e["data"].get("answers") for e in journal.read(self.j.path) if e["type"] == "permission.answered"]   # noqa: E731
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"wait": "Only one?"}, self.OPT_STEADY, {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000}, {"sleep": 3000}, {"eval": line})
+        self.assertTrue(got[5]["until"], got)
+        self.assertIn("kept on the phone", got[-1]["eval"], "no tries spent meanwhile: the line stays")
+        self.assertEqual(answers(), [])
+        # the card goes with the core's record; the app's copy — at the page's next look at the outbox (every 2 s)
+        got = self.page({"eval": self.HUB_BACK}, {"until": "!document.querySelector('.feed .ask-card')"
+                                                           " && localStorage.getItem('test.box') === '{}'", "ms": 20000},
+                        {"eval": "[document.getElementById('banner').textContent, localStorage.getItem('test.box')]"})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual(got[-1]["eval"], ["", "{}"])
+        self.assertEqual(answers(), [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_an_answer_ten_minutes_with_no_hub_opens_the_card_again(self):
+        self.one_question()
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"wait": "Only one?"}, self.OPT_STEADY, {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "(document.querySelector('.sent-line')?.textContent || '').includes('kept on the phone')", "ms": 8000},
+                        {"eval": stale},
+                        {"until": "!document.querySelector('.feed .ask-card.sent') && document.querySelector('.feed .ask-card')"
+                                  ".textContent.includes('did not go out in 10 minutes')", "ms": 15000})
+        self.assertTrue(got[-1]["until"], got)
+        self.assertEqual([e for e in self.spooled() if e["type"] == "permission.answered"], [])
+
+    # over APP_OUTBOX: __hub5xx — the hub answers 502 while the app keeps the answer waiting (the proxy passes the hub's
+    # status, the entry stays: it sends it itself); __listFails — the app's outbox list does not come (500); __listSlow —
+    # it comes after so many ms; __posts — the answers the page sent
+    HUB_FLAKY = (
+        "{ const prev = window.fetch; window.__posts = 0;"
+        "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href), cid = init.headers?.['X-Hub-Client-Id'];"
+        "    if (p.pathname === '/api/answer' && cid) window.__posts++;"
+        "    if (p.pathname === '/__app/outbox' && window.__listFails) return new Response('{}', { status: 500 });"
+        "    if (p.pathname === '/__app/outbox' && window.__listSlow) await new Promise((r) => setTimeout(r, window.__listSlow));"
+        "    if (p.pathname === '/api/answer' && cid && window.__hub5xx) { const b = JSON.parse(localStorage.getItem('test.box') || '{}');"
+        "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: p.pathname, body: init.body, answer: '' };"
+        "      localStorage.setItem('test.box', JSON.stringify(b)); return new Response('{\"error\":\"bad gateway\"}', { status: 502 }); }"
+        "    return prev(url, init); }; }")
+    SHORT_TRIES = ({"eval": "import('/static/js/cards.js').then((m) => { Object.assign(m.RETRY, {ms: [100], tries: 2}); window.__retry = 1; }); 1"},
+                   {"until": "window.__retry === 1"})
+
+    def test_in_the_phone_app_an_answer_kept_before_a_reload_is_followed_by_the_card(self):
+        # review of the cards slice: the page reloaded (the app brought back) while the app held the answer — the card was
+        # open as unanswered, the owner could answer again; now it shows the kept answer and follows it: one answer
+        self.one_question()
+        self.core_decides()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, app, {"wait": "Only one?"},
+                        {"until": f"{line}.includes('kept on the phone') && {line}.includes('Yes')", "ms": 8000},
+                        {"eval": "Object.keys(JSON.parse(localStorage.getItem('test.box'))).length"})
+        self.assertTrue(got[5]["until"] and got[9]["until"], got)
+        self.assertEqual(got[-1]["eval"], 1)
+        got = self.page({"eval": self.HUB_BACK}, {"until": "!document.querySelector('.feed .ask-card')"
+                                                           " && localStorage.getItem('test.box') === '{}'", "ms": 20000})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual([e["data"].get("answers") for e in journal.read(self.j.path) if e["type"] == "permission.answered"],
+                         [{"Only one?": "Yes"}])
+
+    def test_in_the_phone_app_a_tap_before_the_outbox_is_read_after_a_reload_does_not_send_a_second_answer(self):
+        # review: after a reload the card was open until the app's outbox answered — a tap on another option then went with
+        # a new client_id while the app still held the first answer: two answers to one question. The tap waits for it
+        self.one_question()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        slow = {**app, "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__listSlow = 2500;"}
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, slow, {"wait": "Only one?"},
+                        {"eval": "(() => { const o = document.querySelectorAll('.ask-card label.opt input'); o[1].click();"
+                                 " document.querySelector('.ask-card').requestSubmit(); return 1; })()"},
+                        {"until": f"{line}.includes('kept on the phone') && {line}.includes('Yes')", "ms": 8000}, {"sleep": 1000},
+                        {"eval": "[window.__posts, Object.keys(JSON.parse(localStorage.getItem('test.box'))).length]"})
+        self.assertTrue(got[5]["until"] and got[10]["until"], got)
+        self.assertEqual(got[-1]["eval"], [0, 1], "the held answer is followed, the tap sent nothing")
+
+    def test_in_the_phone_app_an_answer_gone_stale_while_the_page_was_away_opens_the_card_with_the_reason(self):
+        # review: a card's answer the app kept went stale while the page was not there (closed 15 minutes): the reloaded card
+        # opened as a fresh question with no reason, and the entry stayed a day. Now the reason, and the entry goes
+        self.one_question()
+        line = "(document.querySelector('.sent-line')?.textContent || '')"
+        app = {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX}
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"go": "about:blank"}, app, {"wait": "Only one?"}, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": f"{line}.includes('kept on the phone')", "ms": 8000},
+                        {"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/missing"}, {"eval": stale},
+                        {"go": "about:blank"}, app,
+                        {"until": "(document.querySelector('.feed .ask-card .error-text')?.textContent || '').includes('did not go out in 10 minutes')"
+                                  " && localStorage.getItem('test.box') === '{}'", "ms": 8000})
+        self.assertTrue(got[5]["until"] and got[-1]["until"], got)
+
+    def test_in_the_phone_app_an_answer_the_hub_fails_while_the_app_holds_it_does_not_open_not_sent(self):
+        # review: the hub answered 502 to every try (the proxy passed it on, the entry stayed waiting): the card opened "not
+        # sent" after its tries while the app still sent the answer — a later pick of another option lost to the first one
+        self.one_question()
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a",
+                                                 "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__hubDown = false; window.__hub5xx = true;"},
+                        {"wait": "Only one?"}, *self.SHORT_TRIES, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "(document.querySelector('.sent-line')?.textContent || '').includes('kept on the phone')", "ms": 8000},
+                        {"sleep": 1500}, {"eval": self.FOLD})
+        self.assertTrue(got[7]["until"], got)
+        self.assertEqual((got[-1]["eval"]["sent"], got[-1]["eval"]["err"]), (True, ""))
+
+    def test_in_the_phone_app_an_answer_whose_outbox_list_fails_is_not_sent_in_a_loop(self):
+        # review: the app's outbox list failing read as "gone", and "gone" sent the answer again at once — kept again, gone
+        # again: requests with no pause or end. Now it is a try like any: spent, paused, and the card opens at the end
+        self.one_question()
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a",
+                                                 "init": self.APP_DATA + self.APP_OUTBOX + self.HUB_FLAKY + "window.__listFails = true;"},
+                        {"wait": "Only one?"}, *self.SHORT_TRIES, self.OPT_STEADY,
+                        {"drag": ".ask-card label.opt", "to": ".ask-card label.opt"},
+                        {"until": "document.querySelector('.ask-card .error-text').textContent", "ms": 8000},
+                        {"sleep": 1000}, {"eval": "window.__posts"})
+        self.assertTrue(got[7]["until"], got)
+        self.assertLessEqual(got[-1]["eval"], 4)
 
     def test_an_answer_the_server_failed_to_take_is_sent_again_once(self):
         # the server did not answer or failed (5xx): the answer stays queued and goes again with the same client_id; once it
@@ -4334,6 +4549,67 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"], ["", ""])
         texts = [e["data"]["text"] for e in journal.read(self.j.path) if e["type"] == "message.received"]
         self.assertEqual(texts, ["first", "second"])
+
+    # the phone app's outbox (spec d3626933 §2.4) played in the page: with window.__hubDown a send that carries its
+    # client_id in X-Hub-Client-Id is written to test.box and answered "kept" (503, X-Hub-Outbox: kept), as the app's
+    # proxy answers when the hub does not; /__app/outbox lists and removes the entries; HUB_BACK sends what waits to the
+    # real hub as the app would and writes down its answer
+    APP_OUTBOX = (
+        "{ const real = window.fetch, all = () => JSON.parse(localStorage.getItem('test.box') || '{}'),"
+        "  save = (b) => localStorage.setItem('test.box', JSON.stringify(b)); window.__hubDown = true;"
+        "  window.fetch = async (url, init = {}) => { const p = new URL(url, location.href), cid = init.headers?.['X-Hub-Client-Id'];"
+        "    if (['/api/send', '/api/answer'].includes(p.pathname) && cid && window.__hubDown) { const b = all();"
+        "      b['outbox.' + cid] ||= { id: 'outbox.' + cid, state: 'waiting', target: p.pathname, body: init.body, answer: '' }; save(b);"
+        "      return new Response('{\"error\":\"kept\"}', { status: 503, headers: { 'X-Hub-Outbox': 'kept' } }); }"
+        "    if (p.pathname === '/__app/outbox') return new Response(JSON.stringify({ entries: Object.values(all()) }), { status: 200 });"
+        "    if (p.pathname.startsWith('/__app/outbox/')) { const b = all(); delete b[decodeURIComponent(p.pathname.slice(14))]; save(b);"
+        "      return new Response(null, { status: 204 }); }"
+        "    return real(url, init); }; }")
+    HUB_BACK = ("(async () => { window.__hubDown = false; const b = JSON.parse(localStorage.getItem('test.box') || '{}');"
+                " for (const e of Object.values(b)) { if (e.state !== 'waiting') continue;"
+                "  const r = await fetch(e.target, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub': '1' }, body: e.body });"
+                "  e.answer = await r.text(); e.state = r.ok ? 'answered' : 'refused'; }"
+                " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+
+    def test_the_phone_app_keeps_a_send_with_no_hub_and_it_goes_once_the_hub_answers(self):
+        # spec d3626933 §2.6: "Send" with no way to the hub — before, the words came back to the field ("it may have
+        # arrived"); the app keeps them on the phone: the field is empty, the caption says they go once the hub answers,
+        # and when it does they are one message. 10 minutes with no hub (stale): the words come back to the field, asked
+        # to be sent again. A browser (no app) is not touched: tests of the send around this keep their own
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        self.core_decides()
+        box, hint = "#msg", "document.querySelector('.composer .hint').textContent"
+        texts = lambda: [e["data"]["text"] for e in journal.read(self.j.path) if e["type"] == "message.received"]   # noqa: E731
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": self.APP_DATA + self.APP_OUTBOX},
+                        {"until": "!!document.querySelector('#msg')", "ms": 15000},
+                        {"eval": self.fn(self.TYPE, box, "words with no hub")}, {"eval": self.fn(self.KEY, box, False)},
+                        {"until": f"{hint}.includes('kept on the phone')", "ms": 8000}, {"sleep": 2500},
+                        {"eval": f"[document.querySelector('#msg').value, {hint}, Object.keys(JSON.parse(localStorage.getItem('test.box'))),"
+                                 " document.querySelector('.row.outgoing .outgoing-sending')?.textContent]"})
+        self.assertTrue(got[5]["until"], got)
+        self.assertEqual(got[-1]["eval"][0], "", "the words are kept, not back in the field")
+        self.assertEqual(len(got[-1]["eval"][2]), 1)
+        self.assertEqual(got[-1]["eval"][3], "waiting for the hub", "the bubble says it (a phone hides the caption)")
+        self.assertEqual(texts(), [])
+        got = self.page({"eval": self.HUB_BACK}, {"until": f"!{hint}.includes('kept on the phone')", "ms": 15000},
+                        {"eval": "[document.querySelector('#msg').value, document.querySelector('.composer .error-text').textContent,"
+                                 " localStorage.getItem('test.box')]"})
+        self.assertTrue(got[1]["until"], got)
+        self.assertEqual(got[-1]["eval"][:2], ["", ""])
+        self.assertEqual(got[-1]["eval"][2], "{}", "the entry goes once its outcome is read")
+        self.assertEqual(texts(), ["words with no hub"])
+        # 10 minutes with no hub: nothing goes by itself, the words are back with the question
+        stale = ("(() => { const b = JSON.parse(localStorage.getItem('test.box')); for (const e of Object.values(b)) e.state = 'stale';"
+                 " localStorage.setItem('test.box', JSON.stringify(b)); return 1; })()")
+        got = self.page({"eval": "window.__hubDown = true; 1"}, {"eval": self.fn(self.TYPE, box, "second words")},
+                        {"eval": self.fn(self.KEY, box, False)}, {"until": f"{hint}.includes('kept on the phone')", "ms": 8000},
+                        {"eval": stale},
+                        {"until": "document.querySelector('.composer .error-text').textContent.includes('did not go out in 10 minutes')", "ms": 15000},
+                        {"eval": "document.querySelector('#msg').value"})
+        self.assertTrue(got[5]["until"], got)
+        self.assertEqual(got[-1]["eval"], "second words")
+        self.assertEqual(texts(), ["words with no hub"])
 
     def test_a_resend_after_the_first_woke_the_session_keeps_its_client_id(self):
         # wake is not in the repeat's signature: the first message that arrived woke the session, so the repeat of the same

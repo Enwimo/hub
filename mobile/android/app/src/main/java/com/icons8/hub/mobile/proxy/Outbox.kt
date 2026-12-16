@@ -49,23 +49,29 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
             status in 400..499 && status != 408 && status != 429 -> REFUSED
             else -> WAITING
         }
-        Entry(e.id, e.at, e.target, e.type, e.body, state, status, if (state == WAITING) e.answer else answer).takeIf { write(it) }
+        // at: a waiting one keeps the time of its first try (RETRY_MS counts from it); a settled one — of its outcome
+        // (the day it is kept for counts from it)
+        if (state == WAITING) Entry(e.id, e.at, e.target, e.type, e.body, state, status, e.answer).takeIf { write(it) }
+        else Entry(e.id, now(), e.target, e.type, e.body, state, status, answer).takeIf { write(it) }
     }
 
     /** The entries to send again now, oldest first; a waiting one past RETRY_MS turns stale here. */
-    fun due(): List<Entry> = synchronized(lock) {
-        list().filter { it.state == WAITING }.mapNotNull {
-            if (now() - it.at < RETRY_MS) it
-            else { write(Entry(it.id, it.at, it.target, it.type, it.body, STALE, it.status, it.answer)); null }
-        }
-    }
+    fun due(): List<Entry> = synchronized(lock) { list().filter { it.state == WAITING } }
 
-    /** Every entry, oldest first (an answered one older than a day goes: the core keeps a client_id for a day). */
+    /** Every entry, oldest first (one settled — answered, refused, paused, stale — a day after its outcome goes: the core
+     *  keeps a client_id for a day, and no page came for it); a waiting one past RETRY_MS turns stale here, its time
+     *  from now — the page reads it so with no answer of the hub. */
     fun list(): List<Entry> = synchronized(lock) {
         store.get(listOf("$PREFIX.*")).mapNotNull { (k, v) -> read(k, v) }.filter {
-            val old = it.state == ANSWERED && now() - it.at > DAY_MS
+            val old = it.state != WAITING && now() - it.at > DAY_MS
             if (old) store.delete(it.id)
             !old
+        }.map {
+            if (it.state != WAITING || now() - it.at < RETRY_MS) it
+            // its new time only once on the disk: a failing write does not move it in the order at every read
+            else Entry(it.id, now(), it.target, it.type, it.body, STALE, it.status, it.answer).let { s ->
+                if (write(s)) s else Entry(it.id, it.at, it.target, it.type, it.body, STALE, it.status, it.answer)
+            }
         }.sortedWith(compareBy({ it.at }, { it.id }))
     }
 

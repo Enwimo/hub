@@ -5,6 +5,8 @@ CLAUDE.local.md
 .publish-deny-case
 .open-deny
 .claude/worktrees/
+# the desktop app's npm packages (desktop/: `npm run setup`)
+/desktop/node_modules/
 /dist/
 # the app shell writes its PACKAGED next to the code (tools/package/launch.py, core/packaged.py)
 /PACKAGED

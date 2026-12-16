@@ -63,6 +63,26 @@ attaches to each session's next message only what it has not seen yet; the page 
   start and end), its open cards to you and what it said it waits for, and how it can look up anything older. Going
   back, only what came since the earlier move. The note is the first thing it reads even when a message marked urgent
   came in during the move. Takes effect after `hub restart`
+- The page can show a system notification for each new question that waits for you: the session's name and the first
+  140 characters of the question; a click opens its card, an answered question takes its notification away, and a page
+  in front sends none. In a browser it is off: turn it on in Settings → Look → Notifications (the browser asks for
+  permission then; the choice is kept in that browser). Telegram notifies as before. No restart needed: reload the page
+- Ready for the Hub desktop app (coming for macOS): `hub open` opens the app's window of this hub when the app is
+  installed, and the browser as before when it is not or does not answer within 10 s. The page and "Files" can prove to
+  the app that they are this hub, so a program that takes the hub's port while it is down cannot pose as it. Nothing
+  changes for a browser. Takes effect after a restart
+- Phone app: a message sent with no connection to the hub no longer comes back to the box. It waits on the phone — its
+  bubble says "waiting for the hub" — and goes once the hub answers, even after the app was closed; it arrives once.
+  Ten minutes with no hub and the words come back to the box, asking to send them again. A card answered with no
+  connection does the same: the card says the answer is kept on the phone, stays answered after the page reloads, and
+  opens again with the reason only if the answer did not go out in ten minutes. Comes with the next app build and the
+  hub's update.
+- With a phone connected through the hub-connect server, the page's process no longer runs out of open files after a
+  day or two: every connection the server kept ready and closed with no phone left a waiting thread behind for good,
+  and then the page stopped getting the hub's events while still opening. The page also gets through a moment of too
+  many open files: it reads the journal again instead of freezing, and while it can't read it the ☰ light turns yellow
+  with "the page is not getting the hub's events, retrying" in the Settings row. `GET /api/health` says the same (and
+  how many files the process holds, on Linux) for a watchdog. Takes effect after `hub restart` — thanks: @GreatMedivack
 - Tools of a session on the page. The hub now tells you when a session works without a tool it has: you named a skill or
   a tool to the session ("do it by the design skill"), or the session reads a plugin's skill files from the disk instead
   of having the plugin. A band over the session's input says what it suggests and why; "Connect" gives it (a risky one

@@ -22,6 +22,7 @@ import { rolesOn, taskStatus, taskWord, TASK_LOOK, TASK_GLYPH, agentWord, labelO
 import { engineLabel, offActions } from "./engines.js";
 import { moreMenu } from "./menu.js";
 import { bindPullFind, syncFind } from "./pullfind.js";
+import { notifyWaiting, waitingItems } from "./notify.js";
 
 const GLYPH = { idle: "●", busy: "⠋", starting: "⠋", dialog: "?", held: "⌨", asleep: "", failed: "✕", closed: "", absent: "" };
 // the row icon follows the core status (a terminal window without a form — working, a sleeping session with a question —
@@ -766,12 +767,9 @@ function attentionPill() {
   p.title = `${label}: ${list.map((s) => s.name).join(", ")}`;
 }
 
-// open questions of all sessions: cards and permission requests (pending) plus tool requests that need you.
-// The pill counts sessions, the tab counts what is waiting for an answer
-function openQuestions() {
-  return S.snap.sessions.filter(waitsOwner)
-    .reduce((n, s) => n + (s.pending || []).length + needsOwner(s).length, 0);
-}
+// open questions of all sessions: cards and permission requests (pending) plus tool requests that need you
+// (notify.js waitingItems — the same list sends the notifications). The pill counts sessions, the tab counts what is
+// waiting for an answer
 
 // the tab itself says that questions wait for you (the sessions of the pill, counted by their questions): "(N) <hub name>"
 // in the title and a red dot on the icon; the number goes to the app badge where the browser has one. It is a state, not
@@ -783,7 +781,8 @@ let tabWaits = null;   // null: the first snapshot syncs the app badge even at 0
 onWaits(() => tabSignal());
 function tabSignal() {
   if (!S.snap) return;
-  const n = waitsShown(openQuestions()), name = hubLabel();
+  const items = waitingItems(), n = waitsShown(items.length), name = hubLabel();
+  try { notifyWaiting(items); } catch { /* the notifications never stop the title and the badge */ }
   const title = n ? `(${n}) ${name}` : name;
   if (document.title !== title) document.title = title;
   if (n === tabWaits) return;

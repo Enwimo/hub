@@ -50,7 +50,8 @@ TREE = {"core/__init__.py": "", "core/version.py": "RUNTIME_MIN = 1\n", "core/x.
         "modules/__init__.py": "", "modules/voice/__init__.py": "", "modules/voice/speech.py": "W = 1\n",
         "embed/acme/embed.json": '{"embed": 1, "api": "1.0"}\n', "embed/acme/modules/stats/__init__.py": "",
         "embed/acme/modules/stats/stats.py": "S = 1\n", "embed/acme/modules/voice/speak.py": "V = 1\n",
-        "embed/acme/tests/test_stats.py": "T = 2\n", "README.md": "readme\n"}   # an embed: core/embed.py
+        "embed/acme/tests/test_stats.py": "T = 2\n", "README.md": "readme\n",   # an embed: core/embed.py
+        "desktop/src/main.mjs": "export {};\n"}   # the desktop app's source: no hub runs it
 
 
 class Base(unittest.TestCase):
@@ -115,7 +116,8 @@ class Factory(Base):
         files = set(man["files"])
         self.assertIn("core/x.py", files)
         self.assertIn("embed/acme/modules/stats/stats.py", files)      # the team flavor keeps the embeds
-        self.assertFalse({f for f in files if f.startswith(("tests/", "docs/", "evals/", "embed/acme/tests/"))})
+        self.assertFalse({f for f in files if f.startswith(("tests/", "docs/", "evals/", "embed/acme/tests/",
+                                                            "desktop/"))})
         pyc = [f for f in files if f.startswith("core/__pycache__/x.")]
         self.assertEqual(len(pyc), 1)
         with open(os.path.join(seed, *pyc[0].split("/")), "rb") as f:

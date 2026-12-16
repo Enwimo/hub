@@ -3,6 +3,7 @@ import { el, icon, RISKS } from "./dom.js";
 import { S, render, sessionName } from "./state.js";
 import { filesOrigin, themeParam } from "./origin.js";
 import { banner, newClientId, post, refusal } from "./api.js";
+import { entryOf, heldAnswer, held as heldByApp, keptOutcome } from "./appsend.js";
 import { fileLink, linkAll, md, readable, whereIs } from "./markdown.js";
 import { codeEl } from "./code.js";
 import { t } from "./i18n.js";
@@ -50,7 +51,10 @@ const PICKED_MAX = 200;
 // The outcome is awaited even after the question has left the snapshot: a late refusal is not lost. retry false — the
 // endpoint has no client_id (/api/tools): a retry could duplicate the decision, so a failure is a refusal too
 export const RETRY = { ms: [1000, 2000, 4000, 8000, 10000], tries: 33 };   // an object so tests can shorten the polling
-function deliver(f, key, path, body, said, reopen, retry = true) {
+// why a card's answer the phone app kept did not go: 10 minutes with no hub, or the hub asked for the page's sign-in
+const keptWhy = (receipt) => (receipt === "stale" ? t("web.cards.kept_stale") : receipt === "paused" ? t("web.pass.err_signin") : "");
+// cid0 — the client_id of an answer the phone app already holds (sent before the page was loaded): followed, not sent
+function deliver(f, key, path, body, said, reopen, retry = true, cid0 = null) {
   if (f.dataset.sending || f.dataset.frozen) return;
   f.dataset.sending = "1";
   answered.add(key);
@@ -61,25 +65,43 @@ function deliver(f, key, path, body, said, reopen, retry = true) {
   f.append(line);
   const note = (k) => { line.textContent = t(k, { answer: said }); };
   note("web.cards.sending");
-  const cid = newClientId();
+  const cid = cid0 || newClientId();
   // dock.js reads these: whether the core recorded exactly this answer (the session's answered[] in the snapshot)
   if (retry) Object.assign(f.dataset, { cid, to: body.session, rid: body.request_id });
   let tries = 0;
   const again = (k) => { note(k); setTimeout(go, RETRY.ms[Math.min(tries++, RETRY.ms.length - 1)]); };
+  const recorded = () => {
+    f.dataset.got = "1";
+    note("web.cards.sent");
+    if (f.dataset.frozen) render();   // it froze while the answer was in flight: the answer arrived — the frozen card is not needed
+  };
+  // the phone app keeps the answer with no hub (spec d3626933 §2.4): it sends it itself, for 10 minutes — no tries of
+  // ours spent meanwhile; its outcome is read from the app's outbox (appsend.js)
+  const kept = async () => {
+    note("web.cards.kept");
+    const box = await keptOutcome(cid);
+    if (f.dataset.got) return;
+    if (box.receipt === "accepted") return recorded();
+    if (box.receipt === "queued") return again("web.cards.queued");
+    // gone: not in the app's outbox (another tab took it, its list did not come) — asked of the hub again, a try spent
+    if (box.receipt === "gone") return tries < RETRY.tries ? again("web.cards.sending_retry") : fail(t("web.cards.not_sent", { error: t("web.api.no_answer") }));
+    fail(t("web.cards.not_sent", { error: keptWhy(box.receipt) || box.error || t("web.api.rejected") }));
+  };
   const go = async () => {
     if (f.dataset.got) return;   // the core has already recorded it (snapshot) — nothing to ask
-    const res = await post(path, retry ? { ...body, client_id: cid } : body);
+    const res = await post(path, retry ? { ...body, client_id: cid } : body, undefined, retry);
     if (f.dataset.got) return;
+    if (res.kept) return kept();
     const queued = !res.error && res.data?.queued && retry;
     if (queued && tries < RETRY.tries) return again("web.cards.queued");
-    if (!res.error && !queued) {
-      f.dataset.got = "1";
-      note("web.cards.sent");
-      if (f.dataset.frozen) render();   // it froze while the answer was in flight: the answer arrived — the frozen card is not needed
-      return;
-    }
+    if (!res.error && !queued) return recorded();
     if (!queued && retry && tries < RETRY.tries && !refusal(res.status)) return again("web.cards.sending_retry");
-    const why = t("web.cards.not_sent", { error: queued ? t("web.cards.not_recorded") : res.error });
+    // the hub failed it (5xx, 408, 429) to the last try while the phone app still holds it and sends it itself, for its
+    // 10 minutes: followed there — the card does not open "not sent" for an answer still on its way
+    if (retry && heldByApp(await entryOf(cid)) && !f.dataset.got) return kept();
+    fail(t("web.cards.not_sent", { error: queued ? t("web.cards.not_recorded") : res.error }));
+  };
+  const fail = (why) => {
     const lost = f.__lost;   // a comment from the session's field (askCard __comment): its words go back there
     f.__lost = null;
     if (!answered.has(key) || f.dataset.frozen) { lost?.(why, false); return banner(why); }   // no card — the reason goes into a banner
@@ -93,7 +115,7 @@ function deliver(f, key, path, body, said, reopen, retry = true) {
     lost?.(why, true);   // after the card is open again (in the cache while off screen): the field can aim at it again
     if (!f.isConnected) banner(why);
   };
-  go();
+  if (cid0) kept(); else go();
 }
 
 // the card's line of what the tool is: its description, why it is asked for, the risk, what of it runs code (hooks,
@@ -552,8 +574,11 @@ export function askCard(s, req) {
   const checked = (i) => [...f.querySelectorAll(`input[name="q${i}"]:checked`)];
   const pickedOf = (marks) => Object.fromEntries(qs.map((q, i) => [q.question, marks?.[q.question] ? checked(i).filter((x) => !cut(x)).map((x) => +x.dataset.i) : []])
     .filter(([, idx]) => idx.length));
-  const send = (answers, lost = null, marks = null) => {
+  // cid0 — an answer the phone app already holds (below): followed, not sent again
+  const send = (answers, lost = null, marks = null, cid0 = null) => {
     if (f.dataset.sending || f.dataset.frozen) return;   // an answer already on its way keeps its own lost (and its picks)
+    // a tap before the app's outbox was looked at (below) waits for it: an answer the app holds wins, this one is not sent
+    if (!cid0 && !boxRead) { boxReading.then(() => send(answers, lost, marks)); return; }
     f.__done?.();   // the session's field is no longer aimed at it (dock.js)
     const rid = req.request_id;
     picked.delete(rid);
@@ -565,8 +590,14 @@ export function askCard(s, req) {
         err.textContent = e;
         // tapping an option is the answer: the selection is cleared so that the same option can be tapped again (change)
         if (instant) for (const x of f.querySelectorAll("input[type=radio]:checked")) x.checked = false;
-      });
+      }, true, cid0);
   };
+  // the phone app has an answer to this card, sent before this page was loaded (a reload, the app brought back, spec
+  // d3626933 §2.4): the card shows it kept and follows it as its own — not open as unanswered meanwhile; one already
+  // settled gives its outcome (stale: open again with the reason). Outside the app nothing is asked
+  let boxRead = false;
+  const boxReading = heldAnswer(asker, req.request_id).then((e) => { boxRead = true; if (e) send(e.answers, null, null, e.cid); },
+    () => { boxRead = true; });
   more.addEventListener("click", () => {
     if (uploading()) { err.textContent = t("web.composer.wait_upload"); return; }
     send(Object.fromEntries(qs.map((q, i) => [q.question, withFiles(t("web.cards.more_context"), filesOf(i))])));
