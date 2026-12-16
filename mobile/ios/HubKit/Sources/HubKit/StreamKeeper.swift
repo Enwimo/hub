@@ -74,8 +74,9 @@ public final class StreamKeeper {
             }
             return
         }
+        let between = active == nil   // between connections: the next one's pump takes what is asked
         lock.unlock()
-        if kept.takeNew() { restart() }
+        if !between && kept.takeNew() { restart() }
     }
 
     /// The way to the hub changed (home, the service): a connection on the new way beside, taking over at its snapshot.
@@ -126,7 +127,7 @@ public final class StreamKeeper {
                 lock.lock()
                 let unwanted = stopped || !kept.wanted
                 lock.unlock()
-                if unwanted { down(); if quit() { return } else { continue } }
+                if unwanted { if quit() { return } else { continue } }
                 guard let n = connect() else {
                     down()
                     if !rest(Self.pause(fails)) { return }
@@ -156,7 +157,7 @@ public final class StreamKeeper {
             switch why {
             case .new: break   // quietly: the pages' streams go on, the next snapshot comes to them
             case .off: finish(); return
-            case .unwanted: down(); if quit() { return }
+            case .unwanted: if quit() { return }
             default:
                 down()
                 if !rest(Self.pause(fails)) { return }
@@ -174,12 +175,14 @@ public final class StreamKeeper {
         if !stopped { kept.down() }
     }
 
-    /// The thread ends — unless a page came to follow meanwhile (it found the thread still running, and nobody else
-    /// starts one): then it goes on. -> true when it ends.
+    /// No page wants the connection: the thread ends (what was kept is no longer live) — unless a page came to follow
+    /// meanwhile (it found the thread still running, and nobody else starts one): then it goes on, its stream untouched.
+    /// -> true when it ends.
     private func quit() -> Bool {
         lock.lock()
         defer { lock.unlock() }
         if !stopped && kept.wanted { return false }
+        if !stopped { kept.down() }
         running = false
         return true
     }
@@ -207,7 +210,12 @@ public final class StreamKeeper {
                 guard let piece = try c.hub.next() else { return gone(c) }
                 let frames: [FrameStore.Frame]
                 do { frames = try c.frames.feed(piece) } catch {
-                    kept.disable()   // a frame bigger than the keeper keeps: the pages' streams go to the hub as any
+                    // a frame bigger than the keeper keeps: the pages' streams go to the hub as any — said by the
+                    // connection still held only (a stopped or replaced one never touches what the window keeps)
+                    lock.lock()
+                    defer { lock.unlock() }
+                    if active !== c { return .replaced }
+                    kept.disable()
                     return .off
                 }
                 for f in frames {
@@ -217,6 +225,7 @@ public final class StreamKeeper {
                     lock.unlock()
                     if f.event == KeptStream.snapshot { fails = 0; onSnapshot() }
                 }
+                if !isActive(c) { return .replaced }
                 if kept.takeNew() { return .new }
                 if !kept.wanted { return .unwanted }
             }

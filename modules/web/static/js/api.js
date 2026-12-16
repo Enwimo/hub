@@ -244,9 +244,9 @@ function dropNext() {
 }
 export function reroute() {
   if (idle) return;   // a background tab without its stream gets one when it is shown, on the new way already
-  // the app's keeper of the stream moves its own connection; the page's stream is the phone's — when it is the keeper's
-  // (its `kept` came: a window with no keeper of its own, or one turned off, sends the stream to the hub)
-  if (es?.__keeper) return;
+  // the app's keeper of the stream moves its own connection; the page's stream is the phone's — unless it turned out to
+  // be the hub's (its first snapshot came with no `kept` before it: a window whose keeper is off sends it to the hub)
+  if (keeping && es && es.__keeper !== false) return;
   if (!es || es.readyState === EventSource.CLOSED || S.connOk === false) return connect();
   if (next) return;
   next = stream();
@@ -295,6 +295,7 @@ function stream(fresh = false) {
       wait.fails = 0;
     }
     if (me !== es) return;
+    if (keeping && me.__keeper === undefined) me.__keeper = false;   // no `kept` before it: the hub's own stream
     S.snap = JSON.parse(e.data);
     take();
   });

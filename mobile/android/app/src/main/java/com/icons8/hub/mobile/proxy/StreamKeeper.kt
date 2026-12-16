@@ -50,6 +50,7 @@ class StreamKeeper(
                 run(Runnable { drive(null) })
                 return
             }
+            if (active == null) return   // between connections: the next one's pump takes what is asked
         }
         if (kept.takeNew()) restart()
     }
@@ -80,7 +81,7 @@ class StreamKeeper(
         var c = first
         while (true) {
             if (c == null) {
-                if (synchronized(lock) { stopped || !kept.wanted() }) { down(); if (quit()) return else continue }
+                if (synchronized(lock) { stopped || !kept.wanted() }) { if (quit()) return else continue }
                 c = connect()
                 if (c == null) { down(); if (!rest(pause(fails++))) return; continue }
                 synchronized(lock) {
@@ -99,7 +100,7 @@ class StreamKeeper(
             when (why) {
                 End.NEW -> {}   // quietly: the pages' streams go on, the next snapshot comes to them
                 End.OFF -> { synchronized(lock) { running = false }; return }
-                End.UNWANTED -> { down(); if (quit()) return }
+                End.UNWANTED -> { if (quit()) return }
                 else -> { down(); if (!rest(pause(fails++))) return }
             }
             c = null
@@ -110,10 +111,14 @@ class StreamKeeper(
      *  the window keeps (iOS makes a new keeper over the same KeptStream after the background). */
     private fun down() { synchronized(lock) { if (!stopped) kept.down() } }
 
-    /** The thread ends — unless a page came to follow meanwhile (it found the thread still running, and nobody else
-     *  starts one): then it goes on. -> true when it ends. */
+    /** No page wants the connection: the thread ends (what was kept is no longer live) — unless a page came to follow
+     *  meanwhile (it found the thread still running, and nobody else starts one): then it goes on, its stream untouched.
+     *  -> true when it ends. */
     private fun quit(): Boolean = synchronized(lock) {
-        if (!stopped && kept.wanted()) false else { running = false; true }
+        if (!stopped && kept.wanted()) return false
+        if (!stopped) kept.down()
+        running = false
+        true
     }
 
     /** A pause; false — the window closed meanwhile (its pool's threads are interrupted): the thread ends. */
@@ -136,13 +141,16 @@ class StreamKeeper(
                 val n = input.read(buf)
                 if (n < 0) return gone(c)
                 val frames = try { c.frames.feed(buf, 0, n) } catch (e: IllegalStateException) {
-                    kept.disable()   // a frame bigger than the keeper keeps: the pages' streams go to the hub as any
+                    // a frame bigger than the keeper keeps: the pages' streams go to the hub as any — said by the
+                    // connection still held only (a stopped or replaced one never touches what the window keeps)
+                    synchronized(lock) { if (active !== c) return End.REPLACED; kept.disable() }
                     return End.OFF
                 }
                 for (f in frames) {
                     synchronized(lock) { if (active !== c) return End.REPLACED; kept.up(f) }
                     if (f.event == KeptStream.SNAPSHOT) { fails = 0; onSnapshot() }
                 }
+                synchronized(lock) { if (active !== c) return End.REPLACED }
                 if (kept.takeNew()) return End.NEW
                 if (!kept.wanted()) return End.UNWANTED
             }
@@ -161,7 +169,8 @@ class StreamKeeper(
     private fun beside() {
         val c = connect() ?: return
         val took = java.util.concurrent.atomic.AtomicBoolean(false)
-        run(Runnable { if (rest(REROUTE_MS) && !took.get()) c.hub.close() })
+        // not taken over within REROUTE_MS — closed, stopped meanwhile or not (its thread would wait on it for good)
+        run(Runnable { try { sleep(REROUTE_MS) } catch (e: InterruptedException) { /* the window closed */ }; if (!took.get()) c.hub.close() })
         val buf = ByteArray(BUF)
         try {
             while (true) {
