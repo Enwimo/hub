@@ -232,9 +232,11 @@ function head(s) {
     c.title = jobs.map((j) => `${j.when}: ${(j.prompt || j.command || "").replace(/\s+/g, " ").slice(0, 90)}`).join("\n");
     chips.push({ node: c, item: { label: text, title: c.title, onClick: () => { location.hash = c.getAttribute("href"); } } });
   }
-  // what the session loaded and used (#/kit/<session>, kit.js) — in "More"; what the core granted is shown there too
-  const tools = [{ item: { label: t("web.kit.open"), title: t("web.kit.open_hint"),
-    onClick: () => { location.hash = "#/kit/" + encodeURIComponent(s.name); } } }];
+  // "Tools" (the bundled plugin's panel, spec d3716993; off — "Skills and MCP") and what the session loaded and used
+  // (#/kit/<session>, kit.js) — in "More"; what the core granted is shown there too
+  const kit = () => { location.hash = "#/kit/" + encodeURIComponent(s.name); }, tools = [{ item: { label: t("web.tools.panel_title"),
+    onClick: () => dispatchEvent(new CustomEvent("hub-tools-open", { detail: s.name, cancelable: true })) && kit() } },
+    { item: { label: t("web.kit.open"), title: t("web.kit.open_hint"), onClick: kit } }];
   const shown = chips.slice(0, HEAD_CHIPS), more = [...chips.slice(HEAD_CHIPS), ...tools];
   if (shown.length) { const box = el("span", "chips"); box.append(...shown.map((x) => x.node)); sub.append(box); }   // the app: under the name, not beside it
   h.append(el("span", "spacer"));
@@ -667,8 +669,7 @@ setupSearch({
   items: feedList,
   top: (name) => { const live = S.snap.timelines[name] || []; const all = olderOf(name, live).concat(live); return all.length ? Math.min(...all.map((it) => it.seq)) : 1e12; },
   show: (name, it) => showRow(name, it),
-  excerpt: showExcerpt,
-  back: leaveExcerpt,
+  excerpt: showExcerpt, back: leaveExcerpt,
   inExcerpt: (name) => excerpt?.name === name,
   moved: (name) => release(name),   // the feed is scrolled to the find — do not hold the "Last read" line
 });
