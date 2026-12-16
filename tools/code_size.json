@@ -991,7 +991,7 @@
   "core/daemon.py": [2799, 204],
   "core/delegations.py": [1044, 88],
   "core/hubexport.py": [1393, 88],
-  "core/reducer.py": [6943, 383],
+  "core/reducer.py": [6941, 383],
   "core/views.py": [1232, 90],
   "hosts/streamjson.py": [1408, 95],
   "hosts/worktree.py": [1352, 118],

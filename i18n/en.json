@@ -4048,7 +4048,7 @@
  "core.enginenote.you": "- you: ",
  "core.enginenote.cards": "\nYour open cards to the owner (the answer comes to you as a message):",
  "core.enginenote.waits": "\nYou said you wait for: {what}.",
- "core.enginenote.talk": "\nThe talk on {old} since you came to it, oldest first (long items are cut in the middle):",
+ "core.enginenote.talk": "\nYour recent talk, oldest first (long items are cut in the middle):",
  "core.enginenote.search": "\nWhat is older or cut: hub show {name} --grep \"<words>\" (both engines, the archives too), one message whole: hub show mN, your steps with their commands: hub show {name} -n 40 --full. Go on with what you were doing.",
  "core.reducer.engine_off": "{name} runs on {engine}, and {engine} is turned off on this hub: move it — hub session model {name} default — or turn {engine} on — hub engines allow {id}",
  "core.reducer.module_refused": "module {mod}: {reason}",

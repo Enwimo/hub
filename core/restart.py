@@ -526,8 +526,9 @@ def holds_turns(st, now):
 
 def lets_through(st, m):
     """A message the hold does not keep: the owner's words — his own, a task with his words (`--for`), whatever the hub
-    session sends (it passes his requests on) — and urgent ones."""
-    if m.get("from_owner") or m.get("urgent"):
+    session sends (it passes his requests on) — and urgent ones; the note after an engine switch too (enginenote.AT):
+    held, the owner's line went before it and the new engine started without it."""
+    if m.get("from_owner") or m.get("urgent") or "engine_at" in m:
         return True
     if ((st.get("delegations") or {}).get(m.get("delegation") or "") or {}).get("for"):
         return True

@@ -333,6 +333,55 @@ class Talk(Base):
         self.assertIn("use the key", text)
         self.assertNotIn(key, text)
 
+    def test_a_key_where_a_long_item_is_cut_is_masked_whole(self):
+        # masked before the cut: a key the cut splits would match neither half
+        key = "sk-ant-api03-" + "R" * 40
+        brief = "a" * 2380 + f" {key} " + "b" * 560
+        result = "c" * 2380 + f" {key} " + "d" * 560
+        self.talk_turn(self.send(brief), result)
+        self.ev("session.waiting", "maps", text=f"devops to rotate {key}", channel="session", owner=False,
+                sender="maps")
+        text = self.switch()
+        self.assertNotIn("R" * 12, text)
+
+    def test_a_request_older_than_the_kept_results_is_left_out(self):
+        # the log keeps the last results only: a request whose answer fell out of it would look unanswered
+        for i in range(8):
+            self.talk_turn(self.send(f"request {i}"), f"answer {i}")
+        text = self.switch()
+        self.assertIn("request 7", text)
+        self.assertIn("answer 3", text)
+        self.assertNotIn("request 2", text)
+        self.assertNotIn("answer 2", text)
+
+    def test_an_urgent_line_after_the_note_does_not_get_ahead_of_it(self):
+        self.talk_turn(self.send("audit the layout"), "measured the files")
+        self.ev("session.model_set", "maps", model="codex/gpt-9-astra", **OWN)
+        self.ev("host.done", "maps", do="spawn", result="spawned", engine="codex")   # the note; the process still comes up
+        rush = self.send_now("go on")
+        self.ev("session.started", "maps")
+        queued = sorted((m for m in self.st["messages"].values() if m["session"] == "maps" and m["state"] in
+                         ("queued", "typing")), key=reducer.queue_key)
+        self.assertEqual([m["id"] for m in queued], [self.note()["id"], rush])
+        self.assertNotIn("urgent", self.note())   # its place, not the urgent line's other effects (limit economy)
+
+    def test_a_restart_hold_lets_the_note_through(self):
+        from core import restart
+        self.talk_turn(self.send("audit the layout"), "measured the files")
+        self.switch()
+        self.assertTrue(restart.lets_through(self.st, self.note()))
+
+    def test_earlier_notes_are_not_talk(self):
+        self.talk_turn(self.send("cache zoom 3"), "cached zoom 3")
+        self.switch()
+        self.talk_turn(self.note()["id"], "noted")
+        self.switch("default", "claude")
+        self.talk_turn(self.note()["id"], "noted")
+        self.ev("session.started", "maps", session_id="s-new")   # /clear: a new conversation, no window
+        self.talk_turn(self.send("tile the north"), "tiled the north")
+        text = self.switch()
+        self.assertEqual(text.count("Your engine changed"), 1)
+
 
 class OneEngine(unittest.TestCase):
     def test_a_hub_with_one_engine_keeps_nothing(self):
