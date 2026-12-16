@@ -707,8 +707,13 @@ h.record("session.said", "maps", {"text": "Load times: " + sys.argv[3] + "/load.
     await relaunch();   // the app started again on its list, as the suite began: the tests after this one stand on it
     throw e;
   }
-  adb("shell", "input", "keyevent", "KEYCODE_BACK");
-  await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
+  // the hashes this test set are the page's history: Back walks them first, then closes the window (the list of the
+  // shell is always in the tree, so "closed" is the window's page gone, not the list's title)
+  for (let i = 0; i < 4 && await windowPage(); i++) {
+    adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(1500);
+  }
+  await until("the window closed", async () => !(await windowPage()));
 });
 
 // the page measured in the window (spec §16-6, the same perf.js as on iOS): frames, long tasks, settle times; the
