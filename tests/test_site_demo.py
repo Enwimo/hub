@@ -111,7 +111,10 @@ class SiteDemo(unittest.TestCase):
         # Nora's hub on its own feed: the report with a table and a drawn diagram, a link to the plan in "Files", the
         # copy from Theo's hub in the thread, her card; the executors in the list
         self.open("/#/s/hub", expect=scenes.QUESTION)
+        # the link comes when the page's question about the paths of the words is answered, after the diagram
         got = self.page({"until": "!!document.querySelector('main .mermaid-box svg')", "ms": WAIT},
+                        {"until": "[...document.querySelectorAll('main a[href]')].some((a) => "
+                                  "a.textContent.includes('checkout-launch.md'))", "ms": WAIT},
                         {"eval": "JSON.stringify([!!document.querySelector('main table'), "
                                  "!!document.querySelector('main .row.hubth'), "
                                  "[...document.querySelectorAll('main a[href]')].some((a) => "
