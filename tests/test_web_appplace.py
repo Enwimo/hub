@@ -31,7 +31,10 @@ globalThis.removeEventListener = (e, fn) => { on[e] = (on[e] || []).filter((f) =
 const fire = (e) => { for (const fn of [...(on[e] || [])]) fn({}); };
 // one feed of 40 rows, 50 px each, in a window of 400 px at y 100; rows can come later (the live feed)
 const feed = {scrollTop: 0, scrollHeight: 2000, clientHeight: 400, isConnected: true, rows: [],
-  classList: {contains: (c) => c === 'feed'}, getBoundingClientRect: () => ({top: 100})};
+  classList: {contains: (c) => c === 'feed'}, getBoundingClientRect: () => ({top: 100}), wheels: 0};
+globalThis.WheelEvent = class { constructor(type, init) { this.type = type; Object.assign(this, init); } };
+// a wheel on the feed: main.js hears "the reader went up"; it reaches the document's listeners too, as in a browser
+feed.dispatchEvent = (e) => { feed.wheels++; for (const fn of [...(docOn[e.type] || [])]) fn(e); };
 const row = (key, i) => ({dataset: {key}, getBoundingClientRect: () => ({top: 100 + i * 50 - feed.scrollTop, bottom: 150 + i * 50 - feed.scrollTop})});
 feed.querySelectorAll = () => feed.rows;
 const main = {dataset: {for: 'maps'}, querySelector: () => feed, contains: (n) => n === feed};
@@ -104,13 +107,22 @@ feed.scrollTop = 0;
 feed.rows = Array.from({length: 40}, (_, i) => row('r' + i, i));
 tick(200);
 assert.equal(feed.scrollTop, 30 * 50 - 12);
+assert.equal(feed.wheels, 1);                        // the feed was told the reader went up
+// held while the start settles: the page pulled it down — put back
+feed.scrollTop = 1600; docFire('scroll', feed); tick(200);
+assert.equal(feed.scrollTop, 30 * 50 - 12);
+assert.deepEqual(puts, []);
+// held no longer than HOLD: where it stays is the place kept
+tick(m.HOLD + 400);
+const kept = JSON.parse(puts.at(-1)[1]);   // the row at the window's top edge: r29's last 12 px over r30
+assert.deepEqual([kept.name, kept.key, kept.y], ['maps', 'r29', -38]);
 // from now on the reader's scrolls are kept: higher up — the row and its offset; at the end — no place
 feed.scrollTop = 500; docFire('scroll', feed); tick(250);
 assert.deepEqual(JSON.parse(puts.at(-1)[1]), {name: 'maps', key: 'r10', y: 0, at: now});
 feed.scrollTop = 1600; docFire('scroll', feed); tick(250);
 assert.deepEqual(puts.at(-1), ['anchor', null]);
 feed.scrollTop = 1590; docFire('scroll', feed); tick(250);
-assert.equal(puts.length, 2);                        // still at the end: nothing written
+assert.equal(puts.length, 3);                        // still at the end: nothing written
 """, kept='{"route": "#/s/maps", "anchor": "{\\"name\\":\\"maps\\",\\"key\\":\\"r30\\",\\"y\\":12}"}')
 
     def test_the_readers_touch_or_another_chat_ends_the_search_and_so_does_its_time(self):

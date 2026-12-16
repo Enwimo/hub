@@ -87,32 +87,44 @@ function notePlace(f) {
   }, 250);
 }
 
-// the kept place, once its row is in the open feed of its session: put where it was. The reader's own touch, or another
-// address, ends the search; so does SEEK. -> a function that ends it (tests)
+export const HOLD = 3000;   // ms the place is held after it is put: the window and the feed settle at a start
+
+// the kept place, once its row is in the open feed of its session: put where it was, and held there for HOLD while the
+// start settles (the window takes its size, the live feed comes). The reader's own touch, or another address, ends it;
+// so does SEEK with no row. -> a function that ends it (tests)
 export function bringBackPlace(place, until = Date.now() + SEEK) {
   if (!place || typeof place.key !== "string" || !place.name) return () => {};
   seeking = true;
-  let timer = 0;
+  let timer = 0, held = 0, feed = null;
   const kinds = ["wheel", "touchstart", "keydown", "pointerdown"];
   const end = () => {
+    if (!seeking) return;
     seeking = false;
     clearTimeout(timer);
     for (const k of kinds) document.removeEventListener(k, end, true);
     removeEventListener("hashchange", end);
+    if (held && feed?.isConnected) notePlace(feed);   // where it stays is the reader's place now
   };
   for (const k of kinds) document.addEventListener(k, end, { capture: true, passive: true });
   addEventListener("hashchange", end);
   const look = () => {
     if (!seeking) return;
-    if (Date.now() > until) return end();
+    if (held ? Date.now() > held + HOLD : Date.now() > until) return end();
     const main = document.getElementById("main");
     const f = main?.dataset.for === place.name ? main.querySelector(".feed") : null;
     const n = f && [...f.querySelectorAll(`[data-key]${OWN}`)].find((x) => x.dataset.key === place.key);
-    if (!n) { timer = setTimeout(look, 150); return; }
-    // a plain scroll, not the page's own setScroll: main.js reads it as the reader's — away from the end, the feed no
-    // longer pulled down, the "Last read" line no longer held
-    f.scrollTop += n.getBoundingClientRect().top - f.getBoundingClientRect().top - (Number(place.y) || 0);
-    end();
+    const dy = n ? n.getBoundingClientRect().top - f.getBoundingClientRect().top - (Number(place.y) || 0) : 0;
+    if (n && Math.abs(dy) >= 2) {
+      // the feed hears "the reader went up" (main.js: away from the end, no longer pulled down, the "Last read" line
+      // no longer held) — as from a wheel; the listener here is not told (it is ours)
+      for (const k of kinds) document.removeEventListener(k, end, true);
+      f.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+      for (const k of kinds) document.addEventListener(k, end, { capture: true, passive: true });
+      f.scrollTop += dy;   // a plain scroll, not the page's own setScroll: the reader's too
+    }
+    if (n && !held) held = Date.now();
+    if (n) feed = f;
+    timer = setTimeout(look, 150);
   };
   timer = setTimeout(look, 0);
   return end;

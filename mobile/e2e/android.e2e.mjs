@@ -521,6 +521,7 @@ test("killed in the background: the app comes back to the chat, the reading plac
   // typed as a person types (insertText fires the field's input)
   await cdp(`127.0.0.1:${p}`, `(() => { const t = ${FIELD}; t.focus(); document.execCommand('insertText', false, 'half a phrase about the pier'); return t.value; })()`);
   const place = await cdp(`127.0.0.1:${p}`, TOP_ROW);
+  await shots("killed-before");
   await sleep(3000);                                    // the page's writes: the place, the draft, the feeds
   adb("shell", "input", "keyevent", "KEYCODE_HOME");
   await sleep(1000);
@@ -535,6 +536,7 @@ test("killed in the background: the app comes back to the chat, the reading plac
     "location.hash === '#/s/pier' && document.querySelectorAll('main .feed [data-key]').length > 20"), 30000).catch(() => false);
   await sleep(1500);
   const now = await cdp(`127.0.0.1:${p2}`, `({ hash: location.hash, top: ${TOP_ROW}, draft: ${FIELD}?.value ?? null })`);
+  await shots("killed-back");
   console.log(`HUBE2E killed and back: ${JSON.stringify({ place, now })}`);
   assert.ok(back, `the chat that was open: ${JSON.stringify(now)}`);
   assert.equal(now.top?.[0], place[0], "the row the reader was at");
