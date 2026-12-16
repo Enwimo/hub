@@ -52,18 +52,18 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The hub's mark is the new logo on the page: the browser tab (with the red dot for unread), the installed page (the
   home-screen and app icons) and the Linux launcher. It replaces the old orange dots. Reload the page (a tab may keep
   the old icon until it is reopened), no restart needed — thanks: @Eugenius-S (PR #207)
-
-### For sessions
-- Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
-  with `zgrep`, `zcat` or `rg -z`; in Python list them with `journal.archives(state_dir)` (the same names as before)
-  and open them with `core.archivefile.open_archive(path)`. A plain `glob("journal-*.jsonl")` and `grep` see only the
-  plain ones.
 - Tests: the page tests need Node 22 or newer (it has the global `WebSocket` and `navigator`). With an older Node first in
   PATH, a dozen tests failed with "navigator is not defined" or "WebSocket is not defined". They now take a Node 22+ from
   PATH or the usual places (nvm, fnm, Volta, Homebrew, `/usr/local/bin`; on Windows nvm-windows in `%NVM_HOME%` or
   `%APPDATA%\nvm`, fnm, Volta and `%ProgramFiles%\nodejs`), and if there is none they are skipped with "Node 22 or newer
   is needed for the page tests; found v20.19.2" (no node at all: "Node 22 or newer is needed for the page tests; no node
   found"). The README demo and the phone app's shot tools take the same Node. No restart needed — thanks: @visualpharm (PR #205)
+
+### For sessions
+- Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
+  with `zgrep`, `zcat` or `rg -z`; in Python list them with `journal.archives(state_dir)` (the same names as before)
+  and open them with `core.archivefile.open_archive(path)`. A plain `glob("journal-*.jsonl")` and `grep` see only the
+  plain ones.
 
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
