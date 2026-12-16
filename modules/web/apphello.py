@@ -16,6 +16,12 @@ import os
 import time
 from urllib.parse import parse_qs, urlparse
 
+# at the module's top, loaded with the page server: a server that runs on while its files are rolled back to a release
+# without core/desktop.py (tests/test_mixed_versions) still answers — a lazy import would fail then
+from core import appwatch, desktop, i18n, instance, pagepass, version
+from modules.connect import web as connectweb
+from modules.tailnet import access
+
 PATH = "/api/app/hello"
 _release = {}   # state dir -> (until, version)
 
@@ -23,13 +29,11 @@ _release = {}   # state dir -> (until, version)
 def first(web, handler):
     """What the page answers before any of its gates (do_GET's first step): a cross-site request's refusal, and the
     desktop app's hello (before the page's password: the app must learn whose port this is first). True — answered."""
-    from modules.tailnet import access
     if access.cross_site(handler):
         handler.send(403, handler.err(handler.t("web.srv.err_cross_site")))
         return True
     if handler.path.split("?")[0] != PATH:
         return False
-    from modules.connect import web as connectweb
     if connectweb.from_phone(handler):
         return False   # the phone's hello, after the gates (server.py)
     serve(web, handler)
@@ -37,8 +41,6 @@ def first(web, handler):
 
 
 def serve(web, handler):
-    from core import desktop, i18n, instance, pagepass
-    from modules.tailnet import access
     if not access.local(handler.headers.get("Host"), handler.client_address[0], headers=handler.headers):
         return handler.send(403, handler.err(handler.not_local("web.srv.err_localhost")))
     asked = parse_qs(urlparse(handler.path).query, keep_blank_values=True).get("nonce") or []
@@ -73,7 +75,6 @@ def release_now(state_dir):
     got = _release.get(state_dir)
     if got and got[0] > time.time():
         return got[1]
-    from core import appwatch, version
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     try:
         v = str((appwatch.manifest(repo).get("version") if appwatch.layer(repo)
@@ -89,7 +90,6 @@ def headers(handler, state_dir):
     """The headers every response of the page carries (end_headers), refusals included: only the page itself may embed
     the page (plugin files under /ext/ live on it — a foreign site cannot slip it under its own click); the desktop
     app's proof of this hub; the page's inline script hashes once send_page named them for this response."""
-    from core import pagepass
     handler.send_header("Content-Security-Policy", "frame-ancestors 'self'")
     handler.send_header("X-Frame-Options", "SAMEORIGIN")
     pagepass.send_proof(handler, state_dir)

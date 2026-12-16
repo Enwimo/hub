@@ -2451,7 +2451,8 @@ class PageInChrome(test_web.WebTest):
              " window.__notes.push(this); } close() { this.closed = true; } }"
              "N.permission = 'granted'; N.requestPermission = async () => { window.__asked = 1; return 'granted'; };"
              "window.Notification = N;")
-    IN_APP = "Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/156.0 HubDesktop/1.0.0' });"
+    # the desktop app's window (not IN_APP below: that one is the phone app's — one name in the class, the later wins)
+    IN_DESKTOP = "Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/156.0 HubDesktop/1.0.0' });"
     SEEN = "JSON.stringify(window.__notes.map((n) => [n.title, n.body, n.tag, n.closed]))"
 
     def waiting_pair(self):
@@ -2466,7 +2467,7 @@ class PageInChrome(test_web.WebTest):
         # a click lands on the card
         self.waiting_pair()
         self.ev("permission.requested", "a", request_id="r0", tool="Bash", input={"command": "ls"})
-        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/", "init": self.IN_APP + self.NOTES},
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/", "init": self.IN_DESKTOP + self.NOTES},
                         {"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
         self.assertEqual(json.loads(got[-1]["eval"]), [])   # open before the page: the tab title tells, not a banner
         long = "Ship the tile cache to the edge before the release? " + "Every region gets its own copy. " * 8
