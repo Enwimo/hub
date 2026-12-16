@@ -88,6 +88,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   `download/mac-x64/` that open the .dmg of the app's newest release. `tools/package/pages.py` now needs
   `--desktop desktop-vX.Y.Z` (it checks both .dmg files are out) or `--desktop none` for no front page, as before;
   `factory.py --desktop` writes it into the release plan. Nothing changes for a hub
+- A session opened with an unread answer no longer leaves the end of the feed when a later row comes (an effort change,
+  a new message) after you have seen the answer: the feed follows the new row. If what you had not reached yet no
+  longer fits the window, the "New" line stays in view instead. Reload the page after updating — thanks: @eniwito
+  (PR #197)
 
 ### For sessions
 - Journal archives older than a week may lie compressed: `journal-archive/journal-<first>-<last>.jsonl.gz`. Search them
