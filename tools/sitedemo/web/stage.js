@@ -28,10 +28,11 @@
   function layout() {
     laidNarrow = narrow.matches;
     $("stage").dataset.show = narrow.matches ? "nora" : "both";
-    const top = $("top").offsetHeight;
+    // around the windows: the stage's padding (60 above, under Install; 32 below) and the caption under each (30)
+    const AROUND = 60 + 32 + 30 + 4;
     const [nw, nh] = SIZE.nora, [pw, ph] = SIZE.theo;
     const s = Math.min(1, (innerWidth - 64 - 36 - 22 * PHONE) / (nw + pw * PHONE),
-                       (innerHeight - top - 64 - BAR) / nh, (innerHeight - top - 64) / ((ph + SBAR) * PHONE + 22));
+                       (innerHeight - AROUND - BAR) / nh, (innerHeight - AROUND) / ((ph + SBAR) * PHONE + 22));
     const scale = { nora: s, theo: s * PHONE };
     $("sbar").style.height = narrow.matches ? "" : `${SBAR * scale.theo}px`;
     for (const [name, f] of Object.entries(frames)) {

@@ -181,7 +181,8 @@ class SiteDemo(unittest.TestCase):
                     self.stage(f"&lang={lang}")
                     # the window was the browser's own between two runs of cdp.mjs: the stage lays out anew first
                     got = self.page({"sleep": 1000},
-                                    {"eval": "JSON.stringify([document.documentElement.scrollWidth, "
+                                    {"eval": "JSON.stringify([document.documentElement.scrollHeight, "
+                                             "document.documentElement.scrollWidth, "
                                              "document.getElementById('install').href, "
                                              "!!document.querySelector('#tip, #veil, #end, #skip, #next'), "
                                              "getComputedStyle(document.getElementById('win-theo')).display, "
@@ -189,8 +190,9 @@ class SiteDemo(unittest.TestCase):
                                              f"{NORA}.document.documentElement.className, "
                                              f"{NORA}.document.documentElement.lang])"},
                                     {"eval": WIDER})
-                    scroll, install, tour, theo, feed, look, page_lang = json.loads(got[1]["eval"])
+                    tall, scroll, install, tour, theo, feed, look, page_lang = json.loads(got[1]["eval"])
                     self.assertLessEqual(scroll, width, got[2]["eval"])
+                    self.assertLessEqual(tall, height, "the stage scrolls: the windows do not fit the screen")
                     self.assertEqual(install, "https://github.com/icons8/hub#quick-start")
                     self.assertFalse(tour, "the tour's elements are still on the stage")
                     self.assertEqual(theo == "none", width < 1100, theo)
