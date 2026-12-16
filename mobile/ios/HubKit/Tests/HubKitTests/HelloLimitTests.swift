@@ -16,6 +16,14 @@ final class HelloLimitTests: XCTestCase {
     func testAFailureSaidAlreadyOrAPageShownStays() {
         XCTAssertNil(HelloLimit().due(covering: true, failed: true, seen: false))
         XCTAssertNil(HelloLimit().due(covering: false, failed: false, seen: true))
+        XCTAssertNil(HelloLimit().due(covering: false, failed: false, seen: false), "a screen on its way out")
+    }
+
+    /// "Try again" before the hello was in: the page's new wait is not cut by the first hello's limit.
+    func testAPageStartedAgainIsNotCut() {
+        let l = HelloLimit()
+        l.retried()
+        XCTAssertNil(l.due(covering: true, failed: false, seen: false))
     }
 
     /// A blip failed the hello, the hello asked again was answered: a big hub's state takes its own longer limit.

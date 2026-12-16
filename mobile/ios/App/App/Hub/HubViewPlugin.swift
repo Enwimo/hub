@@ -350,7 +350,10 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.againAfter) { [weak self] in
             guard e.asking == ask else { return }
             DispatchQueue.global(qos: .utility).async {
-                let heard = (try? client.request("GET", "/api/app/hello")) != nil
+                // an answer of the hub itself (not a status of something in front of a hub that is out: a 502)
+                let heard = (try? client.request("GET", "/api/app/hello")).flatMap {
+                    try? Hello.read(status: $0.0, body: $0.1, appVersion: HubWindow.appVersion)
+                } != nil
                 DispatchQueue.main.async {
                     guard let self, e.asking == ask else { return }
                     if heard { e.limit.heard() } else { self.askAgain(e, ask, until: until) }
@@ -369,7 +372,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         if beside {   // the page from the phone at once; the open call is answered when the hello is in
             client.warm(files: false, count: 3)   // its first requests to the hub find connections ready, as after a hello
             startPage(e)
-            e.retry = { [weak self] in self?.startPage(e) }   // the page's failure before the hello is in: loaded anew
+            // the page's own failure before the hello is in: "Try again" loads it anew, a wait the limit does not judge
+            e.retry = { [weak self] in e.limit.retried(); self?.startPage(e) }
         }
         // a hub that takes the connection and never answers: the hello has helloFor, then the window says the hub is out
         // of reach, with "Try again" (a late answer is let go). Beside a page from the phone only while the window's screen
@@ -384,7 +388,11 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             // nothing — HelloLimit)
             let l = e.window.loading
             guard let why = beside ? e.limit.due(covering: l.covering, failed: l.stage == .failed, seen: l.seen)
-                    : "unreachable" else { return }
+                    : "unreachable" else {
+                // after an early failure the open was answered already: the hello is over (its asking again too)
+                if e.limit.why != nil { e.asking = nil }
+                return
+            }
             e.asking = nil
             self.helloFailed(call, e, why)
         }

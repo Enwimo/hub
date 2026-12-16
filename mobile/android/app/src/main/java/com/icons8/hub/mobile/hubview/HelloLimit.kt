@@ -15,11 +15,14 @@ class HelloLimit {
     fun failedEarly(reason: String) { why = reason }
 
     /** A hello asked again after an early failure was answered: the hub is there. */
-    fun heard() { answered = true }
+    fun heard() { off = true }
 
-    private var answered = false
+    /** "Try again" started the page anew before the hello was in: a new wait, the limit does not judge it. */
+    fun retried() { off = true }
+
+    private var off = false
 
     /** At the limit: the reason the window says, or null — the limit says nothing. `seen`: the page was on the screen. */
     fun due(covering: Boolean, failed: Boolean, seen: Boolean): String? =
-        if (answered || seen || !covering || failed) null else why ?: "unreachable"
+        if (off || seen || !covering || failed) null else why ?: "unreachable"
 }

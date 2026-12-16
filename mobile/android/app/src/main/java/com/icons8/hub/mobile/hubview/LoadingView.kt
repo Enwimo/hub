@@ -175,10 +175,10 @@ class LoadingView(context: Context, private val name: String, private val dark: 
     private fun away() {
         if (!covering) return
         going = true
-        seen = true
         waited()
-        animate().alpha(0f).setDuration(FADE).setInterpolator(DecelerateInterpolator()).withEndAction {
+        animate().alpha(0f).setDuration(FADE).setInterpolator(DecelerateInterpolator()).withEndAction {   // (not on a cancel)
             going = false
+            seen = true
             visibility = View.GONE
             alpha = 1f
             onCover?.invoke(false)

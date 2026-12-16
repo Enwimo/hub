@@ -133,11 +133,11 @@ final class LoadingView: UIView {
     private func away() {
         guard covering else { return }
         going = true
-        seen = true
         waited()
         let gone = {
             guard self.going else { return }   // stopped by ground() or failed(): the screen they set stays
             self.going = false
+            self.seen = true
             self.isHidden = true
             self.alpha = 1
         }

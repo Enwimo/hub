@@ -315,7 +315,7 @@ class HubViewPlugin : Plugin() {
                     Hello.ask({ hubPaths.execute(false, it) }, webBase, appVersion())
                     true
                 } catch (ex: Exception) {
-                    ex.message?.startsWith("hello: ") == true   // an answer it does not take (a status): the hub is there
+                    false   // a status of something in front of a hub that is out (a 502) is no answer of the hub
                 }
                 if (heard) return@thread activity.runOnUiThread { if (e.asking.get() === ask) e.limit.heard() }
             }
@@ -330,7 +330,8 @@ class HubViewPlugin : Plugin() {
         e.limit = HelloLimit()
         if (beside) {   // the page from the phone at once; the open call is answered when the hello is in
             startPage(e)
-            e.retry = { startPage(e) }   // the page's own failure before the hello is in: "Try again" loads it anew
+            // the page's own failure before the hello is in: "Try again" loads it anew, a wait the limit does not judge
+            e.retry = { e.limit.retried(); startPage(e) }
         }
         // a hub that takes the connection and never answers: the hello has HELLO_FOR, then the window says the hub is out
         // of reach, with "Try again" (a late answer is let go). Beside a page from the phone only while the window's screen
@@ -344,8 +345,12 @@ class HubViewPlugin : Plugin() {
             // (a failure the screen says already, a page that was on the screen, a hub that answered a hello asked again:
             // nothing — HelloLimit)
             val l = e.window.loading
-            val why = if (beside) e.limit.due(l.covering, l.stage == LoadingView.Stage.FAILED, l.seen) ?: return@postDelayed
-                else "unreachable"
+            val why = if (beside) e.limit.due(l.covering, l.stage == LoadingView.Stage.FAILED, l.seen) else "unreachable"
+            if (why == null) {
+                // after an early failure the open was answered already: the hello is over (its asking again too)
+                if (e.limit.why != null) e.asking.compareAndSet(ask, null)
+                return@postDelayed
+            }
             if (!e.asking.compareAndSet(ask, null)) return@postDelayed
             helloFailed(call, e, hubPaths, webBase, why)
         }, HELLO_FOR)

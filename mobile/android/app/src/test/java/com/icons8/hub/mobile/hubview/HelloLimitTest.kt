@@ -22,6 +22,15 @@ class HelloLimitTest {
     fun aFailureSaidAlreadyOrAPageShownStays() {
         assertNull(HelloLimit().due(covering = true, failed = true, seen = false))
         assertNull(HelloLimit().due(covering = false, failed = false, seen = true))
+        assertNull("a screen on its way out", HelloLimit().due(covering = false, failed = false, seen = false))
+    }
+
+    /** "Try again" before the hello was in: the page's new wait is not cut by the first hello's limit. */
+    @Test
+    fun aPageStartedAgainIsNotCut() {
+        val l = HelloLimit()
+        l.retried()
+        assertNull(l.due(covering = true, failed = false, seen = false))
     }
 
     /** A blip failed the hello, the hello asked again was answered: a big hub's state takes its own longer limit. */
