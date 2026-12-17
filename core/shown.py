@@ -276,8 +276,9 @@ class Index:
             self._take(name, got)
 
     def _take(self, name, got):
-        """_merge, under the lock."""
-        if name in self.parts:
+        """_merge, under the lock. A journal read before rotation is named by its inode, which a later journal may get
+        again while the first one's part is still kept: its paths are merged, not skipped."""
+        if name in self.parts and not name.startswith("journal@"):
             return
         for k, v in got.items():
             v = KINDS.get(v, v)

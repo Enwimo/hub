@@ -277,6 +277,23 @@ class Index(unittest.TestCase):
                 os.utime(os.path.join(self.state, journal.ARCHIVE))
         self.assertEqual(len(calls), 1)
 
+    def test_a_journal_with_the_inode_of_an_earlier_one_keeps_what_it_showed(self):
+        # review: the part of a journal read before rotation is named by its inode; a later journal on the same inode
+        # (the earlier one's archive compressed, its inode free) was skipped while the earlier part was still kept —
+        # what it showed answered 404 until its archive was parsed, for good if the parse kept failing
+        pdf = self.file("report.pdf")
+        self.sent(pdf)
+        for n in range(5):
+            self.j.append("session.said", "a", {"text": f"line {n}"})
+        def broken(path):
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, "x")
+        with mock.patch.object(shown, "of_file", broken):
+            idx = shown.Index(self.state, background=False)
+            self.assertEqual(idx.servable(pdf), pdf)
+            idx._merge(f"journal@{idx.ino}", {})   # an earlier journal on this inode, its archive not parsed yet
+            self.rotate()
+            self.assertEqual(idx.servable(pdf), pdf)
+
     def test_newer_archives_are_not_pushed_out_by_older_ones(self):
         paths = [self.file(f"r{n}.pdf") for n in range(3)]
         for p in paths:
