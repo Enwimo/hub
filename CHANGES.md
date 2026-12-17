@@ -5,6 +5,17 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-17
+- "Files" now has a visible way out: × at the right of its header (on a phone, "←" before the title), or Esc. Each
+  goes back to the chat or list you opened "Files" from. A file's line no longer breaks off where the agent named a
+  path ("the draft is in"): a path inside the words now shows as the file's name ("the draft is in draft.md"); older
+  files get it as the history is read again in the background, and stay on screen meanwhile. "Files" is also much
+  faster on a big hub: a tab, a search or the next page answers in about a tenth of a second instead of several
+  seconds (a hub with 7 thousand files took 4 to 14 seconds for each), and a new page of tiles no longer redraws the
+  ones already shown. On Linux and Windows picture tiles now come as small copies made by the ffmpeg voice already
+  uses (four times less to load on a phone); without ffmpeg the pictures come whole, as before. Reload the page;
+  the rest needs `hub restart web`
+
 ## 2026-12-16
 - A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while
   Windows still held the message's file). The core now notes which waiting file each message came from and skips that
@@ -139,15 +150,6 @@ attaches to each session's next message only what it has not seen yet; the page 
   new journal). On a phone it looked like scrolling into a dark void, then the chat came back from its top. The page
   now keeps the chat on screen while the hub reads its journal again and keeps your place in it. The phone app's
   connection also no longer drops while the hub is busy. Takes effect after `hub restart web`; the app needs no update
-- "Files" now has a visible way out: × at the right of its header (on a phone, "←" before the title), or Esc. Each
-  goes back to the chat or list you opened "Files" from. A file's line no longer breaks off where the agent named a
-  path ("the draft is in"): a path inside the words now shows as the file's name ("the draft is in draft.md"); older
-  files get it as the history is read again in the background, and stay on screen meanwhile. "Files" is also much
-  faster on a big hub: a tab, a search or the next page answers in about a tenth of a second instead of several
-  seconds (a hub with 7 thousand files took 4 to 14 seconds for each), and a new page of tiles no longer redraws the
-  ones already shown. On Linux and Windows picture tiles now come as small copies made by the ffmpeg voice already
-  uses (four times less to load on a phone); without ffmpeg the pictures come whole, as before. Reload the page;
-  the rest needs `hub restart web`
 
 ### For sessions
 - Need a skill, an MCP server or an access the hub has: `hub tools request <id> "<why>"` at once — the core asks the owner
