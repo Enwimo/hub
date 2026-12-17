@@ -15,6 +15,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   ones already shown. On Linux and Windows picture tiles now come as small copies made by the ffmpeg voice already
   uses (four times less to load on a phone); without ffmpeg the pictures come whole, as before. Reload the page;
   the rest needs `hub restart web`
+- On Windows without permission to create symbolic links, the Codex coordinator now gets the full hub instructions
+  and can read the introduction. Restart after updating. Reinstalling from a different folder or moving to the app
+  updates the hub's own files and keeps personal edits. The generated AGENTS.md stays out of exports.
 
 ## 2026-12-16
 - A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while
