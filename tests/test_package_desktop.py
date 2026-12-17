@@ -105,7 +105,7 @@ class Pieces(unittest.TestCase):
         self.addCleanup(platforms.current.rmtree, self.root)
 
     def rel(self, app, paths):
-        return [os.path.relpath(p, os.path.dirname(app)) for p in paths]
+        return [os.path.relpath(p, os.path.dirname(app)).replace(os.sep, "/") for p in paths]   # Windows: \ in relpath
 
     def test_inside_out_every_program_before_its_bundle_and_the_app_last(self):
         app = fake_app(self.root)
@@ -498,6 +498,7 @@ class Settings(unittest.TestCase):
         self.write(p12_password_file=None)
         self.assertIn("p12 and p12_password_file together", self.refused())
 
+    @unittest.skipIf(os.name == "nt", "POSIX modes: Windows has no 0644 to refuse (the app is signed on a Mac)")
     def test_secrets_readable_by_others_are_refused(self):
         self.write()
         os.chmod(self.pw, 0o644)

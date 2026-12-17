@@ -187,10 +187,25 @@ def named(st, text, candidates):
     return by_entry
 
 
+_DRIVE = re.compile(r"[A-Za-z]:/")
+
+
+def _folded(path):
+    """A path with single forward slashes: Windows writes C:\\Users\\x\\plugins\\shop, a step may write either, or
+    doubled; a drive path in one case, as Windows does not tell C:\\Users from c:\\users."""
+    p = re.sub(r"[\\/]+", "/", str(path))
+    return p.lower() if _DRIVE.match(p) else p
+
+
+def _step_text(data):
+    """The input of a step as text, its paths with single forward slashes (in JSON a backslash is written doubled)."""
+    return re.sub(r"(?:\\\\|/)+", "/", json.dumps(data.get("input") or {}, ensure_ascii=False))
+
+
 def _reads_skill(data):
     if data.get("name") not in STEP_TOOLS:
         return False
-    text = json.dumps(data.get("input") or {}, ensure_ascii=False)
+    text = _step_text(data)
     return "/skills" in text or "SKILL.md" in text
 
 
@@ -198,15 +213,19 @@ def read_skill(st, data, candidates):
     """(tool, skill) of a step that reads a skill file inside the folder of one of the candidates (rule skill_file)."""
     if not _reads_skill(data):
         return None
-    text = json.dumps(data.get("input") or {}, ensure_ascii=False)
-    home = os.path.expanduser("~")
+    text = _step_text(data)
+    home = _folded(os.path.expanduser("~"))
     for tid in candidates:
         path = st["catalog"][tid].get("path")
         if not isinstance(path, str) or not path:
             continue
+        path = _folded(path)
         forms = {path, "~" + path[len(home):], "$HOME" + path[len(home):]} if path.startswith(home + "/") else {path}
+        drive = bool(_DRIVE.match(path))
+        if drive:   # Git Bash writes C:\Users as /c/Users
+            forms |= {"/" + p[0] + p[2:] for p in forms if _DRIVE.match(p)}
         for p in forms:
-            for m in re.finditer(re.escape(p.rstrip("/")) + r"/skills(?:/([\w.-]+))?", text):
+            for m in re.finditer(re.escape(p.rstrip("/")) + r"/skills(?:/([\w.-]+))?", text, re.I if drive else 0):
                 if m.group(1) or "SKILL.md" in text:
                     return tid, m.group(1) or "*"
     return None
@@ -226,7 +245,7 @@ def _loaded(sess, tid, info):
     if info.get("kind") == "mcp":
         return any(m.get("name") in (tid, info.get("as")) for m in kit.get("mcp") or [] if isinstance(m, dict))
     path = info.get("path")
-    return bool(path) and any(str(s.get("path") or "").startswith(path.rstrip("/") + "/")
+    return bool(path) and any(_folded(s.get("path") or "").startswith(_folded(path).rstrip("/") + "/")
                               for s in kit.get("skills") or [] if isinstance(s, dict))
 
 

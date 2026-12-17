@@ -111,6 +111,32 @@ class Suggest(unittest.TestCase):
         self.step(f"d={DESIGN}/skills; cat $d/ouch/SKILL.md")
         self.assertEqual(len(self.open_()), 1, "one advice per tool")
 
+    def test_windows_paths_of_a_skill_read_and_of_a_loaded_plugin(self):
+        # Windows: the catalog's folder and the step's path come with backslashes (in the step's JSON doubled), the ~ form
+        # with either slash; a plugin the session loaded is matched by its folder the same way
+        from unittest import mock
+        win = "C:\\Users\\x\\plugins\\shop-design"
+        tools = catalog()
+        tools["design@shop"] = {**tools["design@shop"], "path": win}
+        self.ev("catalog.loaded", tools=tools)
+        self.busy()
+        with mock.patch.object(toolsuggest.os.path, "expanduser", lambda p: "C:\\Users\\x" if p == "~" else p):
+            self.ev("turn.tool", "maps", id="t-read", name="Read", input={"file_path": "~\\plugins\\shop-design\\skills\\ouch\\SKILL.md"})
+        self.assertEqual(self.open_(), [("design@shop", "skill_file", "ouch")])
+        self.ev("session.requested", "deck", cwd="/home/x/deck", session_id="s-deck", role="agent", **OWNER)
+        self.ev("session.started", "deck")
+        self.ev("session.kit", "deck", skills=[{"name": "shop:ouch", "path": "c:\\users\\x\\plugins\\shop-design\\skills\\ouch\\SKILL.md"}],
+                mcp=[])
+        self.busy("deck")
+        self.ev("turn.tool", "deck", id="t-read2", name="Read", input={"file_path": win + "\\skills\\ouch\\SKILL.md"})
+        self.assertEqual(self.open_("deck"), [], "a plugin it has loaded is not advised")
+        # a doubled backslash of a quoted command, another case of the drive, Git Bash's /c/ form
+        for command in ('cat "C:\\\\Users\\\\x\\\\plugins\\\\shop-design\\\\skills\\\\ouch\\\\SKILL.md"',
+                        "cat c:\\users\\x\\Plugins\\shop-design\\skills\\ouch\\SKILL.md",
+                        "cat /c/Users/x/plugins/shop-design/skills/ouch/SKILL.md"):
+            self.assertEqual(toolsuggest.read_skill(self.st, {"name": "Bash", "input": {"command": command}}, ["design@shop"]),
+                             ("design@shop", "ouch"), command)
+
     def test_a_clone_elsewhere_is_reviewed_code_not_a_missing_tool(self):
         self.busy()
         self.step("cat /tmp/review/shop-design/skills/shop-design/SKILL.md")

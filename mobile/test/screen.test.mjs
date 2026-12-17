@@ -11,7 +11,9 @@ const { APP_STORE_URL, PLAY_URL, platformOf, sections, storeOf, subOf } = screen
 import { ICONS } from "../shell/icons.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const app = fs.readFileSync(path.join(here, "..", "shell", "app.js"), "utf8");
+// the shell's source as the checks read it: a Windows checkout has \r\n line ends, the checks look for \n
+const source = (name) => fs.readFileSync(path.join(here, "..", "shell", name), "utf8").replace(/\r\n/g, "\n");
+const app = source("app.js");
 const kinds = (s) => s.rows.map((r) => r.kind);
 const home = { id: "alpha", name: "Home", channel: { s: "hub.example.test", k: "k" }, path: { web: "direct", files: "direct" } };
 const work = { id: "beta", name: "Work", address: "https://hub.example.test" };
@@ -119,7 +121,7 @@ test("the sheet \"Where is the code?\" offers \"No hub yet?\" only with hubs: wi
 });
 
 test("an opened row settles its red button at its own width, however far the finger went", () => {
-  const rows = fs.readFileSync(path.join(here, "..", "shell", "rows.mjs"), "utf8");
+  const rows = source("rows.mjs");
   const open = rows.match(/function openRow\([\s\S]*?\n  \}/)?.[0] || "";
   assert.match(open, /removeProperty\("--reveal"\)/);
 });
@@ -134,7 +136,7 @@ test("errors and messages are a card above the list, not a screen of their own",
 test("every icon the shell draws is one of its Forma set", () => {
   for (const [, name] of app.matchAll(/icon\("([a-z]+)"/g)) assert.ok(ICONS.includes(name), name);
   for (const [, name] of app.matchAll(/icon: "([a-z]+)"/g)) assert.ok(ICONS.includes(name), name);
-  const screen = fs.readFileSync(path.join(here, "..", "shell", "screen.mjs"), "utf8");
+  const screen = source("screen.mjs");
   for (const [, name] of screen.matchAll(/icon: "([a-z]+)"/g)) assert.ok(ICONS.includes(name), name);
 });
 
@@ -168,7 +170,7 @@ test("a tap on the top of the sheet still sliding in counts against where it set
 });
 
 test("contrast of 4.5:1 at least: \"Remove\" on Clean's alert red, the address hint in the secondary gray", () => {
-  const page = fs.readFileSync(path.join(here, "..", "shell", "index.html"), "utf8");
+  const page = source("index.html");
   const tokens = (scope) => Object.fromEntries([...scope.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
   const light = tokens(page.slice(page.indexOf(":root {"), page.indexOf("@media (prefers-color-scheme: dark)")));
   const darkAt = page.indexOf("@media (prefers-color-scheme: dark) { :root {");
@@ -180,10 +182,10 @@ test("contrast of 4.5:1 at least: \"Remove\" on Clean's alert red, the address h
 });
 
 test("the page takes the platform's look before its first paint, by the rule app.js uses", () => {
-  const page = fs.readFileSync(path.join(here, "..", "shell", "index.html"), "utf8");
+  const page = source("index.html");
   const head = page.slice(0, page.indexOf("<style>"));
   assert.match(head, /<script src="platform\.js"><\/script>/);   // classic, in <head>: it runs before the body paints
-  const code = fs.readFileSync(path.join(here, "..", "shell", "platform.js"), "utf8");
+  const code = source("platform.js");
   const look = (cap, agent) => {
     const classes = new Set();
     new Function("window", "navigator", "document", code)({ Capacitor: cap }, { userAgent: agent },
@@ -197,7 +199,7 @@ test("the page takes the platform's look before its first paint, by the rule app
 });
 
 test("right-to-left: no padding with different left and right sides is written physically", () => {
-  const page = fs.readFileSync(path.join(here, "..", "shell", "index.html"), "utf8");
+  const page = source("index.html");
   // the safe area is physical by nature: env(safe-area-inset-left) is the screen's left, so it stays as is
   for (const [rule, top, right, bottom, left] of page.matchAll(/padding: ([\d.]+px) ([\d.]+px) ([\d.]+px) ([\d.]+px);/g)) {
     assert.equal(right, left, `${rule}: use padding-inline (${top} ${bottom})`);
@@ -207,7 +209,7 @@ test("right-to-left: no padding with different left and right sides is written p
 });
 
 test("contrast of 4.5:1 at least: a destructive answer's words on the drawn alert, in the dark too", () => {
-  const page = fs.readFileSync(path.join(here, "..", "shell", "index.html"), "utf8");
+  const page = source("index.html");
   const tokens = (scope) => Object.fromEntries([...scope.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
   const light = tokens(page.slice(page.indexOf(":root {"), page.indexOf("@media (prefers-color-scheme: dark)")));
   const darkAt = page.indexOf("@media (prefers-color-scheme: dark) { :root {");
@@ -228,7 +230,7 @@ test("contrast of 4.5:1 at least: a destructive answer's words on the drawn aler
 });
 
 test("a hub's row: the name's first line sits in the icon's middle, the marks with it, a one-line row is even", () => {
-  const page = fs.readFileSync(path.join(here, "..", "shell", "index.html"), "utf8");
+  const page = source("index.html");
   // the px of a property in the one rule with this exact selector
   const px = (selector, prop) => {
     const rule = page.match(new RegExp(`\\n {2}${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`));
@@ -275,7 +277,7 @@ test("a hub's row: the name's first line sits in the icon's middle, the marks wi
 });
 
 test("the page scrolls, and the list fades out at its edges under a fixed veil of the page's color that takes no taps", () => {
-  const page = fs.readFileSync(path.join(here, "..", "shell", "index.html"), "utf8");
+  const page = source("index.html");
   // the root scrolls: a tap on iOS's status bar takes the list back to the top
   assert.doesNotMatch(page, /\n {2}(html|body) \{[^}]*overflow(-y)?: (hidden|auto|scroll)/, "neither html nor body is a scroller of its own");
   assert.doesNotMatch(page, /mask-image/, "no mask on a scroller");
