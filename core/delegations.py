@@ -585,9 +585,9 @@ def on_turn(st, name, marker, head=None, fresh=True, now=None, also=None, ended=
     did = msg.get("for_delegation")
     if fresh and (sess.get("delegation") or sess.get("also_tasks") or sess.get("run_held")) \
             and all(_service(st["messages"].get(m) or {}) for m in also or () if isinstance(m, str)):
-        if forms.is_core(msg) and msg.get("hub_run"):
+        if taskcarry.run_turn(msg):
             # Route the command through the usual task and background-end handling below.
-            did = taskcarry.for_run(st, sess, did)
+            did = taskcarry.for_run(st, sess, msg)
         elif _service(msg) and (sess.get("delegation") or sess.get("also_tasks")):
             # A hand-in note about another session is no reply to this one's task. If the
             # turn took other lines too (also), they may be about the task.

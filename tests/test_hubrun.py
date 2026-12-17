@@ -136,9 +136,9 @@ class Fold(unittest.TestCase):
         self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
         self.assertNotIn("for_delegation", self.told()[-1])
 
-    def assignment(self, text):
-        seq = self.ok("delegation.created", data={"session": "maps", "for_session": "other", "context": text,
-                                                  **session("other")})
+    def assignment(self, text, setter="other"):
+        seq = self.ok("delegation.created", data={"session": "maps", "for_session": setter, "context": text,
+                                                  **session(setter)})
         self.ok("turn.started", "maps", {"marker": f"m{seq}"})
         return f"d{seq}"
 
@@ -282,6 +282,104 @@ class Fold(unittest.TestCase):
 
     def restore(self):
         self.st = reducer.replay([ev(self.seq, "core.snapshot", data={"state": self.st}, ts=self.now)])
+
+    def read_outcome_after_draft(self, rid):
+        draft = self.assignment("draft")
+        self.finish("")
+        seq = self.ok("core.run_ended", rid, {"code": 1, "reason": "exit"})
+        self.ok("turn.started", "maps", {"marker": f"m{seq}"})
+        return draft
+
+    def continue_turn(self, cause):
+        if cause == "limit":
+            resets = self.now + 60
+            self.ok("account.limits", data={"status": "rejected", "type": "five_hour",
+                                            "windows": {"five_hour": {"used": 1, "resets": resets}}, **OWNER})
+            self.ok("turn.result", "maps", {"is_error": True, "text": "You've hit your session limit"})
+            self.restore()
+            self.ok("session.limit_reset", "maps", {"channel": "core", "resets": resets}, ts=resets + 20)
+        else:
+            self.ok("session.exited", "maps", {"why": "reconcile"})
+            self.assertTrue(self.st["sessions"]["maps"]["resume_due"])
+            self.restore()
+            self.ok("session.started", "maps", {"session_id": "s-maps"})
+        mid = self.st["sessions"]["maps"]["resume"]
+        go = self.st["messages"][mid]
+        self.assertEqual((go["cause"], go["state"]), (cause, "typing"))
+        self.assertNotIn("hub_run", go)   # a continuation is not another delivery of the outcome
+        self.ok("turn.started", "maps", {"marker": mid})
+        return go
+
+    def cut_unrelated_outcome(self, *cuts):
+        seq = self.ok("message.received", data={"to": "maps", "text": "check the input", **OWNER})
+        self.ok("turn.started", "maps", {"marker": f"m{seq}"})
+        rid = self.start()
+        self.finish("checking")
+        draft = self.read_outcome_after_draft(rid)
+        for cause in cuts:
+            go = self.continue_turn(cause)
+            self.assertEqual(go.get("re"), f"m{seq}")
+            self.assertNotIn("for_delegation", go)
+        self.finish("input missing")
+        self.assertEqual(self.st["delegations"][draft]["state"], "working")
+        self.assertEqual(self.answers(draft), [])
+        self.resume("draft ready")
+        self.assertEqual(self.answers(draft), ["draft ready"])
+        self.assert_resumed()
+        outcome, = [m for m in self.st["messages"].values() if m.get("hub_run") == rid]
+        self.assertEqual(outcome["state"], "delivered")
+        self.assertEqual(sum(a["do"] == "type" and a["message"] == outcome["id"] for a in self.acts), 1)
+
+    def test_limit_reset_on_an_unrelated_outcome_leaves_the_draft_for_its_own_turn(self):
+        self.cut_unrelated_outcome("limit")
+
+    def test_restart_on_an_unrelated_outcome_leaves_the_draft_for_its_own_turn(self):
+        self.cut_unrelated_outcome("restart")
+
+    def test_the_continuation_of_an_outcome_can_itself_be_cut(self):
+        self.cut_unrelated_outcome("restart", "limit", "restart")
+
+    def test_an_empty_continuation_of_an_outcome_does_not_pin_its_parent_over_the_draft(self):
+        parent = self.assignment("check the input")
+        rid = self.start()
+        self.finish("")
+        draft = self.read_outcome_after_draft(rid)
+        self.continue_turn("restart")
+        self.finish("")
+        self.resume("draft ready")
+        self.assertEqual(self.answers(draft), ["draft ready"])
+        self.assertEqual(self.answers(parent), [])
+        self.answer_reminder(parent, "input missing")
+        self.assertEqual(self.answers(parent), ["input missing"])
+        self.assert_resumed()
+
+    def test_an_outcome_continues_its_parent_and_an_ordinary_turn_continues_its_own_task(self):
+        for cause in ("limit", "restart"):
+            for command in (True, False):
+                with self.subTest(cause=cause, command=command):
+                    self.setUp()
+                    self.ok("session.requested", "lead", {"session_id": "s-lead", "cwd": "/w", **OWNER})
+                    self.ok("session.started", "lead", {"session_id": "s-lead"})
+                    if command:
+                        active = self.assignment("check the input", setter="lead")
+                        rid = self.start()
+                        self.finish("")
+                        draft = self.read_outcome_after_draft(rid)
+                    else:
+                        rid, = self.unrelated_runs()
+                        draft = self.read_outcome_after_draft(rid)
+                        self.finish("done checking")
+                        active = self.assignment("check the input", setter="lead")
+                    go = self.continue_turn(cause)
+                    self.assertEqual(go.get("for_delegation"), active)
+                    before = set(self.st["messages"])   # the limit itself notifies the setter of the stop
+                    self.finish("input missing")
+                    self.assertEqual(self.answers(draft), [])
+                    self.resume("draft ready")
+                    self.assertEqual([(m["task"], m["session"], m["text"].splitlines()[0])
+                                      for mid, m in self.st["messages"].items() if mid not in before and m.get("task")],
+                                     [(active, "lead", "input missing"), (draft, "other", "draft ready")])
+                    self.assert_resumed()
 
     def test_a_second_late_run_preserves_both_tasks_in_order_across_a_snapshot(self):
         one, two = self.unrelated_runs(2)

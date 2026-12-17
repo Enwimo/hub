@@ -2,6 +2,24 @@
 from core import forms
 
 
+def address(msg, task):
+    """A continuation or a new command answers its task, otherwise the owner's message."""
+    if task:
+        return {"for_delegation": task}
+    re_ = msg["id"] if msg.get("from_owner") else msg.get("re")
+    return {"re": re_} if re_ else {}
+
+
+def cut_fields(cut):
+    """Copy only the cut turn's routing fields into the core's continuation."""
+    return {k: cut[k] for k in ("re", "for_delegation", "run_continuation") if cut.get(k)}
+
+
+def run_turn(msg):
+    """The outcome itself or a continuation, including after another cut."""
+    return bool(msg.get("hub_run") or msg.get("run_continuation")) and forms.is_core(msg)
+
+
 def _open(st, sess, ids):
     """A closed, handed-in or reassigned task cannot be resumed from a hold."""
     return [did for did in ids if (st["delegations"].get(did) or {}).get("session") == sess["name"]
@@ -49,15 +67,18 @@ def resume(st, sess, marker, msg, fresh, service):
         plain = marker and not forms.is_core(msg) and not any(msg.get(k) for k in ("for_delegation", "task", "delegation"))
         if fresh or plain:
             _resume_service(st, sess)
-    if fresh and sess.get("run_held") and not service and not msg.get("hub_run"):
+    if fresh and sess.get("run_held") and not service and not run_turn(msg):
         _resume_run(st, sess, msg)
 
 
-def for_run(st, sess, did):
-    """A queued outcome gets only its still-working parent."""
-    parent = st["delegations"].get(did)
-    if not parent or parent["session"] != sess["name"] or parent["state"] != "working":
-        did = None
+def for_run(st, sess, msg):
+    """A queued outcome gets only its still-working parent. On a continuation
+    the cut itself may have stopped that task, so on_turn handles it as usual."""
+    did = msg.get("for_delegation")
+    if msg.get("hub_run"):
+        parent = st["delegations"].get(did)
+        if not parent or parent["session"] != sess["name"] or parent["state"] != "working":
+            did = None
     _set_aside(sess, did)
     return did
 
@@ -66,7 +87,7 @@ def empty_result(st, sess, did):
     """Only an empty command outcome leaves its parent open without pinning
     it over the waiting task. A reminder or an owner's answer still carries."""
     head = st["messages"].get(sess.get("turn_head")) or {}
-    if sess.get("run_held") and head.get("hub_run") and head.get("for_delegation") == did:
+    if sess.get("run_held") and run_turn(head) and head.get("for_delegation") == did:
         return
     if sess.get("delegation"):
         sess.setdefault("also_tasks", []).append(did)
