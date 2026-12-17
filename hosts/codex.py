@@ -67,8 +67,8 @@ import uuid
 
 import platforms
 from core import codexcli, codexthreads, i18n, perms
-from hosts import (codex_cmds, codex_items, codex_liaison, codex_life, codex_limits, codex_mcp, codex_rules,
-                   codex_set)
+from hosts import (codex_cmds, codex_defaults, codex_items, codex_liaison, codex_life, codex_limits, codex_mcp,
+                   codex_rules, codex_set)
 from hosts.codex_items import TOOL_NAMES, answer as _answer, tool as _tool, tool_result as _tool_result  # noqa: F401
 from hosts.codex_set import CONFIG, KEEP_TABLES, write_config  # noqa: F401 — their place is codex_set
 from hosts.common import existing_cwd
@@ -355,7 +355,6 @@ class CodexHost(StreamHost):
         return home, account
 
     def pick(self, model, effort):
-        from hosts import codex_defaults
         return codex_defaults.pick(self, model, effort)
 
     # --- the Codex thread at the host: core session id -> thread id ---------------------------------------------------

@@ -881,12 +881,15 @@ models. An empty value clears that default alone. An older server omits the rows
 On each start or resume the Codex host reads the current defaults. A session's explicit model or effort wins
 independently. The usual effort fitting still applies. Editing a default leaves running processes alone.
 
-When a native Codex subagent starts, the existing PreToolUse hook fills missing model and effort arguments
-from the calling thread. If the call specifies a model, the hook adds the parent's effort only when the current
-local Codex model list includes that level for that model. A missing or stale list, an unknown model or an
-unsupported level leaves that call unchanged. The hook never refreshes the list. Explicit arguments and the
-role stay in place. A full history fork, a follow-up or an unavailable or unrecognized local thread index leaves
-the call entirely to Codex.
+When a native Codex subagent starts, the PreToolUse hook fills missing model and effort arguments from the
+calling thread. This applies both to a fresh start (`fork_turns: "none"`) and to a full history fork
+(`"all"`, an omitted `fork_turns` or a legacy turn count such as `"3"`). The hook preserves the history
+selection, role and explicit arguments. Codex still applies the role's own settings.
+
+If the call names a model, the hook adds the parent's effort only when the last local Codex model list
+includes that level for that model. The hook uses the list even when the page is due to refresh it and
+never starts a refresh itself. A missing or damaged list, an unknown model or an unsupported level leaves
+that call unchanged. Follow-ups and calls without a readable, compatible local thread index pass through unchanged.
 
 ### Codex accounts: a Codex pool module (Module API 2.10, experiment)
 

@@ -1,6 +1,5 @@
 """Fill missing native spawn arguments from the calling Codex thread, when its local index is available."""
 import contextlib
-import math
 import os
 from pathlib import Path
 import re
@@ -24,18 +23,17 @@ def parent_pair(state, hook):
 
 
 def supports(state, model, effort):
-    """Only a current local model/list can confirm the level. Never start a catalog refresh in the hook."""
+    """Use the last local model list. The page's refresh interval does not expire its answers."""
     from core import engines, modellist
-    models, ts = modellist.read(state, engines.CODEX)
-    if not models or not math.isfinite(ts) or modellist.stale(state, engines.CODEX, ts):
+    if not isinstance(model, str) or not model:  # levels_of would look up the default model
         return False
-    return any(m["id"] == model and effort in m["efforts"] for m in models)
+    return effort in (modellist.levels_of(state, engines.CODEX, model) or ())
 
 
 def inherit(hook, tool, args):
-    """Leave forks, existing branches, complete pairs and unverifiable calls to Codex."""
+    """Fill missing settings regardless of history. Leave follow-ups and complete pairs to Codex."""
     name = tool.lower().removeprefix("functions.").removeprefix("collaboration").lstrip("._:")
-    if name not in ("spawn_agent", "agent") or not isinstance(args, dict) or args.get("fork_turns") == "all":
+    if name not in ("spawn_agent", "agent") or not isinstance(args, dict):
         return None
     model = args.get("model")
     if model is not None and args.get("reasoning_effort") is not None:

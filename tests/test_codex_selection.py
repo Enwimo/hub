@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -190,10 +191,20 @@ class Native(Base):
         db.commit()
         self.assertEqual(self.hook()["updatedInput"]["reasoning_effort"], "low")
 
-    def test_explicit_pair_full_fork_and_followups_use_the_native_path(self):
+    def test_history_does_not_change_which_parent_settings_are_inherited(self):
         self.database()
-        self.assertFalse(self.hook(model="sample-future", reasoning_effort="low"))
-        self.assertFalse(self.hook(fork_turns="all"))
+        # MultiAgentV2 defaults to all and accepts old turn counts as strings.
+        for history in ({}, {"fork_turns": "all"}, {"fork_turns": "3"}, {"fork_turns": "none"}):
+            for selection in ({}, {"model": "sample-a"}, {"reasoning_effort": "high"}):
+                with self.subTest(history=history, selection=selection):
+                    out = self.hook(agent="child", agent_type="worker", **history, **selection)
+                    self.assertEqual(out.get("updatedInput"), {
+                        "message": "test", "task_name": "sub", "agent_type": "worker", **history,
+                        "model": "sample-future", "reasoning_effort": "low", **selection})
+            self.assertFalse(self.hook(model="sample-future", reasoning_effort="low", **history))
+
+    def test_followups_use_the_native_path(self):
+        self.database()
         for tool in ("collaborationfollowup_task", "send_message", "send_input", "resume_agent", "other_agent"):
             self.assertFalse(self.hook(tool, target="child"))
 
@@ -213,6 +224,21 @@ class Native(Base):
         self.assertEqual(self.hook(model="gpt-5.5").get("updatedInput"), {
             "message": "test", "task_name": "sub", "model": "gpt-5.5", "reasoning_effort": "high"})
 
+    def test_an_old_list_still_confirms_supported_effort_without_refreshing(self):
+        self.database()
+        path = Path(modellist.path(self.state, "codex"))
+        models = [*MODELS, {"id": "gpt-5.5", "efforts": ["low", "medium", "high", "xhigh"], "effort": "medium"}]
+        fetch = self.enterContext(mock.patch("core.codexcli.fetch_models", return_value=[]))
+        for ts in (time.time() - 20 * 60, 1):
+            with self.subTest(ts=ts):
+                path.write_text(json.dumps({"ts": ts, "models": models}), encoding="utf-8")
+                self.assertEqual(self.hook(model="gpt-5.5").get("updatedInput"), {
+                    "message": "test", "task_name": "sub", "model": "gpt-5.5", "reasoning_effort": "high"})
+                self.assertFalse(self.hook(model="small"))
+                self.assertFalse(self.hook(model="unlisted"))
+                self.assertFalse(self.hook(model="gpt-5.5", reasoning_effort="low"))
+        fetch.assert_not_called()
+
     def test_unknown_model_or_unavailable_levels_leave_the_spawn_untouched(self):
         self.database()
         for model in ("unlisted", ""):
@@ -221,7 +247,7 @@ class Native(Base):
         modellist.write(self.state, "codex", [{"id": "sample-a", "efforts": []}])
         self.assertFalse(self.hook(model="sample-a"))
         path = Path(modellist.path(self.state, "codex"))
-        for ts in (1, "NaN", 10**400):
+        for ts in ("NaN", 10**400):
             with self.subTest(ts=ts):
                 path.write_text(json.dumps({"ts": ts, "models": MODELS}), encoding="utf-8")
                 self.assertFalse(self.hook(model="sample-a"))
@@ -272,7 +298,7 @@ class Native(Base):
                                                   "model": "new-model", "reasoning_effort": "ultra"})
         self.assertFalse(self.hook(agent="child"))
         self.assertFalse(self.hook(agent="child", fork_turns="all"))
-        self.assertFalse(self.hook(fork_turns="all", model="sample-a"))
+        self.assertFalse(self.hook(fork_turns="all", model="sample-a"))  # no ultra on sample-a
 
     def test_unreadable_or_corrupt_index_does_not_change_the_call(self):
         self.index.write_bytes(b"corrupt")
@@ -280,7 +306,7 @@ class Native(Base):
         with mock.patch.object(sqlite3, "connect", side_effect=sqlite3.OperationalError("unavailable")):
             self.assertFalse(self.hook(reasoning_effort="low"))
         with mock.patch.object(sqlite3, "connect", side_effect=AssertionError("unexpected index access")):
-            self.assertFalse(self.hook(fork_turns="all"))
+            self.assertFalse(self.hook(fork_turns="all", model="sample-a", reasoning_effort="low"))
             self.assertFalse(self.hook(model="sample-future", reasoning_effort="high"))
 
     def test_existing_denials_win(self):
