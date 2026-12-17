@@ -29,9 +29,9 @@ their yes. A secret in a local transcript is not a leak; never write one into ch
 [--tools id,id]` — own copy, result to you, then it sleeps; slots per the hub's parallelism; small things — yourself.
 **Task record** — every task has one (number dN — in its text): read `hub task show [dN|name]`, add context, decisions,
 what's done as you go — `hub task note [dN|name] "<what>"`; the statement — `hub task head <dN> --sha <from show> "…"`.
-**Waiting for someone or something** — know what will wake you. A question or a wait holds only its part: do the
-rest now, then say what waits for whom. Task replies arrive automatically. If only those remain, end the turn without
-polling or `hub waiting`. For a reply to a plain `hub send` or from the owner, `hub waiting "<it>"` and end the turn.
+**Waiting for someone or something** — what wakes you? A question or a wait holds only its part: do the rest now, then
+say what waits for whom. Only task replies left? The hub ends the turn without polling or `hub waiting`. Other sessions,
+including executors, and all awaiting the owner or a plain `hub send` reply run `hub waiting "<it>"` and end the turn.
 A person or an outside service (Jira, review, Teams, mail, CI) — `hub wait "<who, where to check>"`. CI over ~10 min —
 the same or a `--check` job. A background job (run_in_background, Monitor) reports — don't poll its `.output` in a loop.
 Work that ends by itself, over 2 h, past a hub restart or on Codex over ~5 min — `hub run` (shorter commands including
