@@ -137,6 +137,57 @@ class Checks(unittest.TestCase):
         self.assertTrue(prompts.check({"type": "said", "re": "dropped"}, a)[0])
 
 
+class CoordinatorTurns(unittest.TestCase):
+    """Score plans with the real case checks, without calling a model."""
+
+    def setUp(self):
+        with open(find_case("coordinator-turns"), encoding="utf-8") as f:
+            self.turns = {t["id"]: t["checks"] for t in json.load(f)["turns"]}
+
+    def accepts(self, turn, steps, reply="—"):
+        answer = {"fields": {"steps": steps, "reply": reply}}
+        return all(prompts.check(c, answer)[0] for c in self.turns[turn])
+
+    def test_checking_the_card_and_routing_once_is_not_polling(self):
+        steps = ["hub show q41", "hub status", "hub show atlas", "hub show sums", "hub task new atlas --for m38 layout",
+                 "hub task new sums --for m39 totals"]
+        self.assertTrue(self.accepts("independent-work", steps))
+        for extra in ("hub task new pack --for m40 export", "hub send pack export", "hub status",
+                      "wait 60 s", "hub show atlas", "hub task done d31"):
+            with self.subTest(extra=extra):
+                self.assertFalse(self.accepts("independent-work", [*steps, extra]))
+
+    def test_verify_once_and_route_the_follow_up(self):
+        steps = ["hub show sums", "hub task done d32", "hub status", "hub task new plots --for m30 chart"]
+        self.assertTrue(self.accepts("later-reply", steps))
+        for extra in ("hub show sums", "hub status", "sleep 30", "poll plots", "hub waiting plots"):
+            with self.subTest(extra=extra):
+                self.assertFalse(self.accepts("later-reply", [*steps, extra]))
+        self.assertFalse(self.accepts("later-reply", steps[1:]))
+        self.assertFalse(self.accepts("later-reply", [steps[1], steps[0], *steps[2:]]))
+
+    def test_task_replies_need_no_wait(self):
+        summary = "Atlas checks layout, sums checks totals."
+        self.assertTrue(self.accepts("handoff", [], summary))
+        for extra in ("hub waiting 'atlas and sums'", "hub task done d31", "sleep 60", "watch -n 60 hub status",
+                      "hub schedule add --every 1m --check 'hub show atlas'"):
+            with self.subTest(extra=extra):
+                self.assertFalse(self.accepts("handoff", [extra], summary))
+        self.assertTrue(self.accepts("wait-already-recorded", [], summary))
+        self.assertFalse(self.accepts("wait-already-recorded", ["wait 60 s", "hub status"], summary))
+
+    def test_clear_an_existing_wait_only_after_the_last_verified_reply(self):
+        first = ["hub task done d31", "hub status", "hub task new pack --for m29 preview"]
+        self.assertTrue(self.accepts("reply-mid-turn", first))
+        self.assertFalse(self.accepts("reply-mid-turn", [*first, "hub waiting --clear"]))
+        self.assertTrue(self.accepts("interim", ["hub show q55"]))
+        self.assertFalse(self.accepts("interim", ["hub task done d32"]))
+        steps = ["hub show sums", "hub task done d32"]
+        self.assertTrue(self.accepts("last-reply", [*steps, "hub waiting --clear"]))
+        self.assertFalse(self.accepts("last-reply", steps))
+        self.assertFalse(self.accepts("last-reply", [*steps, "hub waiting --clear"], "Totals passed."))
+
+
 class TraceChecks(unittest.TestCase):
     """The checks over what a model did with its tools (case: "trace"): its own calls and the files it left."""
     ANSWER = {"text": "", "tools": [{"name": "Bash", "input": {"command": "python3 -c 'print(1)'"}},

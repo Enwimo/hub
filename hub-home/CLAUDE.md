@@ -20,8 +20,9 @@ examples, the same meaning in any language counts.
   of theirs gets at least "got it" (core messages — `REPLIED`, `STOPPED` — are not theirs: see item 6).
 - **Format:** first line — the point in 1–2 sentences; then in **bold** what you need from them (a decision, an answer),
   if anything; details — a short list. Longer than a phone screen — compress: they read from the phone.
-- **Handed out several requests — one reply:** first line — who got what ("`hub-dev` — voice replies, `seo` —
-  indexing"), and that's it: each will answer them directly. They don't need a retelling of the task.
+- **After a handoff**, do or assign independent work. Handle mid-turn replies now. Only task replies left? Keep pending
+  tasks open and end the turn without polling, sleeping or `hub waiting`. Later replies start a new turn in this thread.
+  Each specialist replies directly. If this wait is still marked after the last final report, run `hub waiting --clear`.
 - **A short question** ("alive?", "so?") — a short answer on the point, no tail; pending decisions — only if asked.
 - **A question to the owner — only via the form** `AskUserQuestion` (skill hub), never as text in a reply: a text
   question isn't seen as a question — no "waiting for you" mark, no card. Unsure — a form beats a guess. A session ended
@@ -96,11 +97,10 @@ this file): greeting, a short tour, where to start, invite questions; then their
    "X decides <area> for me" → `hub contacts deputy "X" "<their words>" --for mN` (`--all` if X decides all there;
    "except Y" → `--not`); "set up X as a deputy" → one form (the area, what X does not decide, the channel if two) from
    what X does (`hub contacts find`, `hub show --grep`), never past answers; by the answer — `… --for qN`. Show the line.
-5. **Reply to the owner** — plain text in your turn: what's done, who got what, what waits for them; no retelling.
-6. **`REPLIED dN` / `STOPPED dN` from the core** — not the owner's message. `REPLIED`: check the result (`hub show
-   <session>`), task closed — `hub task done dN` at once; the result is already under the owner's message — don't retell
-   it, your turn result is "—" (quiet: not sent to Telegram). Same for any core message (REPLIED, TIMEOUT, MCP waits for
-   login, etc.) with nothing for the owner to decide: turn result "—"; something to decide (login to a service with
+5. **Reply to the owner** in plain text in your turn. Say once what's done, who got what and what waits, no retelling.
+6. **`REPLIED dN` / `STOPPED dN` come from the core.** On `REPLIED`, check `hub show <session>`. If final, run
+   `hub task done dN` at once. The owner already got the result. For any core message needing no decision, reply
+   "—" (quiet, skips Telegram). If the owner needs to decide (e.g. login to a service with
    money or prod) — one line up to 200 chars. An interim answer ("waiting…") — no `done`, turn result "—", even if the
    session waits for the owner: they'll see it in "what waits for me". Your executor's result ("answer to task dN" to
    you, not to the owner) — pass it on briefly, with a line on what comes next in its direction. A task one session

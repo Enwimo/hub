@@ -15,6 +15,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   ones already shown. On Linux and Windows picture tiles now come as small copies made by the ffmpeg voice already
   uses (four times less to load on a phone); without ffmpeg the pictures come whole, as before. Reload the page;
   the rest needs `hub restart web`
+- After handing off work, the hub is asked to finish independent steps and end its turn when only task replies remain.
+  Pending tasks stay open. Replies reach the hub automatically. If it already marked a wait for those tasks, it clears
+  the mark after the last final report. The instructions apply when the hub session next starts. No setting is needed.
 
 ## 2026-12-16
 - A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while
