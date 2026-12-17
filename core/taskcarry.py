@@ -37,13 +37,21 @@ def _resume_service(st, sess):
             sess.setdefault("also_tasks", []).extend(rest)
 
 
-def _set_aside(sess, did):
+def _set_aside(st, sess, did):
     """Keep earlier holds first. A command or a reminder can take one task
     while a later empty turn has left another to resume."""
     carried = [*sess.pop("run_held", []), sess.pop("delegation", None), *sess.pop("also_tasks", [])]
-    held = [task for task in dict.fromkeys(carried) if task and task != did]
+    held = _open(st, sess, [task for task in dict.fromkeys(carried) if task and task != did])
     if held:
         sess["run_held"] = held
+
+
+def forget(sess, did):
+    """A closed task no longer waits for a turn. A departing executor drops all holds."""
+    if sess and sess.get("run_held"):
+        held = [task for task in sess.pop("run_held") if did is not None and task != did]
+        if held:
+            sess["run_held"] = held
 
 
 def _resume_run(st, sess, msg):
@@ -55,7 +63,7 @@ def _resume_run(st, sess, msg):
     if not target and not sess.get("delegation"):
         target = held[0]
     if target in held:
-        _set_aside(sess, target)
+        _set_aside(st, sess, target)
         # A reply on the intervening turn may have pinned another task.
         sess["delegation"] = sess["last_task"] = target
 
@@ -72,14 +80,20 @@ def resume(st, sess, marker, msg, fresh, service):
 
 
 def for_run(st, sess, msg):
-    """A queued outcome gets only its still-working parent. On a continuation
-    the cut itself may have stopped that task, so on_turn handles it as usual."""
+    """An outcome keeps its own task, including a follow-up waiting for background work."""
+    from core.delegations import BG_HOLDING
     did = msg.get("for_delegation")
-    if msg.get("hub_run"):
+    if rid := msg.get("hub_run"):
+        # An outcome created after a reply has no task label (_chain_now).
+        # Keep the current task only if this very run started on it.
+        if not did:
+            run = (st.get("hub_runs") or {}).get(rid) or {}
+            if run.get("session") == sess["name"] and run.get("for_delegation") == sess.get("delegation"):
+                did = run.get("for_delegation")
         parent = st["delegations"].get(did)
-        if not parent or parent["session"] != sess["name"] or parent["state"] != "working":
+        if not parent or parent["session"] != sess["name"] or parent["state"] not in BG_HOLDING:
             did = None
-    _set_aside(sess, did)
+    _set_aside(st, sess, did)
     return did
 
 

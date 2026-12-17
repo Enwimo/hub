@@ -739,12 +739,11 @@ ASK_WINDOW = 24 * 3600   # an answer later than this after the question is a let
 
 
 def forget(sess, did=None):
-    """The executor's open questions of task did (all of them, did None) end: the task closed, the executor left."""
-    asked = (sess or {}).get("questions") or {}
-    for who in [w for w in asked if did is None or asked[w]["task"] == did]:
-        del asked[who]
-    if not asked and sess:
-        sess.pop("questions", None)
+    """Drop the closed task's holds and questions, or all of them when the executor leaves."""
+    taskcarry.forget(sess, did)
+    asked = (sess or {}).pop("questions", None) or {}
+    if did is not None and (left := {who: q for who, q in asked.items() if q["task"] != did}):
+        sess["questions"] = left
 
 
 def asked_back(st, sess, data):

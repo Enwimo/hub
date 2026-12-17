@@ -4,7 +4,7 @@ when the session goes, the session kept from sleep while its run goes and not ke
 import tests  # noqa: F401 — keep this machine's settings out
 import unittest
 
-from core import guards, hubrun, parking, reducer, views
+from core import delegations, guards, hubrun, parking, reducer, views
 
 T0 = 1_000_000.0
 
@@ -250,6 +250,85 @@ class Fold(unittest.TestCase):
         did = self.assignment("check the input")
         self.late_outcome(self.start(), "input missing")
         self.assertEqual(self.answers(did), ["input missing"])
+        self.assert_resumed()
+
+    def outcome_during_wait(self, *, queued, stopped=False):
+        self.st["sessions"]["maps"].update(role="executor", raised_by="other")
+        did = self.assignment("check the input")
+        rid = self.start()
+        if queued:   # the outcome is addressed while working, but read after the first reply
+            seq = self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
+            self.assertEqual(self.st["messages"][f"m{seq}"]["for_delegation"], did)
+        self.ok("turn.stopped", "maps")
+        self.ok("turn.result", "maps", {"text": "failed" if stopped else "plan", "is_error": stopped})
+        self.ok("turn.started", "maps")
+        self.ok("session.background", "maps", {"id": "bw1", "kind": "bash", "title": "build"})
+        self.finish("waiting for build")
+        task = self.st["delegations"][did]
+        self.assertEqual(task["state"], "stopped" if stopped else "replied")
+        self.assertEqual(task["bg_held"]["lines"], ["waiting for build"])
+        if not queued:   # the run still names its parent even when the outcome has no task label
+            seq = self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
+        self.ok("turn.started", "maps")   # a wake on the held task before the queued line is read
+        self.assertEqual(self.st["sessions"]["maps"]["delegation"], did)
+        self.ok("session.background", "maps", {"tasks": []})
+        self.ok("turn.started", "maps", {"marker": f"m{seq}", "notice": {"ended": ["bw1"]}})
+        self.ok("session.background", "maps", {"id": "bw2", "kind": "bash", "title": "review"})
+        second = self.st["sessions"]["maps"]["background"]["bw2"]
+        self.finish("waiting for review")
+        return did, second
+
+    def test_an_answered_tasks_own_outcome_keeps_the_next_wait_until_it_ends(self):
+        for queued in (True, False):
+            with self.subTest(queued=queued):
+                self.setUp()
+                did, second = self.outcome_during_wait(queued=queued)
+                self.assertEqual((second.get("task"), self.answers(did)), (did, ["plan"]))
+                self.assertEqual(self.st["delegations"][did]["bg_held"]["bg"], ["bw2"])
+                self.ok("session.background", "maps", {"tasks": []})
+                self.ok("turn.started", "maps", {"notice": {"ended": ["bw2"]}})
+                self.finish("review ready")
+                report = "waiting for build\n\nwaiting for review\n\nreview ready"
+                self.assertEqual(self.st["delegations"][did]["reply"], report)
+                self.assertEqual([(m["session"], m["task"]) for m in self.st["messages"].values()
+                                  if "waiting for build" in m["text"]], [("other", did)])
+                self.assertNotIn("bg_held", self.st["delegations"][did])
+                self.assert_resumed()
+
+    def test_an_outcome_wait_on_a_stopped_task_releases_once_at_the_deadline(self):
+        did, second = self.outcome_during_wait(queued=True, stopped=True)
+        self.assertEqual(second.get("task"), did)
+        due = self.now + delegations.BG_HOLD
+        self.assertIn(due, [at for at, name, _ in reducer.pending_timers(self.st) if name == did])
+        self.assertFalse(any("waiting for build" in m["text"] for m in self.st["messages"].values()))
+        self.ok("timer.fired", did, ts=due)
+        self.ok("timer.fired", did, ts=due + 1)
+        self.assertEqual([(m["session"], m["task"]) for m in self.st["messages"].values()
+                          if "waiting for build\n\nwaiting for review" in m["text"]], [("other", did)])
+        self.assertNotIn("bg_held", self.st["delegations"][did])
+        self.assert_resumed()
+
+    def test_a_handed_in_parent_is_not_left_on_hold_after_done_and_removal(self):
+        did, _ = self.outcome_during_wait(queued=True)
+        self.ok("session.background", "maps", {"tasks": []})
+        self.ok("delegation.done", did, session("other"))
+        after_done = self.st["sessions"]["maps"].get("run_held")
+        self.ok("session.ended", "maps", {"reason": "prompt_input_exit"})
+        self.ok("session.remove_requested", "maps", OWNER)
+        self.assertEqual(self.st["sessions"]["maps"]["state"], "removed")
+        self.assertEqual((after_done, self.st["sessions"]["maps"].get("run_held")), (None, None))
+
+    def test_closing_one_held_task_leaves_the_other_to_resume(self):
+        one, two = self.unrelated_runs(2)
+        first = self.assignment("first draft")
+        self.late_outcome(one, "check one")
+        second = self.assignment("second draft")
+        self.late_outcome(two, "check two")
+        self.ok("delegation.done", first, session("other"))
+        self.assertEqual(self.st["sessions"]["maps"]["run_held"], [second])
+        self.resume("second draft ready")
+        self.assertEqual(self.answers(first), [])
+        self.assertEqual(self.answers(second), ["second draft ready"])
         self.assert_resumed()
 
     def test_an_urgent_task_carried_along_does_not_get_the_commands_reply(self):
