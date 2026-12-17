@@ -355,14 +355,8 @@ class CodexHost(StreamHost):
         return home, account
 
     def pick(self, model, effort):
-        """(model, effort) of Codex for a launch: codex/<model> — that one; on a hub on Codex any other (sonnet, opus — the
-        executor pairs of --work, the settings' model) — the hub's model: those are Claude names Codex does not know; the
-        session's own effort (hub session effort, the page, an executor pair) holds, otherwise the hub's."""
-        if is_codex(model):
-            return model[len(PREFIX):], effort or self.default_effort
-        if self.all_sessions:
-            return self.default_model, effort or self.default_effort
-        return None, effort
+        from hosts import codex_defaults
+        return codex_defaults.pick(self, model, effort)
 
     # --- the Codex thread at the host: core session id -> thread id ---------------------------------------------------
     # (core/codexthreads: the map's one reader and its format)

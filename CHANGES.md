@@ -6,6 +6,10 @@ The "### For sessions" subsection under a date is what changed for the sessions 
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
 ## 2026-12-16
+- Settings → Advanced → Sessions now lets you set the shared Codex model and effort independently. A session
+  reads each default on its next start or resume. New native subagents inherit missing values from their
+  immediate parent when the local thread index is available. If you name a model, it inherits the effort only
+  when the current Codex model list confirms support. Restart the hub after updating.
 - A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while
   Windows still held the message's file). The core now notes which waiting file each message came from and skips that
   file when it starts again; two sends of the same text still arrive as two messages. A file the disk failed to read
