@@ -827,8 +827,11 @@ class About(Delegating):
         self.assertIsNone(self.ev("delegation.created", session="notes-ci", for_session="docs", context="other",
                                   **by("docs")))
         other = f"d{self.seq}"
-        self.turn("notes-ci", f"m{self.seq}", "other report")
+        message = f"m{self.seq}"
+        self.turn("notes-ci", message, "other report")
         self.assertIn(f'--about <{self.first["id"]}>', self.refused(other))
+        self.assertIsNone(self.ev("delegation.done", other, **by("docs")))
+        self.assertIn(f'hub send notes-ci --about <{self.first["id"]}>', self.refused(message))
 
     def test_closed_task_needs_a_wake_and_is_not_suggested_for_send(self):
         did = self.first["id"]
@@ -847,10 +850,33 @@ class About(Delegating):
         did = self.first["id"]
         other = self.carried_task()
         self.assertIsNone(self.ev("delegation.done", did, **by("notes")))
-        why = self.refused(did)
-        self.assertIn(f"hub session wake notes-ci --about <{did}>", why)
-        self.assertNotIn(other, why)
+        for about in (did, self.first["message"]):
+            with self.subTest(about=about):
+                why = self.refused(about)
+                self.assertIn(f"hub session wake notes-ci --about <{did}>", why)
+                self.assertNotIn(other, why)
         self.assertIn(f"hub send notes-ci --about <{other}>", self.refused(self.run_id))
+
+    def test_owner_message_suggests_the_closed_task_until_an_open_task_shares_it(self):
+        self.assertIsNone(self.ev("message.received", to="notes", text="check the build", **OWNER))
+        word = f"m{self.seq}"
+        task = {"session": "notes-ci", "for_session": "notes", "for": word, **by("notes")}
+        self.assertIsNone(self.ev("delegation.created", **task))
+        closed = f"d{self.seq}"
+        self.turn("notes-ci", f"m{self.seq}", "initial report")
+        self.carried_task()   # unrelated work keeps the executor awake when this task closes
+        self.assertIsNone(self.ev("delegation.done", closed, **by("notes")))
+        self.assertIn(f"hub session wake notes-ci --about <{closed}>", self.refused(word))
+
+        self.assertIsNone(self.ev("delegation.created", **task))
+        active = f"d{self.seq}"
+        self.turn("notes-ci", f"m{self.seq}", "")
+        since = self.seq
+        mid = self.send(about=word)
+        self.assertEqual(self.st["messages"][mid]["about"], active)
+        self.turn("notes-ci", mid, "build verified")
+        self.assertEqual([m.get("task") for m in self.to("notes", since)], [active])
+        self.assertEqual(self.st["delegations"][closed]["reply"], "initial report")
 
     def test_closed_after_send_replies_once_to_the_sender_without_reopening(self):
         did = self.first["id"]

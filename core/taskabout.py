@@ -25,6 +25,10 @@ def _mine(task, name, sender):
     return task and task["session"] == name and sender in (task.get("for_session"), task.get("by"))
 
 
+def _matches(task, about):
+    return bool(about) and about in (task["id"], task.get("message"), task.get("for"))
+
+
 def _find(st, name, about, sender):
     """One owner message can name several tasks. Prefer the addressee's own for a checked send.
     Keep the first match for forwarding via the parent, wakes and old journals."""
@@ -32,7 +36,7 @@ def _find(st, name, about, sender):
         return None
     first = None
     for d in st["delegations"].values():
-        if d["state"] == "done" or about not in (d["id"], d.get("for"), d.get("message")):
+        if d["state"] == "done" or not _matches(d, about):
             continue
         if not sender or _mine(d, name, sender) or about == d["id"]:
             return d
@@ -43,8 +47,9 @@ def _find(st, name, about, sender):
 def _refuse(st, name, sender, about):
     from core import delegations, reducer
     rework = reducer.reworkable(st, name, sender)
-    if about in rework:
-        raise Rejected(reducer.WAKE_REWORK.format(name=name, ids=about))
+    for did in reversed(rework):   # the latest if several closed tasks share one owner's message
+        if _matches(st["delegations"][did], about):
+            raise Rejected(reducer.WAKE_REWORK.format(name=name, ids=did))
     mine = sorted((d for d in st["delegations"].values() if d["state"] != "done" and _mine(d, name, sender)),
                   key=delegations.born)
     if mine:
