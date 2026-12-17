@@ -15,6 +15,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   ones already shown. On Linux and Windows picture tiles now come as small copies made by the ffmpeg voice already
   uses (four times less to load on a phone); without ffmpeg the pictures come whole, as before. Reload the page;
   the rest needs `hub restart web`
+- A late `hub run` result no longer answers an unrelated task whose last turn ended without text. The worker can
+  report the command's outcome to the task that started it and resume the others in order. A reminder or an owner's
+  answer resumes just the named task. Update and run `hub restart`. No setting is required.
 
 ## 2026-12-16
 - A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while

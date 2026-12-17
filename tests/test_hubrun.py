@@ -23,14 +23,15 @@ OWNER = {"channel": "cli", "owner": True}
 
 class Fold(unittest.TestCase):
     def setUp(self):
-        self.st, self.seq, self.acts = reducer.empty(), 0, []
+        self.st, self.seq, self.acts, self.now = reducer.empty(), 0, [], T0
         for name in ("maps", "other"):
             self.ok("session.requested", name, {"session_id": f"s-{name}", "cwd": "/w", **OWNER})
             self.ok("session.started", name, {"session_id": f"s-{name}"})
 
     def ev(self, type, entity=None, data=None, ts=None):
         self.seq += 1
-        e = ev(self.seq, type, entity, data, ts)
+        self.now = self.now + 1 if ts is None else ts
+        e = ev(self.seq, type, entity, data, self.now)
         self.st, acts, why = reducer.reduce(self.st, e)
         self.acts += acts
         return why
@@ -41,7 +42,7 @@ class Fold(unittest.TestCase):
         return self.seq
 
     def request(self, name="maps", command="python3 evals/run.py --only after", until=3600, sender=None, **extra):
-        data = {"command": command, "cwd": "/home/x/repo", "until_at": T0 + self.seq + 1 + until,
+        data = {"command": command, "cwd": "/home/x/repo", "until_at": self.now + 1 + until,
                 **session(sender or name), **extra}
         return self.ev("run.requested", name, data)
 
@@ -134,6 +135,280 @@ class Fold(unittest.TestCase):
         self.st["delegations"]["d7"]["state"] = "done"
         self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
         self.assertNotIn("for_delegation", self.told()[-1])
+
+    def assignment(self, text):
+        seq = self.ok("delegation.created", data={"session": "maps", "for_session": "other", "context": text,
+                                                  **session("other")})
+        self.ok("turn.started", "maps", {"marker": f"m{seq}"})
+        return f"d{seq}"
+
+    def finish(self, text):
+        self.ok("turn.stopped", "maps")
+        self.ok("turn.result", "maps", {"text": text})
+
+    def late_outcome(self, rid, text, ended=None):
+        seq = self.ok("core.run_ended", rid, {"code": 1, "reason": "exit"})
+        mid = f"m{seq}"
+        self.assertEqual(self.st["messages"][mid]["state"], "queued")
+        self.finish("")
+        self.assertEqual(self.st["messages"][mid]["state"], "typing")
+        if ended:
+            from hooks.hub_hook import translate
+            self.ok("session.background", "maps", {"tasks": []})
+            prompt = (f"<task-notification>\n<task-id>{ended}</task-id>\n<status>completed</status>\n"
+                      f"</task-notification>\n[hub:{mid} from core] check complete")
+            _, data = translate({"hook_event_name": "UserPromptSubmit", "prompt": prompt})
+        else:
+            data = {"marker": mid}
+        self.ok("turn.started", "maps", data)
+        self.finish(text)
+        self.assertEqual([a["message"] for a in self.acts if a["do"] == "type" and a["message"] == mid], [mid])
+
+    def answers(self, did):
+        # A reminder to close the task follows the reply in the setter's copy.
+        return [m["text"].splitlines()[0] for m in self.st["messages"].values()
+                if m.get("task") == did and m["session"] == "other"]
+
+    def assert_resumed(self):
+        worker = self.st["sessions"]["maps"]
+        self.assertNotIn("service_held", worker)
+        self.assertNotIn("run_held", worker)
+
+    def test_an_unrelated_command_cannot_finish_a_task_carried_over_an_empty_result(self):
+        self.ok("turn.started", "maps")
+        rid = self.start()
+        self.ok("turn.result", "maps", {"text": "check started"})
+        self.ok("turn.stopped", "maps")
+        did = self.assignment("prepare the report")
+        self.late_outcome(rid, "old command failed")
+        self.assertEqual(self.st["delegations"][did]["state"], "working")
+        self.assertEqual(self.answers(did), [])
+        self.ok("turn.started", "maps")
+        self.ok("turn.result", "maps", {"text": "the real report"})
+        self.assertEqual(self.st["delegations"][did]["reply"], "the real report")
+        self.assertEqual(self.answers(did), ["the real report"])
+        self.assert_resumed()
+
+    def overlapping(self, text):
+        old = self.assignment("check the input")
+        rid = self.start()
+        self.ok("turn.result", "maps", {"text": ""})
+        self.ok("turn.stopped", "maps")
+        current = self.assignment("prepare the report")
+        self.late_outcome(rid, text)
+        return old, current
+
+    def test_a_late_outcome_answers_its_own_task_and_the_next_turn_resumes_the_carried_one(self):
+        old, current = self.overlapping("input missing")
+        self.assertEqual(self.answers(old), ["input missing"])
+        self.assertEqual(self.st["delegations"][current]["state"], "working")
+        self.ok("turn.started", "maps")
+        self.ok("turn.result", "maps", {"text": "report ready"})
+        self.assertEqual(self.answers(old), ["input missing"])
+        self.assertEqual(self.answers(current), ["report ready"])
+        self.assert_resumed()
+
+    def read_reminder(self, did):
+        at = next(t for t, name, _ in reducer.pending_timers(self.st) if name == did)
+        seq = self.ok("timer.fired", did, ts=at)
+        self.assertEqual(self.st["messages"][f"m{seq}"]["for_delegation"], did)
+        self.ok("turn.started", "maps", {"marker": f"m{seq}"})
+
+    def answer_reminder(self, did, text):
+        self.read_reminder(did)
+        self.finish(text)
+
+    def test_a_followup_on_the_old_command_does_not_take_the_carried_assignment(self):
+        self.st["sessions"]["maps"].update(role="executor", raised_by="other")
+        old, current = self.overlapping("input missing")
+        seq = self.ok("message.received", data={"to": "maps", "about": old, "text": "which input?",
+                                                 **session("other")})
+        self.ok("turn.started", "maps", {"marker": f"m{seq}"})
+        self.ok("turn.result", "maps", {"text": "the index"})
+        self.ok("turn.stopped", "maps")
+        self.assertEqual(self.answers(old), ["input missing", "the index"])
+        self.assertEqual(self.answers(current), [])
+        self.ok("turn.started", "maps")
+        self.ok("turn.result", "maps", {"text": "report ready"})
+        self.assertEqual(self.answers(current), ["report ready"])
+        self.assertEqual(self.answers(old), ["input missing", "the index"])
+        self.assert_resumed()
+
+    def test_an_empty_outcome_turn_leaves_both_tasks_reachable_by_their_reminders(self):
+        for earlier_first in (True, False):
+            with self.subTest(earlier_first=earlier_first):
+                self.setUp()
+                old, current = self.overlapping("")
+                replies = [(old, "input missing"), (current, "report ready")]
+                for did, text in replies if earlier_first else reversed(replies):
+                    self.answer_reminder(did, text)
+                self.assertEqual(self.answers(old), ["input missing"])
+                self.assertEqual(self.answers(current), ["report ready"])
+                self.assert_resumed()
+
+    def test_an_outcome_for_the_carried_task_still_answers_it(self):
+        did = self.assignment("check the input")
+        self.late_outcome(self.start(), "input missing")
+        self.assertEqual(self.answers(did), ["input missing"])
+        self.assert_resumed()
+
+    def test_an_urgent_task_carried_along_does_not_get_the_commands_reply(self):
+        first = self.assignment("check the input")
+        rid = self.start()
+        seq = self.ok("delegation.created", data={"session": "maps", "context": "prepare the report", "now": True,
+                                                  **OWNER})
+        self.ok("turn.started", "maps", {"marker": f"m{seq}"})
+        urgent = f"d{seq}"
+        self.assertIn(urgent, self.st["sessions"]["maps"]["also_tasks"])
+        self.late_outcome(rid, "input missing")
+        self.assertEqual(self.answers(first), ["input missing"])
+        self.assertEqual(self.st["delegations"][urgent]["state"], "working")
+        self.ok("turn.started", "maps")
+        self.ok("turn.result", "maps", {"text": "report ready"})
+        self.assertEqual(self.st["delegations"][urgent]["reply"], "report ready")
+        self.assertEqual(self.answers(first), ["input missing"])
+        self.assert_resumed()
+
+    def unrelated_runs(self, count=1):
+        mid = self.ok("message.received", data={"to": "maps", "text": "start the checks", **session("other")})
+        self.ok("turn.started", "maps", {"marker": f"m{mid}"})
+        runs = [self.start() for _ in range(count)]
+        self.finish("checks started")
+        return runs
+
+    def resume(self, text):
+        self.ok("turn.started", "maps")
+        self.finish(text)
+
+    def restore(self):
+        self.st = reducer.replay([ev(self.seq, "core.snapshot", data={"state": self.st}, ts=self.now)])
+
+    def test_a_second_late_run_preserves_both_tasks_in_order_across_a_snapshot(self):
+        one, two = self.unrelated_runs(2)
+        first = self.assignment("draft")
+        self.late_outcome(one, "check one")
+        second = self.assignment("index")
+        self.late_outcome(two, "check two")
+        self.restore()
+        self.resume("draft ready")
+        self.assertEqual(self.answers(first), ["draft ready"])
+        self.assertEqual(self.answers(second), [])
+        self.resume("index ready")
+        self.assertEqual(self.answers(first), ["draft ready"])
+        self.assertEqual(self.answers(second), ["index ready"])
+        self.assert_resumed()
+
+    def two_reminders(self, urgent_first):
+        self.st["sessions"]["maps"]["engine"] = "codex"
+        self.ok("session.requested", "lead", {"session_id": "s-lead", "cwd": "/w", **OWNER})
+        self.ok("session.started", "lead", {"session_id": "s-lead"})
+        if urgent_first:
+            # The draft has already had its first reminder. Its next one will
+            # come after the new task's first. Start a check while the card is open.
+            draft = self.assignment("draft")
+            self.finish("")
+            self.read_reminder(draft)
+            self.ask_owner()
+            rid, = self.unrelated_runs()
+            self.read_owner_answer(draft)
+        else:
+            rid, = self.unrelated_runs()
+            draft = self.assignment("draft")
+        seq = self.ok("delegation.created", data={"session": "maps", "for_session": "lead", "context": "urgent",
+                                                  "now": True, **OWNER})
+        self.ok("turn.started", "maps", {"marker": f"m{seq}"})
+        urgent = f"d{seq}"
+        self.late_outcome(rid, "check complete")
+        expected = [(draft, "other", "draft ready"), (urgent, "lead", "urgent reply")]
+        if urgent_first:
+            expected.reverse()
+        due = [did for _, did, _ in reducer.pending_timers(self.st) if did in (draft, urgent)]
+        self.assertEqual(due, [row[0] for row in expected])
+
+        def replies():
+            return [(m["task"], m["session"], m["text"].splitlines()[0]) for m in self.st["messages"].values()
+                    if m.get("task") in (draft, urgent)]
+
+        self.answer_reminder(due[0], expected[0][2])
+        self.assertEqual(replies(), expected[:1])
+        self.assertEqual(self.st["delegations"][due[1]]["state"], "working")
+        self.restore()
+        self.resume(expected[1][2])
+        self.assertEqual(replies(), expected)
+        self.assert_resumed()
+
+    def test_an_urgent_tasks_reminder_resumes_only_that_task(self):
+        self.two_reminders(urgent_first=True)
+
+    def test_an_earlier_tasks_reminder_does_not_send_its_report_to_the_urgent_setter(self):
+        self.two_reminders(urgent_first=False)
+
+    def test_a_held_tasks_reminder_takes_precedence_over_a_later_empty_turn(self):
+        rid, = self.unrelated_runs()
+        held = self.assignment("draft")
+        self.late_outcome(rid, "check complete")
+        other = self.assignment("index")
+        self.finish("")
+        self.answer_reminder(held, "draft ready")
+        self.assertEqual(self.answers(held), ["draft ready"])
+        self.assertEqual(self.answers(other), [])
+        self.resume("index ready")
+        self.assertEqual(self.answers(other), ["index ready"])
+        self.assert_resumed()
+
+    def assert_continuations(self, active, held):
+        self.resume("index ready")
+        self.assertEqual(self.answers(active), ["index ready"])
+        self.assertEqual(self.answers(held), [])
+        self.resume("draft ready")
+        self.assertEqual(self.answers(active), ["index ready"])
+        self.assertEqual(self.answers(held), ["draft ready"])
+        self.assert_resumed()
+
+    def test_an_empty_reply_to_a_reminder_still_carries_its_task(self):
+        rid, = self.unrelated_runs()
+        active = self.assignment("index")
+        self.finish("")
+        held = self.assignment("draft")
+        self.late_outcome(rid, "check complete")
+        self.answer_reminder(active, "")
+        self.assert_continuations(active, held)
+
+    def ask_owner(self):
+        self.ok("permission.requested", "maps", {"request_id": "r1", "tool": "AskUserQuestion", "interactive": True,
+                                                "input": {"questions": [{"question": "Which index?"}]}})
+        self.finish("asked")
+
+    def read_owner_answer(self, active):
+        self.ok("permission.answered", "maps", {"request_id": "r1", "behavior": "allow", "channel": "web",
+                                               "owner": True, "answers": {"Which index?": "current"}})
+        mid, = [m["id"] for m in self.st["messages"].values()
+                if m.get("for_delegation") == active and m["state"] == "typing"]
+        self.ok("turn.started", "maps", {"marker": mid})
+
+    def test_an_empty_turn_on_an_owner_answer_still_carries_its_task(self):
+        rid, = self.unrelated_runs()
+        active = self.assignment("index")
+        self.ask_owner()
+        held = self.assignment("draft")
+        self.late_outcome(rid, "check complete")
+        self.read_owner_answer(active)
+        self.finish("")
+        self.assert_continuations(active, held)
+
+    def test_a_background_end_glued_to_an_outcome_releases_its_own_report_once(self):
+        rid, = self.unrelated_runs()
+        job = self.assignment("build")
+        self.ok("session.background", "maps", {"id": "bw1", "kind": "bash", "title": "build"})
+        self.finish("building")
+        held = self.assignment("draft")
+        self.late_outcome(rid, "finished", ended="bw1")
+        self.assertEqual(self.st["delegations"][job]["reply"], "building\n\nfinished")
+        self.assertEqual(self.answers(held), [])
+        self.resume("draft ready")
+        self.assertEqual(self.answers(held), ["draft ready"])
+        self.assertEqual(self.answers(job), ["building"])
+        self.assert_resumed()
 
     def test_ended_records_are_pruned_to_the_last_ones(self):
         for _ in range(hubrun.KEEP_ENDED + 3):
