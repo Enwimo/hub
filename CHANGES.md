@@ -157,8 +157,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 ## 2026-12-15
 - When a session writes to its own executor with `hub send --about`, the hub refuses a wrong task number before
   sending and suggests numbers to try. The sender can correct the number and get the report without overwriting
-  a different task's reply. This also works for tasks still in progress or waiting for the owner. Restart the hub
-  after updating. No setting is needed.
+  a different task's reply. This also works for tasks still in progress or waiting for the owner. For a closed task
+  that can be reworked, the hub suggests waking the executor on that task. If the task closes after the send and
+  before the executor reads it, the reply goes straight to the sender. Restart the hub after updating. No setting
+  is needed.
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
   The page now shrinks above the keyboard, so the header stays, the feed keeps its last message in view and the input
   sits right on the keyboard. Desktop browsers, Safari and the phone app look as before. Reload the page, no restart

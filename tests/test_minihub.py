@@ -843,6 +843,58 @@ class About(Delegating):
         self.turn("notes-ci", wake, "reworked")
         self.assertEqual(self.st["delegations"][did]["reply"], "reworked")
 
+    def test_closed_number_suggests_only_its_own_wake_while_another_task_is_open(self):
+        did = self.first["id"]
+        other = self.carried_task()
+        self.assertIsNone(self.ev("delegation.done", did, **by("notes")))
+        why = self.refused(did)
+        self.assertIn(f"hub session wake notes-ci --about <{did}>", why)
+        self.assertNotIn(other, why)
+        self.assertIn(f"hub send notes-ci --about <{other}>", self.refused(self.run_id))
+
+    def test_closed_after_send_replies_once_to_the_sender_without_reopening(self):
+        did = self.first["id"]
+        mid = self.send(about=did)
+        self.assertIsNone(self.ev("delegation.done", did, **by("notes")))
+        closed = self.st["delegations"][did]
+        since = self.seq
+        self.actions.clear()
+        self.turn("notes-ci", mid, "build verified")
+        self.turn("notes-ci", None, "unrelated notice")
+        self.assertEqual([(m.get("task"), m["text"]) for m in self.to("notes", since)], [(None, "build verified")])
+        self.assertEqual(self.st["delegations"][did], closed)
+        self.assertFalse(any(a["do"] == "task_note" and a["delegation"] == did for a in self.actions))
+
+    def test_closed_after_send_keeps_another_setters_empty_turn_for_later(self):
+        self.assertIsNone(self.ev("delegation.created", session="notes-ci", for_session="docs", context="package",
+                                  **by("docs")))
+        other = f"d{self.seq}"
+        self.turn("notes-ci", f"m{self.seq}", "")
+        mid = self.send(about=self.first["message"])
+        self.assertIsNone(self.ev("delegation.done", self.first["id"], **by("notes")))
+        since = self.seq
+        self.turn("notes-ci", mid, "private build report")
+        self.assertEqual(self.to("docs", since), [])
+        self.assertEqual(self.st["delegations"][other]["state"], "working")
+        self.turn("notes-ci", None, "package ready")
+        self.assertEqual([m["text"] for m in self.to("notes", since)], ["private build report"])
+        self.assertEqual([(m.get("task"), m["text"].splitlines()[0]) for m in self.to("docs", since)],
+                         [(other, "package ready")])
+
+    def test_an_insertion_does_not_put_the_closed_letters_reply_on_a_carried_task(self):
+        other = self.carried_task()
+        mid = self.send(about=self.first["id"])
+        self.assertIsNone(self.ev("delegation.done", self.first["id"], **by("notes")))
+        self.ev("turn.started", "notes-ci", marker=mid)
+        self.assertIsNone(self.ev("message.received", to="notes-ci", text="one more detail", now=True, **by("hub")))
+        inserted = f"m{self.seq}"
+        self.assertTrue(self.st["messages"][inserted].get("injected"))
+        since = self.seq
+        self.turn("notes-ci", inserted, "build verified")
+        self.turn("notes-ci", None, "package ready")
+        self.assertEqual([(m.get("task"), m["text"].splitlines()[0]) for m in self.to("notes", since)],
+                         [(None, "build verified"), (other, "package ready")])
+
     def test_a_neighbour_and_a_specialist_keep_their_ordinary_mail(self):
         for to, sender in (("notes-ci", "docs"), ("api-x", "notes")):
             self.assertIsNone(self.ev("message.received", to=to, about="d9999", text="question", **by(sender)))

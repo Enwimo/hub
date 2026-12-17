@@ -966,7 +966,7 @@ def relay_targets(st, sess, data):
     The liaison's turn also answers those whose words it did not carry out (liaison_targets)."""
     if sess.get("delegation") or sess.get("also_tasks") or data.get("is_error"):
         return []
-    return _turn_answers(st, sess, data)
+    return taskabout.relay_targets(st, sess, data, _turn_answers)
 
 
 def _turn_answers(st, sess, data):
