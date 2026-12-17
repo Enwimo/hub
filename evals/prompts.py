@@ -38,8 +38,9 @@ command or the file path, `except_re` — a path or command that does not count)
 not_re over what the model left there; the whole folder is read, a seed file the model deleted is not there).
 
 Answer checks: `field` (name + equals | min | max | re | not_re | max_words | item_re | item_not_re — the last two over
-each item of a list field on its own, `^` is the start of a command; `with` — the body of a script another field
-writes by a heredoc, read too when the field runs it) — over the JSON, `said` / `not_said` (re) —
+each item of a list field on its own, `^` is the start of a command; `commands` splits simple shell chains and
+matches re/not_re on one command per line, so `(?m)^` anchors each step in a sequence; `with` — the body of a script
+another field writes by a heredoc, read too when the field runs it) — over the JSON, `said` / `not_said` (re) —
 over the text and the JSON strings, `any_of`; with `hub_cli` — `call` (re | not_re over the first `hub` call that is
 not help, words joined as typed), `any_call` (re: some call that is not help matches), `no_call` (re: no call matches), `help_calls` (max). A missing field is a failure. A run without a claude login is n/a, not a pass.
 A claude login is required (CLAUDE_CODE_OAUTH_TOKEN or ~/.claude); EVAL_CLAUDE — another executable.
@@ -190,6 +191,28 @@ def is_help(argv):
     return not argv or argv[0] == "help" or any(a in HELP_WORDS for a in argv)
 
 
+def plan_commands(items):
+    """Keep prose as prose. Split simple shell chains outside quotes, never execute a step."""
+    for item in items:
+        for line in item.splitlines():
+            line = re.sub(r"(?i)^\s*(?:bash:\s*|\$\s*)?", "", line).strip("`")
+            lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+            lexer.whitespace_split = True
+            try:
+                words = list(lexer)
+            except ValueError:   # unmatched quote, often an apostrophe in prose
+                yield line
+                continue
+            command = []
+            for word in [*words, ";"]:
+                if word in (";", "&", "&&", "|", "||"):
+                    if command:
+                        yield shlex.join(command)
+                    command = []
+                else:
+                    command.append(word)
+
+
 def check(c, answer):
     """→ (passed, note). answer: {"text": the model's text, "fields": its JSON or {}, "calls": argv of `hub` calls}."""
     fields = answer.get("fields") or {}
@@ -244,6 +267,9 @@ def check(c, answer):
         v = fields[c["name"]]
         # a list (commands): each item on its own — a command is judged from its start, not by words inside its argument
         items = [str(x) for x in v] if isinstance(v, list) else [str(v)]
+        if c.get("commands"):
+            items = list(plan_commands(items))
+            v = "\n".join(items)
         if c.get("with"):   # the field plus what it runs of the other one (a script or a variable that one defines)
             ran = runs_of(str(v), str(fields.get(c['with']) or ''))
             v = f"{v}\n{ran}"

@@ -29,17 +29,17 @@ their yes. A secret in a local transcript is not a leak; never write one into ch
 [--tools id,id]` — own copy, result to you, then it sleeps; slots per the hub's parallelism; small things — yourself.
 **Task record** — every task has one (number dN — in its text): read `hub task show [dN|name]`, add context, decisions,
 what's done as you go — `hub task note [dN|name] "<what>"`; the statement — `hub task head <dN> --sha <from show> "…"`.
-**Waiting for someone or something** and ending the turn — "waiting" only with what will wake you: `hub waiting
-"<whom/what>"` plus a check. A question or a wait holds only its part: do the rest now, then say what waits for whom. A
-person or an outside service (Jira, review, Teams, mail, CI) — `hub wait "<who, where to look for the answer>"`, CI over
-~10 min — the same or a `--check` job; a session or the owner — the answer comes by itself: `hub waiting "<it>"` and end
-the turn. Your own background (run_in_background, Monitor) tells you when it ends — don't poll its `.output` in a loop;
-work that ends by itself, over 2 h, past a hub restart or on Codex over ~5 min — `hub run` (a shorter command, `hub
-critic` too — in the shell itself), not nohup, setsid, systemd-run or crontab; a time — `hub schedule add` with
-`--at`, not ScheduleWakeup. Done — `hub waiting --clear`, `hub wait done`. A check is not only "did it happen": once a
-day (or on the 3rd empty one) see if it moves (reviewer assigned and aware? approval?); stuck — nudge whoever must act
-yourself, to the owner one line: the fact and what you did ("MR !49 hangs 27 h, no reviewer — wrote to them"); in their
-name or a choice — via the form. Empty check — "—", at most a day.
+**Waiting for someone or something** — know what will wake you. A question or a wait holds only its part: do the
+rest now, then say what waits for whom. Task replies arrive automatically. If only those remain, end the turn without
+polling or `hub waiting`. For a reply to a plain `hub send` or from the owner, `hub waiting "<it>"` and end the turn.
+A person or an outside service (Jira, review, Teams, mail, CI) — `hub wait "<who, where to check>"`. CI over ~10 min —
+the same or a `--check` job. A background job (run_in_background, Monitor) reports — don't poll its `.output` in a loop.
+Work that ends by itself, over 2 h, past a hub restart or on Codex over ~5 min — `hub run` (shorter commands including
+`hub critic` in the shell), not nohup, setsid, systemd-run or crontab. A time — `hub schedule add` with `--at`, not
+ScheduleWakeup. End a check with `hub wait done <tag>`. Run `hub waiting --clear` only when the entire wait is over.
+Keep mixed waits. Once a day or on the third empty check, look for progress (reviewer assigned and aware? approval?).
+If stuck, nudge whoever must act. Tell the owner in one line what happened and what you did. In their name or a choice —
+use the form. Empty check — "—", at most a day.
 
 ## Commands
 

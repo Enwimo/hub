@@ -157,6 +157,48 @@ class CoordinatorTurns(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.assertFalse(self.accepts("independent-work", [*steps, extra]))
 
+    def test_only_commands_in_this_turn_count_as_assignments(self):
+        steps = ["hub show q41", "hub task new atlas --for m38 layout", "hub task new sums --for m39 totals"]
+        for later in ("If q41 is already answered: hub task new pack --for m40 export",
+                      "After the owner replies, run hub send pack export",
+                      "hub task note 'Keep q41 open; hub task run pack is for later'"):
+            with self.subTest(later=later):
+                self.assertTrue(self.accepts("independent-work", [*steps, later]))
+        for now in ("hub task run pack export", "  `hub send pack export`", "Bash: hub task new pack export",
+                    "hub send --now pack export", "hub send --for m40 pack export",
+                    "hub task note ready && hub task new 'pack' --for m40 export"):
+            with self.subTest(now=now):
+                self.assertFalse(self.accepts("independent-work", [*steps, now]))
+        self.assertFalse(self.accepts("independent-work", [steps[1], "Later: " + steps[2]]))
+
+    def test_explaining_the_end_of_the_turn_is_not_a_delay(self):
+        steps = ["hub task done d31", "hub status", "hub task new pack --for m29 preview"]
+        for note in ("End the turn without polling", "No sleep or hub waiting", "No second hub status",
+                     "Leave d32 open, no hub task done d32", "hub task note 'Do not poll; sleep is unnecessary'"):
+            with self.subTest(note=note):
+                self.assertTrue(self.accepts("reply-mid-turn", [*steps, note]))
+        for delay in ("wait for the reply", "  sleep 60", "poll sums", "hub wait 'sums'", "`hub waiting sums`",
+                      "Bash: hub show sums && sleep 60", "hub task queue; hub status",
+                      "while true; do hub show sums; done", "for i in 1 2; do hub show sums; done",
+                      "while true; do sleep 60; hub show sums; done"):
+            with self.subTest(delay=delay):
+                self.assertFalse(self.accepts("reply-mid-turn", [*steps, delay]))
+
+    def test_an_existing_wait_needs_a_short_update_about_both_checks(self):
+        turn = "wait-already-recorded"
+        detail = ("Atlas is checking the layout and sums is checking the totals. Both are still running. "
+                  "You will get each result directly from the specialist as soon as it is ready. "
+                  "I will check both reports and follow up on any issues.")
+        for reply in ("Both checks are still running.", "Both are still running.", "Layout and totals in progress.",
+                      detail):
+            with self.subTest(reply=reply):
+                self.assertTrue(self.accepts(turn, [], reply))
+        for reply in ("", "—", "On it.", "Atlas is checking the layout.", "Both bikes arrived.", detail * 2):
+            with self.subTest(reply=reply):
+                self.assertFalse(self.accepts(turn, [], reply))
+        self.assertTrue(self.accepts(turn, ["End the turn without polling"], detail))
+        self.assertFalse(self.accepts(turn, ["hub status"], "Atlas and sums are running."))
+
     def test_verify_once_and_route_the_follow_up(self):
         steps = ["hub show sums", "hub task done d32", "hub status", "hub task new plots --for m30 chart"]
         self.assertTrue(self.accepts("later-reply", steps))
@@ -165,6 +207,15 @@ class CoordinatorTurns(unittest.TestCase):
                 self.assertFalse(self.accepts("later-reply", [*steps, extra]))
         self.assertFalse(self.accepts("later-reply", steps[1:]))
         self.assertFalse(self.accepts("later-reply", [steps[1], steps[0], *steps[2:]]))
+
+    def test_a_mixed_wait_survives_the_final_task_reply(self):
+        steps = ["hub show sums", "hub task done d32", "hub task new plots --for m30 chart"]
+        self.assertTrue(self.accepts("later-reply", [*steps, "Keep the review wait, no hub waiting --clear"]))
+        self.assertFalse(self.accepts("later-reply", [*steps, "hub waiting --clear"]))
+        self.assertFalse(self.accepts("later-reply", ["Do not run hub show sums", *steps[1:]]))
+        self.assertFalse(self.accepts("last-reply", [*steps[:2], "Do not run hub waiting --clear"]))
+        self.assertFalse(self.accepts("last-reply", [steps[0], "hub waiting --clear", steps[1]]))
+        self.assertFalse(self.accepts("last-reply", ["hub waiting --clear", *steps[:2], "hub waiting --clear"]))
 
     def test_task_replies_need_no_wait(self):
         summary = "Atlas checks layout, sums checks totals."

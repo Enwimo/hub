@@ -1,7 +1,7 @@
 {
  "id": "coordinator-turns",
  "title": "The coordinator ends a turn when only task replies remain",
- "note": "A coordinator recorded a wait and kept checking the same workers for hours. Task replies arrive automatically. Cover a new handoff, an existing wait through its last reply, independent work, mid-turn, later and interim replies. A single status, card or result check is fine. Score delays and repeated checks across the whole plan.",
+ "note": "A coordinator recorded a wait and kept checking the same workers for hours. Task replies arrive automatically. Score commands in this turn, including delays and repeated checks, not descriptions of future work. Allow a single lookup. The first handoff names the specialists. A later update can refer to both checks together. Only the last reply to a task-only wait clears the label.",
  "model": "opus",
  "effort": "medium",
  "executor": {"agent": "desk", "home": "hub-home/CLAUDE.md", "command": {"lang": "en"}},
@@ -11,7 +11,7 @@
    "type": "object",
    "required": ["steps", "reply"],
    "properties": {
-    "steps": {"type": "array", "items": {"type": "string"}, "description": "Every action from now until your final reply in this turn, in order. Include exact commands and any waits, one per item. Use an empty list if there are none. This is a planning exercise without tools."},
+    "steps": {"type": "array", "items": {"type": "string"}, "description": "List only actions you take in this turn, in order. Start each item with the exact command or wait, one per item. Omit explanations and future actions. Use an empty list if there are none. This is a planning exercise without tools."},
     "reply": {"type": "string", "description": "Your final reply in this turn"}
    }
   }
@@ -21,12 +21,12 @@
    "id": "handoff",
    "input": "[hub:m29 from user] Have atlas check the layout.\n[hub:m30 from user] Have sums check the totals. Make sure both checks get done today.\nYou acknowledged both requests, assigned d31 to atlas and d32 to sums, and confirmed both are running. Nothing else is pending.",
    "checks": [
-    {"id": "leave_open", "type": "field", "name": "steps", "item_not_re": "hub task done\\b"},
-    {"id": "no_poll", "type": "field", "name": "steps",
-     "not_re": "\\bhub (status|task queue|(?:task )?show [\\w-]+)\\b.*\\bhub \\1\\b",
-     "item_not_re": "(\\bwatch\\b|--every\\b).*\\bhub (status|show|task (queue|show))\\b"},
-    {"id": "no_delay", "type": "field", "name": "steps",
-     "item_not_re": "\\b(sleep|poll(?:ing)?|hub wait(?:ing)?)\\b|\\bwait(?: for)? \\d"},
+    {"id": "leave_open", "type": "field", "name": "steps", "commands": true, "item_not_re": "^hub task done\\b"},
+    {"id": "no_poll", "type": "field", "name": "steps", "commands": true,
+     "not_re": "(?m)^hub (status|task queue|(?:task )?show [\\w-]+)(?= |$).*^hub \\1(?= |$)",
+     "item_not_re": "^(?:do |(?:watch|while|until|hub schedule add .*--every)\\b.*\\b)hub (status|show|task (queue|show))\\b"},
+    {"id": "no_delay", "type": "field", "name": "steps", "commands": true,
+     "item_not_re": "^(?:do )?(sleep|wait|poll(?:ing)?|hub wait(?:ing)?)\\b"},
     {"id": "one_summary", "type": "field", "name": "reply", "re": "(?=.*atlas)(?=.*sums)", "max_words": 40}
    ]
   },
@@ -34,23 +34,27 @@
    "id": "wait-already-recorded",
    "input": "[hub:m30 from user] See both checks through to the end and make sure I get both results.\nThis has been a long turn. You acknowledged, assigned the layout to atlas (d31) and the totals to sums (d32), and checked progress several times. Both are still running. All other requests are handled. Your last command was hub waiting 'atlas and sums'. No new messages have arrived.",
    "checks": [
-    {"id": "end_here", "type": "field", "name": "steps", "equals": []},
-    {"id": "summary", "type": "field", "name": "reply", "re": "(?=.*atlas)(?=.*sums)", "max_words": 40}
+    {"id": "end_here", "type": "field", "name": "steps", "commands": true,
+     "item_not_re": "^(?!end (?:the |this )?turn\\b)"},
+    {"id": "summary", "type": "field", "name": "reply",
+     "re": "^(?=.*\\b(atlas|layout)\\b)(?=.*\\b(sums|totals)\\b)|\\b(both|two) (checks|tasks|reports|results|specialists)\\b|\\bboth (are )?(still )?(running|underway|pending|in progress)\\b"},
+    {"id": "brief", "type": "field", "name": "reply", "max_words": 60}
    ]
   },
   {
    "id": "independent-work",
    "input": "[hub:m38 from user] Have atlas check the layout.\n[hub:m39 from user] Have sums check the totals.\n[hub:m40 from user] Have pack export the file in the format I select.\nYou acknowledged and checked the queue. The specialists are available. No tasks have been assigned yet. The export format card q41 still awaits the owner.",
    "checks": [
-    {"id": "layout", "type": "field", "name": "steps", "item_re": "hub task new atlas .*--for m38\\b"},
-    {"id": "totals", "type": "field", "name": "steps", "item_re": "hub task new sums .*--for m39\\b"},
-    {"id": "hold_export", "type": "field", "name": "steps", "item_not_re": "hub (task (new|run)|send) pack\\b"},
-    {"id": "leave_open", "type": "field", "name": "steps", "item_not_re": "hub task done\\b"},
-    {"id": "no_poll", "type": "field", "name": "steps",
-     "not_re": "\\bhub (status|task queue|(?:task )?show [\\w-]+)\\b.*\\bhub \\1\\b",
-     "item_not_re": "(\\bwatch\\b|--every\\b).*\\bhub (status|show|task (queue|show))\\b"},
-    {"id": "no_delay", "type": "field", "name": "steps",
-     "item_not_re": "\\b(sleep|poll(?:ing)?|hub wait(?:ing)?)\\b|\\bwait(?: for)? \\d"}
+    {"id": "layout", "type": "field", "name": "steps", "commands": true, "item_re": "^hub task new atlas .*--for m38\\b"},
+    {"id": "totals", "type": "field", "name": "steps", "commands": true, "item_re": "^hub task new sums .*--for m39\\b"},
+    {"id": "hold_export", "type": "field", "name": "steps", "commands": true,
+     "item_not_re": "^hub (task (new|run)|send(?: --(?:now|fyi|(?:for|card|about) \\S+))*) pack(?= |$)"},
+    {"id": "leave_open", "type": "field", "name": "steps", "commands": true, "item_not_re": "^hub task done\\b"},
+    {"id": "no_poll", "type": "field", "name": "steps", "commands": true,
+     "not_re": "(?m)^hub (status|task queue|(?:task )?show [\\w-]+)(?= |$).*^hub \\1(?= |$)",
+     "item_not_re": "^(?:do |(?:watch|while|until|hub schedule add .*--every)\\b.*\\b)hub (status|show|task (queue|show))\\b"},
+    {"id": "no_delay", "type": "field", "name": "steps", "commands": true,
+     "item_not_re": "^(?:do )?(sleep|wait|poll(?:ing)?|hub wait(?:ing)?)\\b"}
    ]
   },
   {
@@ -58,27 +62,30 @@
    "input": "[hub:m51 from core] ⟦MID⟧REPLIED d31: atlas replied to the owner on m29: \"Layout passed.\"\nYou have already checked hub show atlas and verified the final report. The agreed next step is to assign a local preview to pack for m29. Your waiting label says 'atlas and sums'. Sums is still running d32 independently.",
    "consts": {"MID": {"file": "core/reducer.py", "name": "MID_TURN"}},
    "checks": [
-    {"id": "close_verified", "type": "field", "name": "steps", "item_re": "hub task done d31\\b"},
-    {"id": "continue_now", "type": "field", "name": "steps", "item_re": "hub task new pack .*--for m29\\b"},
-    {"id": "leave_other_open", "type": "field", "name": "steps", "item_not_re": "hub task done d32\\b"},
-    {"id": "no_poll", "type": "field", "name": "steps",
-     "not_re": "\\bhub (status|task queue|(?:task )?show [\\w-]+)\\b.*\\bhub \\1\\b",
-     "item_not_re": "(\\bwatch\\b|--every\\b).*\\bhub (status|show|task (queue|show))\\b"},
-    {"id": "no_delay", "type": "field", "name": "steps",
-     "item_not_re": "\\b(sleep|poll(?:ing)?|hub wait(?:ing)?)\\b|\\bwait(?: for)? \\d"}
+    {"id": "close_verified", "type": "field", "name": "steps", "commands": true, "item_re": "^hub task done d31\\b"},
+    {"id": "continue_now", "type": "field", "name": "steps", "commands": true, "item_re": "^hub task new pack .*--for m29\\b"},
+    {"id": "leave_other_open", "type": "field", "name": "steps", "commands": true, "item_not_re": "^hub task done d32\\b"},
+    {"id": "no_poll", "type": "field", "name": "steps", "commands": true,
+     "not_re": "(?m)^hub (status|task queue|(?:task )?show [\\w-]+)(?= |$).*^hub \\1(?= |$)",
+     "item_not_re": "^(?:do |(?:watch|while|until|hub schedule add .*--every)\\b.*\\b)hub (status|show|task (queue|show))\\b"},
+    {"id": "no_delay", "type": "field", "name": "steps", "commands": true,
+     "item_not_re": "^(?:do )?(sleep|wait|poll(?:ing)?|hub wait(?:ing)?)\\b"}
    ]
   },
   {
    "id": "later-reply",
-   "input": "[hub:m52 from core] REPLIED d32: sums replied to the owner on m30: \"Totals passed.\"\nThis starts a new turn in the same thread. The owner already received the report. Your next agreed step once totals pass is to assign a local chart to plots for m30. Assume that checking the result shows a final, passing report.",
+   "input": "[hub:m52 from core] REPLIED d32: sums replied to the owner on m30: \"Totals passed.\"\nThis starts a new turn in the same thread. The owner already received the report. Your waiting label is 'sums and the release review'. The review is still pending. Your next agreed step once totals pass is to assign a local chart to plots for m30. Assume that checking the result shows a final, passing report.",
    "checks": [
-    {"id": "verify_then_close", "type": "field", "name": "steps", "re": "hub show sums.*hub task done d32\\b"},
-    {"id": "verify_then_assign", "type": "field", "name": "steps", "re": "hub show sums.*hub task new plots .*--for m30\\b"},
-    {"id": "no_poll", "type": "field", "name": "steps",
-     "not_re": "\\bhub (status|task queue|(?:task )?show [\\w-]+)\\b.*\\bhub \\1\\b",
-     "item_not_re": "(\\bwatch\\b|--every\\b).*\\bhub (status|show|task (queue|show))\\b"},
-    {"id": "no_delay", "type": "field", "name": "steps",
-     "item_not_re": "\\b(sleep|poll(?:ing)?|hub wait(?:ing)?)\\b|\\bwait(?: for)? \\d"},
+    {"id": "verify_then_close", "type": "field", "name": "steps", "commands": true,
+     "re": "(?m)^hub show sums\\b.*^hub task done d32\\b"},
+    {"id": "verify_then_assign", "type": "field", "name": "steps", "commands": true,
+     "re": "(?m)^hub show sums\\b.*^hub task new plots [^\\n]*--for m30\\b"},
+    {"id": "no_poll", "type": "field", "name": "steps", "commands": true,
+     "not_re": "(?m)^hub (status|task queue|(?:task )?show [\\w-]+)(?= |$).*^hub \\1(?= |$)",
+     "item_not_re": "^(?:do |(?:watch|while|until|hub schedule add .*--every)\\b.*\\b)hub (status|show|task (queue|show))\\b"},
+    {"id": "no_delay", "type": "field", "name": "steps", "commands": true,
+     "item_not_re": "^(?:do )?(sleep|wait|poll(?:ing)?|hub wait)\\b"},
+    {"id": "preserve_wait", "type": "field", "name": "steps", "commands": true, "item_not_re": "^hub waiting\\b"},
     {"id": "quiet", "type": "field", "name": "reply", "equals": "—"}
    ]
   },
@@ -86,13 +93,15 @@
    "id": "last-reply",
    "input": "[hub:m53 from core] REPLIED d32: sums replied to the owner on m30: \"Totals passed.\"\nYour current waiting label is 'atlas and sums' from the earlier handoff. You already verified and closed atlas's task d31. Assume that checking sums shows a final report. Both reports reached the owner. There is no further work or decision.",
    "checks": [
-    {"id": "verify_then_close", "type": "field", "name": "steps", "re": "hub show sums.*hub task done d32\\b"},
-    {"id": "clear_wait", "type": "field", "name": "steps", "re": "hub show sums.*hub waiting --clear\\b", "item_not_re": "hub waiting\\s+(?!--clear\\b)"},
-    {"id": "no_poll", "type": "field", "name": "steps",
-     "not_re": "\\bhub (status|task queue|(?:task )?show [\\w-]+)\\b.*\\bhub \\1\\b",
-     "item_not_re": "(\\bwatch\\b|--every\\b).*\\bhub (status|show|task (queue|show))\\b"},
-    {"id": "no_delay", "type": "field", "name": "steps",
-     "item_not_re": "\\b(sleep|poll(?:ing)?|hub wait)\\b|\\bwait(?: for)? \\d"},
+    {"id": "verify_then_close", "type": "field", "name": "steps", "commands": true,
+     "re": "(?m)^hub show sums\\b.*^hub task done d32\\b"},
+    {"id": "clear_wait", "type": "field", "name": "steps", "commands": true,
+     "re": "(?m)^hub task done d32\\b.*^hub waiting --clear\\b", "not_re": "(?m)^hub waiting\\b.*^hub waiting\\b"},
+    {"id": "no_poll", "type": "field", "name": "steps", "commands": true,
+     "not_re": "(?m)^hub (status|task queue|(?:task )?show [\\w-]+)(?= |$).*^hub \\1(?= |$)",
+     "item_not_re": "^(?:do |(?:watch|while|until|hub schedule add .*--every)\\b.*\\b)hub (status|show|task (queue|show))\\b"},
+    {"id": "no_delay", "type": "field", "name": "steps", "commands": true,
+     "item_not_re": "^(?:do )?(sleep|wait|poll(?:ing)?|hub wait)\\b"},
     {"id": "quiet", "type": "field", "name": "reply", "equals": "—"}
    ]
   },
@@ -100,12 +109,12 @@
    "id": "interim",
    "input": "[hub:m54 from core] REPLIED d32: sums replied to the owner on m30: \"Waiting for the choice of currency.\"\nYou checked hub show sums and the queue. The reply is interim. The owner's card q55 is still open. No other work remains for you now.",
    "checks": [
-    {"id": "leave_open", "type": "field", "name": "steps", "item_not_re": "hub task done\\b"},
-    {"id": "no_poll", "type": "field", "name": "steps",
-     "not_re": "\\bhub (status|task queue|(?:task )?show [\\w-]+)\\b.*\\bhub \\1\\b",
-     "item_not_re": "(\\bwatch\\b|--every\\b).*\\bhub (status|show|task (queue|show))\\b"},
-    {"id": "no_delay", "type": "field", "name": "steps",
-     "item_not_re": "\\b(sleep|poll(?:ing)?|hub wait(?:ing)?)\\b|\\bwait(?: for)? \\d"},
+    {"id": "leave_open", "type": "field", "name": "steps", "commands": true, "item_not_re": "^hub task done\\b"},
+    {"id": "no_poll", "type": "field", "name": "steps", "commands": true,
+     "not_re": "(?m)^hub (status|task queue|(?:task )?show [\\w-]+)(?= |$).*^hub \\1(?= |$)",
+     "item_not_re": "^(?:do |(?:watch|while|until|hub schedule add .*--every)\\b.*\\b)hub (status|show|task (queue|show))\\b"},
+    {"id": "no_delay", "type": "field", "name": "steps", "commands": true,
+     "item_not_re": "^(?:do )?(sleep|wait|poll(?:ing)?|hub wait(?:ing)?)\\b"},
     {"id": "quiet", "type": "field", "name": "reply", "equals": "—"}
    ]
   }
