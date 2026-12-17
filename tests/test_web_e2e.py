@@ -2685,6 +2685,7 @@ class PageInChrome(test_web.WebTest):
         # a click lands on the card
         self.waiting_pair()
         self.ev("permission.requested", "a", request_id="r0", tool="Bash", input={"command": "ls"})
+        self.settle()   # the server has r0 before the page: a first snapshot without it made r0 new, and a banner
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/", "init": self.IN_DESKTOP + self.NOTES},
                         {"until": "document.title === '(1) Hub'", "ms": 15000}, {"sleep": 300}, {"eval": self.SEEN})
         self.assertEqual(json.loads(got[-1]["eval"]), [])   # open before the page: the tab title tells, not a banner
